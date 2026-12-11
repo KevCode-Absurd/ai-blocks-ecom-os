@@ -1,4 +1,5 @@
 \* Conformance 2026-12-08: launch._budget handles empty raw.meta_campaigns without changing adsMode or publish invariants.
+\* Conformance 2026-12-11: launch and launch_studio accept zero-LLM direct Python MCP via `mcp_runner.can_run` without changing adsMode, draft_only, or publish gating invariants.
 ---- MODULE GP5_LaunchCapiSim ----
 EXTENDS Naturals
 

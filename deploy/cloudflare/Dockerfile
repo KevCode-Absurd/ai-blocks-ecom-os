@@ -17,7 +17,7 @@ COPY agents ./agents
 COPY knowledge ./knowledge
 COPY clients/example-brand ./clients/example-brand
 
-RUN pip install --no-cache-dir -e .
+RUN pip install --no-cache-dir -e . "mcp>=1.9"
 
 EXPOSE 8767
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

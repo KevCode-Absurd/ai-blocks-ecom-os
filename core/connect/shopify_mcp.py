@@ -71,8 +71,8 @@ def is_shopify_domain(domain: str | None) -> bool:
 
 
 def can_pull(root: Path, conn: dict | None = None, *, claude_bin: str | None = None) -> tuple[bool, str]:
-    """Return (ready, domain) when this brand can pull Shopify orders via Claude's Shopify MCP connector."""
-    from core.connect import connections
+    """Return (ready, domain) when this brand can pull Shopify orders via direct Shopify MCP or Claude's connector."""
+    from core.connect import connections, mcp_client
     root = Path(root)
     c = conn if conn is not None else connections.load(root)
     store = c.get("store") or {}
@@ -81,12 +81,12 @@ def can_pull(root: Path, conn: dict | None = None, *, claude_bin: str | None = N
         return False, ""
     if not is_shopify_domain(domain) and str(store.get("route") or "") not in ("shopify_api", "shopify_mcp"):
         return False, ""
-    # If direct API token exists, store_api handles it without Claude
+    # If direct API token exists, store_api handles it without MCP
     if connections.env(root).get("SHOPIFY_ACCESS_TOKEN"):
         return False, ""
-    if not mcp_runner.find_claude(claude_bin):
-        return False, ""
-    return True, domain
+    if mcp_client.is_ready(root, "shopify") or mcp_runner.find_claude(claude_bin):
+        return True, domain
+    return False, ""
 
 
 def _find_order_nodes(obj) -> list[dict] | None:
@@ -321,6 +321,33 @@ def merge_and_land(root: Path, fetched_orders: list[dict], *, today: date | None
     }
 
 
+def _pull_direct(root: Path, dom: str, gql: str, day: date, timeout: int) -> dict:
+    """Zero-LLM direct Python MCP Shopify orders pull (`get-shop-info` + `graphql_query`)."""
+    from core.connect import mcp_client
+
+    t0 = time.monotonic()
+    info = mcp_client.call_tool(root, "shopify", "get-shop-info", {}, timeout=float(min(timeout, 45)))
+    if info.get("ok") and info.get("raw_text") and not _shop_matches(info["raw_text"], dom):
+        return {"ok": False, "error": f"connected Shopify store did not match {dom}", "seconds": round(time.monotonic() - t0, 1), "via": "direct_mcp"}
+    qres = mcp_client.call_tool(root, "shopify", "graphql_query", {"query": gql}, timeout=float(timeout))
+    secs = round(time.monotonic() - t0, 1)
+    if not qres.get("ok"):
+        return {"ok": False, "error": qres.get("error") or "Shopify MCP graphql_query failed", "seconds": secs, "cost_usd": 0.0, "via": "direct_mcp"}
+    nodes = _find_order_nodes(qres.get("response"))
+    if nodes is None and qres.get("raw_text"):
+        try:
+            nodes = _find_order_nodes(json.loads(qres["raw_text"]))
+        except ValueError:
+            nodes = None
+    if nodes is None:
+        return {"ok": False, "error": "Shopify MCP returned no orders payload", "seconds": secs, "cost_usd": 0.0, "via": "direct_mcp"}
+    res = merge_and_land(root, nodes, today=day)
+    res["seconds"] = secs
+    res["cost_usd"] = 0.0
+    res["via"] = "direct_mcp"
+    return res
+
+
 def pull(
     root: Path,
     domain: str,
@@ -332,19 +359,23 @@ def pull(
     run: Callable | None = None,
     since: str | None = None,
 ) -> dict:
-    """Pull recent Shopify orders via Claude's read-only Shopify MCP connector, merge, and land CSVs. `since` (an ISO
-    date or time, e.g. yesterday 00:00 IST) asks only for orders created or updated from then on; else the last `days`."""
+    """Pull recent Shopify orders via direct zero-LLM Shopify MCP (default when signed in) or Claude's connector."""
+    from core.connect import mcp_client
+
     root = Path(root)
     dom = norm_domain(domain)
     if not dom:
         return {"ok": False, "error": "no Shopify domain configured"}
-    claude = mcp_runner.find_claude(claude_bin)
-    if not claude:
-        return {"ok": False, "error": "claude CLI not found"}
-
     day = today or date.today()
     since_str = since or (day - timedelta(days=max(1, int(days)))).isoformat()
     gql = ORDERS_QUERY_TEMPLATE % since_str
+
+    if run is None and mcp_client.is_ready(root, "shopify"):
+        return _pull_direct(root, dom, gql, day, timeout)
+
+    claude = mcp_runner.find_claude(claude_bin)
+    if not claude:
+        return {"ok": False, "error": "claude CLI not found"}
     prompt = (
         "Load ONLY these two read-only Shopify connector tools with ToolSearch: "
         f"{SHOPIFY_PREFIX}get-shop-info and {SHOPIFY_PREFIX}graphql_query. "
@@ -465,13 +496,60 @@ def stock_rows(pages: list[dict]) -> list[dict]:
     return rows
 
 
+def _pull_stock_direct(root: Path, dom: str, timeout: int) -> dict:
+    """Zero-LLM direct Python MCP Shopify stock pull with automatic GraphQL cursor pagination."""
+    from core.connect import mcp_client
+
+    t0 = time.monotonic()
+    info = mcp_client.call_tool(root, "shopify", "get-shop-info", {}, timeout=float(min(timeout, 45)))
+    if info.get("ok") and info.get("raw_text") and not _shop_matches(info["raw_text"], dom):
+        return {"ok": False, "error": f"connected Shopify store did not match {dom}", "seconds": round(time.monotonic() - t0, 1), "via": "direct_mcp"}
+
+    pages: list[dict] = []
+    cursor: str | None = None
+    for _ in range(MAX_STOCK_PAGES):
+        qres = mcp_client.call_tool(
+            root, "shopify", "graphql_query",
+            {"query": STOCK_QUERY, "variables": {"cursor": cursor}},
+            timeout=float(timeout),
+        )
+        if not qres.get("ok"):
+            if not pages:
+                return {"ok": False, "error": qres.get("error") or "Shopify MCP stock query failed",
+                        "seconds": round(time.monotonic() - t0, 1), "cost_usd": 0.0, "via": "direct_mcp"}
+            break
+        before = len(pages)
+        _find_variant_pages(qres.get("response"), pages)
+        if len(pages) == before and qres.get("raw_text"):
+            try:
+                _find_variant_pages(json.loads(qres["raw_text"]), pages)
+            except ValueError:
+                pass
+        if len(pages) == before:
+            break
+        pinfo = pages[-1].get("pageInfo") or {}
+        if not pinfo.get("hasNextPage") or not pinfo.get("endCursor"):
+            break
+        cursor = str(pinfo["endCursor"])
+
+    secs = round(time.monotonic() - t0, 1)
+    if not pages:
+        return {"ok": False, "error": "Shopify MCP returned no stock", "seconds": secs, "cost_usd": 0.0, "via": "direct_mcp"}
+    rows = stock_rows(pages)
+    return {"ok": True, "rows": rows, "pages": len(pages), "seconds": secs, "cost_usd": 0.0, "via": "direct_mcp",
+            "complete": not bool((pages[-1].get("pageInfo") or {}).get("hasNextPage"))}
+
+
 def pull_stock(root: Path, domain: str, *, claude_bin: str | None = None, timeout: int = 180,
                run: Callable | None = None) -> dict:
-    """Read every tracked variant's stock per location through Claude's read-only Shopify connector.
-    Returns {ok, rows, pages, seconds} (the caller lands the file); never writes to the store."""
+    """Read every tracked variant's stock per location via direct zero-LLM Shopify MCP (default) or Claude connector."""
+    from core.connect import mcp_client
+
     dom = norm_domain(domain)
     if not dom:
         return {"ok": False, "error": "no Shopify domain configured"}
+    if run is None and mcp_client.is_ready(root, "shopify"):
+        return _pull_stock_direct(Path(root), dom, timeout)
     claude = mcp_runner.find_claude(claude_bin)
     if not claude and run is None:
         return {"ok": False, "error": "claude CLI not found"}

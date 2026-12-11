@@ -597,10 +597,11 @@ def apply(root: Path, body: dict, by: str = "owner", runner=None, wait: bool = F
         elif cfg["route"] != "mcp":
             t.update(status="not_sent", dry_run=False, result=f"not sent: catalogue changes go through the Meta connector. "
                                                               f"Would {word.lower()} {n} products.")
-        elif run.find_claude():
-            t.update(status="running", dry_run=False, result=f"running: Claude is about to {word.lower()} {n} products in the catalogue")
+        elif (run.can_run(root) if hasattr(run, "can_run") else run.find_claude()):
+            who = "Direct MCP" if (runner is None and mcp_runner.uses_direct_mcp(root)) else "Claude"
+            t.update(status="running", dry_run=False, result=f"running: {who} is about to {word.lower()} {n} products in the catalogue")
         else:
-            t.update(status="not_sent", dry_run=False, result="not sent: Claude is not on this computer, so nothing was changed")
+            t.update(status="not_sent", dry_run=False, result="not sent: connect Direct Meta MCP in Settings > Connections or install Claude CLI")
         append_event(con, ticket_id=tid, event_type="note", actor="catalog_stock",
                      payload={"kind": "catalog_stock", "status": t["status"], "result": t["result"], "calls": len(calls)})
     finally:

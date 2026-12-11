@@ -638,7 +638,7 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
         if cur_st["state"] == "running":
             return snapshot(root)
         try:
-            how = meta_route(root, (lambda: True) if runner else (lambda: bool(run.find_claude())))
+            how = meta_route(root, (lambda: True) if runner else (lambda: bool(mcp_runner.can_run(root))))
         except Exception as e:
             how = {"route": None, "why": f"{type(e).__name__}: {str(e)[:160]}"}
         if not how["route"]:
@@ -681,11 +681,11 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
             store_box["store"] = st_res
             store_box["note"] = st_note
 
-        # Run direct-HTTP store pulls (Metabase, Shopify API, WooCommerce) in parallel with Meta;
+        # Run direct-HTTP store pulls (Metabase, Shopify API, WooCommerce, or Direct Python Shopify MCP) in parallel with Meta;
         # serialize Claude Shopify MCP after Claude Meta MCP so two `claude -p` sessions never contend on MCP auth locks.
-        from core.connect import shopify_mcp as _smcp
-        uses_mcp_store = allow_mcp_store and _smcp.can_pull(root)[0]
-        run_store_parallel = not (how["route"] == "claude" and uses_mcp_store)
+        from core.connect import mcp_client as _mc, shopify_mcp as _smcp
+        uses_mcp_store = allow_mcp_store and _smcp.can_pull(root)[0] and not _mc.is_ready(root, "shopify")
+        run_store_parallel = not (how["route"] == "claude" and uses_mcp_store and not mcp_runner.uses_direct_mcp(root))
         store_th = None
         if run_store_parallel:
             store_th = threading.Thread(target=_pull_store, name=f"live-store-{root.name}", daemon=True)

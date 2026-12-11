@@ -1526,8 +1526,8 @@ def publish_campaign(root: Path, body: dict, by: str = "owner", runner=None) -> 
         raise ValueError("campaign_id must be a numeric Meta campaign id.")
 
     run = runner or mcp_runner
-    if runner is None and not mcp_runner.find_claude():
-        raise ValueError("Claude CLI was not found on this computer.")
+    if runner is None and not mcp_runner.can_run(root):
+        raise ValueError("Connect Direct Meta MCP in Settings > Connections or install Claude CLI on this computer.")
 
     model = mcp_runner.model_for(root)
     args = {"ad_account_id": acct, "entity_type": "campaign", "entity_id": cid, "publish_as_active": True}

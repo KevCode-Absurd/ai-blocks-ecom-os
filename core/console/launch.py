@@ -1078,7 +1078,7 @@ def create(root: Path, body: dict, by: str = "owner", runner=None, post=None, sl
                       f"{plan['after']['ads']} ads, all paused. Nothing was sent to Meta.") if r.get("dry_run") else f"Not recorded: {r.get('why')}"
         else:
             r = deploy.execute(con, root, prepared, dry_run=False, executor=None, actor=by, entity_name=plan["after"]["campaign_name"])
-            live = bool(r.get("queued")) and bool(mcp_runner.find_claude())
+            live = bool(r.get("queued")) and bool(mcp_runner.can_run(root))
             status = "running" if live else "waiting_for_agent" if r.get("queued") else "failed"
             result = (f"Creating in Meta now: {len(plan['pending'])} uploads and {len(plan['mcp'])} calls stage "
                       f"{plan['after']['campaign_name']} as a draft in Ads Manager (or paused). Nothing spends until someone "

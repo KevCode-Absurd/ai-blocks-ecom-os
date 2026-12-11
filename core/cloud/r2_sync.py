@@ -52,6 +52,7 @@ SNAPSHOT_INCLUDE: tuple[str, ...] = (
 EXCLUDED_BASENAMES: frozenset[str] = frozenset(
     {
         ".env",
+        ".mcp_oauth",
         ".people_salt",
         ".console_sessions.json",
         ".console_password.json",

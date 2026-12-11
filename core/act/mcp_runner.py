@@ -106,6 +106,22 @@ def find_claude(claude_bin: str | None = None) -> str | None:
     return None
 
 
+def uses_direct_mcp(cwd: Path | str | None = None, server: str = "meta") -> bool:
+    """True when the zero-LLM direct Python MCP client is ready for this brand and server."""
+    if cwd is None:
+        return False
+    try:
+        from core.connect import mcp_client
+        return bool(mcp_client.is_ready(cwd, server))
+    except Exception:
+        return False
+
+
+def can_run(cwd: Path | str | None = None, server: str = "meta", claude_bin: str | None = None) -> bool:
+    """True when either zero-LLM direct Python MCP is ready for this brand OR the Claude CLI is available."""
+    return uses_direct_mcp(cwd, server) or bool(find_claude(claude_bin))
+
+
 def check_allowed(tool: str, args: dict) -> None:
     """Raise Refused unless this exact call is one the owner controls may make."""
     if not isinstance(args, dict):
@@ -387,11 +403,23 @@ NOT_READY = re.compile(r"still connecting|tool not available|no such tool|not co
 
 def run_call(tool: str, args: dict, *, cwd: str | Path | None = None, claude_bin: str | None = None, timeout: int = 180,
              run=None, retries: int = 2, wait_s: float = 8, model: str | None = DEFAULT_MODEL) -> dict:
-    """One whitelisted call through `claude -p`. `run` is injectable for tests (defaults to subprocess.run).
-    The claude.ai connectors load in the background, so a fresh session can find the Meta tool not there yet. That
-    reply means no request reached Meta, so (and only then) the call is tried again, up to `retries` more times."""
+    """One whitelisted Meta MCP call. Defaults to zero-LLM direct Python MCP (`core.connect.mcp_client`) when
+    the brand has signed in to Meta MCP directly; falls back to `claude -p` otherwise (or when `run` is injected)."""
     check_allowed(tool, args)                       # raises Refused before anything starts
     from core import trace
+    from core.connect import mcp_client
+
+    if run is None and cwd and mcp_client.is_ready(cwd, "meta"):
+        with trace.meter("tool", f"direct_mcp: {tool}", root=cwd, standalone_kind="direct_mcp",
+                         via="direct_mcp", tool=tool, args=args) as m:
+            r = mcp_client.call_tool(cwd, "meta", tool, args, timeout=float(timeout),
+                                     allow_writes=tool not in READ_TOOLS)
+            r["tries"] = 1
+            m.set(usd=0.0, ok=bool(r["ok"]), error=r.get("error"),
+                  result={"ok": r["ok"], "seconds": r.get("seconds"), "via": "direct_mcp"})
+            m.sub_call(f"meta_mcp: {tool}", ok=bool(r["ok"]))
+        return r
+
     gate = trace.budget_gate(cwd, f"the Claude call {tool}") if cwd else None
     if gate:
         return {"ok": False, "tool": tool, "args": args, "response": None, "error": gate["error"], "seconds": 0,
@@ -704,10 +732,29 @@ def parse_stream(stdout: str, items: list[dict]) -> dict:
 
 
 def run_pull(items: list[dict], *, cwd: str | Path | None = None, **kw) -> dict:
-    """One headless session makes the plan's read-only calls (see _run_pull). Budget-gated and metered (core/trace.py):
-    one model entry, with each Meta tool call the session's stream shows as a sub-entry."""
+    """Make the plan's read-only Meta MCP calls. Defaults to zero-LLM direct Python MCP (`core.connect.mcp_client`)
+    when signed in; falls back to headless `claude -p` otherwise (or when `run` is injected)."""
     from core import trace
-    tools = ",".join(sorted({str(i.get("tool")) for i in items}))
+    from core.connect import mcp_client
+
+    tools_list = sorted({str(i.get("tool")) for i in items})
+    bad = [t for t in tools_list if t not in READ_ONLY_PULL]
+    if bad:
+        raise Refused(f"the pull may use only read-only tools; refused {bad}")
+    tools = ",".join(tools_list)
+
+    if kw.get("run") is None and cwd and mcp_client.is_ready(cwd, "meta"):
+        with trace.meter("tool", f"direct_mcp: {tools}", root=cwd, standalone_kind="direct_mcp",
+                         via="direct_mcp", tool=tools, args={"calls": len(items)}) as m:
+            r = mcp_client.call_batch(cwd, "meta", items, paginate_meta=True,
+                                      timeout=float(kw.get("timeout") or 600))
+            m.set(usd=0.0, ok=bool(r.get("ok")), error=r.get("error"),
+                  result={"ok": bool(r.get("ok")), "results": len(r.get("results") or []),
+                          "seconds": r.get("seconds"), "via": "direct_mcp"})
+            for c in r.get("tool_calls") or []:
+                m.sub_call(f"meta_mcp: {c['tool']}", ok=c["ok"])
+        return r
+
     gate = trace.budget_gate(cwd, "the read-only Meta pull") if cwd else None
     if gate:
         return {"ok": False, "results": [], "error": gate["error"], "seconds": 0, "cost_usd": None, "waiting": "budget",

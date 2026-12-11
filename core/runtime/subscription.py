@@ -35,7 +35,7 @@ SERVER = "aib"
 BUILTIN = ["Read", "Glob", "Grep", "Write", "Edit", "Agent", "Task"]
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 READ_TOOLS = {"Read", "Glob", "Grep"}
-SECRET_NAMES = (".env", ".dev.vars", "credentials", ".mcp.json")
+SECRET_NAMES = (".env", ".dev.vars", "credentials", ".mcp.json", ".mcp_oauth")
 # Superseded, simulated or test-value files stay on disk for history; no tool reads them for an answer.
 SUPERSEDED = ("/brand_brain/archive/", "/inputs/simulated/", "_test.", "_test_")
 API_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
@@ -81,7 +81,7 @@ def guard(paths: Paths, tool_name: str, tool_input: dict) -> str | None:
         return "Run subagents in the foreground here and wait for their answer (call again without run_in_background)."
     if tool_name in READ_TOOLS:
         p = tool_input.get("file_path") or tool_input.get("path") or str(paths.ws)
-        if any(s in Path(p).name.lower() for s in SECRET_NAMES):
+        if any(s in part.lower() for part in Path(p).parts for s in SECRET_NAMES):
             return "Secrets files are never read."
         if not (paths.inside(p, paths.ws) or paths.inside(p, paths.agent)):
             return "Reads are allowed only in the brand folder and the agent pack."

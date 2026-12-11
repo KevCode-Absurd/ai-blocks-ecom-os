@@ -1,5 +1,6 @@
 ---- MODULE GP2_OnboardingSync ----
 \* Verified trace conformance: Wave 3 Tier-1 yesterday+today delta sync, direct DuckDB windowed upsert, and async Tier-2 enrichment preserve .pull.lock exclusivity and live_today isolation (ADR-005).
+\* Conformance 2026-12-11: autosync recognizes zero-LLM direct Python MCP (`mcp_runner.can_run` / `uses_direct_mcp`) as a zero-model transport alongside Graph API; .pull.lock exclusivity and live_today isolation are unchanged.
 EXTENDS Naturals
 
 CONSTANTS BugMode

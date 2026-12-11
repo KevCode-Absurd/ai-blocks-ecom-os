@@ -454,7 +454,7 @@ def refresh_intraday_if_due(root: Path, *, now: datetime | None = None, refreshe
     if has_claude is None:
         def has_claude() -> bool:
             from core.act import mcp_runner
-            return bool(mcp_runner.find_claude())
+            return bool(mcp_runner.can_run(root))
     try:
         how = live_today.meta_route(root, has_claude)
     except Exception:

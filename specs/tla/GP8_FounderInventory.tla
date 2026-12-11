@@ -1,5 +1,6 @@
 ---- MODULE GP8_FounderInventory ----
 \* Verified trace conformance: Wave 3 desktop App lazy runtime init, server-side Excel fetch, log rotation, and crash/shutdown safety + Wave 4 optional RemoteServer cloud URL mode preserve founder & inventory invariants (ADR-005).
+\* Conformance 2026-12-11: catalog_stock accepts zero-LLM direct Python MCP via `mcp_runner.can_run` without changing batch size limits, approval gating, or unowned-product invariants.
 EXTENDS Naturals
 
 CONSTANTS BugMode, MaxBatch

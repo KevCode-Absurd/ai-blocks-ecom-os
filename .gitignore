@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+.mcp_oauth/
 /clients/*
 !/clients/example-brand/
 /clients/example-brand/outputs/

@@ -309,8 +309,9 @@ def apply(root: Path, body: dict, by: str = "owner", runner=None, cfg: dict | No
                 t.update(status="failed", result=f"not queued: {r.get('why')}")
             else:
                 from core.act import mcp_runner
-                if runner is not None or mcp_runner.find_claude():
-                    t.update(status="running", result=f"running: Claude is about to {verb} {item.get('adset_name')} in Meta")
+                if runner is not None or mcp_runner.can_run(root):
+                    who = "Direct MCP" if (runner is None and mcp_runner.uses_direct_mcp(root)) else "Claude"
+                    t.update(status="running", result=f"running: {who} is about to {verb} {item.get('adset_name')} in Meta")
                 else:
                     t.update(status="waiting_for_agent", result=f"waiting for the agent: {call['tool']} on ad set {aid}")
         append_event(con, ticket_id=tid, event_type="note", actor="value_rules",

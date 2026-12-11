@@ -708,9 +708,11 @@ def execute(con, root: Path, t: dict, cfg: dict | None = None, executor=None) ->
             return {"status": "failed", "dry_run": False, "route": "mcp", "calls": calls, "result": f"not queued: {r.get('why')}"}
         c = calls[0] if calls else {}
         from core.act import mcp_runner
-        if mcp_runner.find_claude():         # a click starts Claude now (background thread, see _finish_live)
+        if mcp_runner.can_run(root):         # direct Python MCP ($0 LLM) when connected, else Claude CLI
+            via_direct = mcp_runner.uses_direct_mcp(root)
+            who = "Direct MCP" if via_direct else "Claude"
             return {"status": "running", "dry_run": False, "route": "mcp", "calls": calls,
-                    "result": f"running: Claude is about to {verb} {t['entity_name']} in Meta"}
+                    "result": f"running: {who} is about to {verb} {t['entity_name']} in Meta"}
         return {"status": "waiting_for_agent", "dry_run": False, "route": "mcp", "calls": calls,
                 "result": f"waiting for the agent: {c.get('tool')} on {t['level']} {t['entity_id']}"
                           f"{' ' + c['args'].get('fields', '') if c.get('args', {}).get('fields') else ''}"}
@@ -738,7 +740,8 @@ def refresh_status(root: Path) -> dict:
         s = None
     cfg = config(root)
     mcp = cfg["route"] == "mcp"
-    live = mcp and bool(mcp_runner.find_claude())
+    direct_mcp = mcp and mcp_runner.uses_direct_mcp(root)
+    live = mcp and (direct_mcp or bool(mcp_runner.find_claude()))
     out = {**REFRESH}
     other = autosync.running(root) if REFRESH.get("state") != "running" else None
     if other:     # a pull started elsewhere (the always-on worker, the app opening in another window)
@@ -753,11 +756,13 @@ def refresh_status(root: Path) -> dict:
             "minutes_since_last": None if age is None else round(age, 1),
             "on_open_due": bool(live and autosync.on_open_due(root)),
             "pulls_meta": live or not mcp,
-            "note": ("Starts Claude on this computer, which reads today's numbers and yesterday's (until it is final) "
-                     "from your Meta connector (read only, nothing is changed), with the store's orders for the same "
-                     "days, and writes them over the old ones in the warehouse. About a minute." if live else
-                     "Meta numbers come in through the Meta connector in the nightly Claude run (the claude app is not "
-                     "on this computer). This button rebuilds the warehouse from the files already here.") if mcp else
+            "note": (("Connects straight to Meta MCP in Python (read only, no AI cost) to pull today's and yesterday's "
+                      "numbers plus store orders, and updates the warehouse in seconds." if direct_mcp else
+                      "Starts Claude on this computer, which reads today's numbers and yesterday's (until it is final) "
+                      "from your Meta connector (read only, nothing is changed), with the store's orders for the same "
+                      "days, and writes them over the old ones in the warehouse. About a minute.") if live else
+                     "Meta numbers come in through Meta MCP (connect it in Settings > Connections) or the Claude CLI. "
+                     "This button rebuilds the warehouse from the files already here.") if mcp else
                     "This button pulls today and yesterday from Meta (read only) and updates the warehouse."}
 
 
@@ -801,7 +806,8 @@ def refresh(root: Path, local: bool = False, runner=None, wait: bool = False, co
         return refresh_status(root)
     route = config(root)["route"]
     run = runner or mcp_runner
-    pull = not local and route == "mcp" and bool(run.find_claude())
+    can_mcp = mcp_runner.can_run(root) if runner is None else bool(run.find_claude())
+    pull = not local and route == "mcp" and can_mcp
     local_only = local or (route == "mcp" and not pull)
     if not local and (pull or route in ("api", "token")):
         return _refresh_engine(root, runner, wait, "resync" if resync else "quick")

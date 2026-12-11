@@ -375,9 +375,10 @@ def _tier2_heavy(root: Path, acct: str, day: date, include_creatives: bool, set_
             from core.connect import meta_api_runner, meta_mcp, meta_structure, sync as S
             new_ids = meta_structure.new_structure_ids(root, day)
             run_ = meta_api_runner.for_brand(root) or mcp_runner
-            # The token route costs nothing: new ads' creatives come in now. On the connector route a run is a model
-            # call, so they wait for the next pull's one call (window_plan) instead of a second run here.
-            if any(new_ids.values()) and not uses_model(run_) and run_.find_claude():
+            # The token route and Direct Python MCP cost $0: new ads' creatives come in now. On the Claude CLI route a run
+            # is a model call, so they wait for the next pull's one call (window_plan) instead of a second run here.
+            can_meta = run_.can_run(root) if hasattr(run_, "can_run") else bool(run_.find_claude())
+            if any(new_ids.values()) and not uses_model(run_, root) and can_meta:
                 set_stage("creatives")
                 _media_rounds(run_, root, acct, 1, backfill=False)
                 if (root / "meta" / "incoming").exists():
@@ -393,14 +394,22 @@ def _tier2_heavy(root: Path, acct: str, day: date, include_creatives: bool, set_
             pass
 
 
-def uses_model(run) -> bool:
-    """True when a pull through this runner is a model call (the Meta connector in Claude); False for the token route
-    (core/connect/meta_api_runner.GraphRunner: plain Graph API reads, no model, $0)."""
+def uses_model(run, root: Path | None = None) -> bool:
+    """True when a pull through this runner is a model call (Claude CLI); False for the token route
+    (core/connect/meta_api_runner.GraphRunner) or zero-LLM direct Python MCP ($0)."""
     try:
         from core.connect import meta_api_runner
-        return not isinstance(run, meta_api_runner.GraphRunner)
+        if isinstance(run, meta_api_runner.GraphRunner):
+            return False
     except Exception:
-        return True
+        pass
+    if root is not None and hasattr(run, "uses_direct_mcp"):
+        try:
+            if run.uses_direct_mcp(root):
+                return False
+        except Exception:
+            pass
+    return True
 
 
 def check_new_creatives(root: Path, creative_ids: list[str]) -> dict:
@@ -662,10 +671,10 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
     r.update(yesterday=include_y, recheck=recheck, extras=list(extras), ad_rows=ad_rows)
 
     # ---- the store's window, at the same time as Meta when it needs no Claude session
-    from core.connect import shopify_mcp
+    from core.connect import mcp_client, shopify_mcp
     st_cfg = conn.get("store") or {}
     store_by_claude = (not st_cfg.get("metabase") and st_cfg.get("route") in (None, "csv_drop")
-                       and shopify_mcp.can_pull(root, conn)[0])
+                       and shopify_mcp.can_pull(root, conn)[0] and not mcp_client.is_ready(root, "shopify"))
     since, mb_since = _store_since(root, include_y, today, recheck, delta_only=(mode == "quick"))
     store_box: dict = {}
 
@@ -683,7 +692,10 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
     pull: dict = {}
     meta_ok = False
     is_tier1_quick = (mode == "quick")
-    claude = bool(run_.find_claude()) if hasattr(run_, "find_claude") else True
+    if runner is None and hasattr(run_, "can_run"):
+        claude = bool(run_.can_run(root))
+    else:
+        claude = bool(run_.find_claude()) if hasattr(run_, "find_claude") else True
     by_api = route in ("api", "token")
     if by_api and runner is None and api_run is None:
         pull = {"route": "api", "skipped": "no META_ACCESS_TOKEN in this brand's .env (Settings > Sources > Meta ads)"}
@@ -710,9 +722,13 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
         got = _fold_results(root, items, res.get("results") or [], today)
         pull["saved"] = got["saved"]
         if got["meta"] is not None:
+            meta_src = (
+                meta_api_runner.ROUTE_LABEL if by_api
+                else ("Direct Meta MCP" if res.get("via") == "direct_mcp" else "Meta connector in Claude")
+            )
             live_today.save(root, today, meta=live_today.reconcile_snapshot_meta(got["meta"], got["campaigns"]),
                             campaigns=got["campaigns"], ads=got.get("ads"),
-                            meta_source=meta_api_runner.ROUTE_LABEL if by_api else "Meta connector in Claude",
+                            meta_source=meta_src,
                             cost_usd=res.get("cost_usd"),
                             seconds=res.get("seconds"), live_status=got.get("live_status"))
             say("Today's Meta numbers are in.", "today")
@@ -724,7 +740,7 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
             from core.connect import meta_structure
             rounds = {"nightly": 2, "resync": 3}.get(mode, 1)
             new_ids = {"x": [1]} if mode == "resync" else meta_structure.new_structure_ids(root, today)
-            if meta_ok and any(new_ids.values()) and mode != "resync" and uses_model(run_):
+            if meta_ok and any(new_ids.values()) and mode != "resync" and uses_model(run_, root):
                 # One model call per pull on the connector route (PRD 21 T6): the creatives and media of the ads this
                 # pull made known ride in the next pull's one call (window_plan adds them); never a second run now.
                 r["media"] = {"deferred": "next pull", "new": {k: len(v) for k, v in new_ids.items()}}

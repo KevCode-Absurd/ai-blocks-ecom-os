@@ -1,5 +1,5 @@
 ---- MODULE GP7_GrowthDraftSafety ----
-\* Verified trace conformance: Wave 2 landing/seo/retention desk_common + core/templates/ extraction (ADR-005).
+\* Verified trace conformance: Wave 2 desk_common + Wave 4 read-only direct Klaviyo MCP pull (`pull_klaviyo_mcp`) preserves draft-only retention safety invariants (ADR-005).
 EXTENDS Naturals
 
 CONSTANTS BugMode

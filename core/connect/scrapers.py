@@ -149,14 +149,28 @@ def _find_claude() -> str | None:
         return None
 
 
+def _direct_mcp_server_id(prefix: str) -> str:
+    """Map an MCP tool prefix like 'mcp__firecrawl' or 'mcp__apify' to a server_id in core.connect.mcp_client."""
+    low = str(prefix or "").strip().lower()
+    if "firecrawl" in low:
+        return "firecrawl"
+    if "apify" in low:
+        return "apify"
+    return low.removeprefix("mcp__").split("__", 1)[0].strip() or "firecrawl"
+
+
 def status(root: Path) -> dict:
     """What the Connect a scraper panel shows. Never returns a key value."""
+    from core.connect import mcp_client
+
     st = settings(root)
     keys = {p: bool(env_util.get_key(root, meta["key"])) for p, meta in PROVIDERS.items() if meta["key"]}
     claude = bool(_find_claude())
     prov = st["provider"]
     if prov == "mcp":
-        ready, why = claude, ("" if claude else "The Claude CLI was not found on this computer.")
+        direct_ready = mcp_client.is_ready(root, _direct_mcp_server_id(st["mcp_tool_prefix"]))
+        ready = direct_ready or claude
+        why = "" if ready else "Connect the remote MCP server in Settings > Connections (or install Claude CLI)."
     else:
         ready = keys.get(prov, False)
         why = "" if ready else f"{PROVIDERS[prov]['key']} is not in the brand .env or the workspace .env."
@@ -410,19 +424,28 @@ def _apify_profile(it: dict) -> dict:
 
 
 class McpProvider(Provider):
-    """A Firecrawl or Apify MCP server, driven by `claude -p` on the owner's plan."""
+    """A Firecrawl or Apify MCP server. Defaults to zero-LLM direct Python MCP (`core.connect.mcp_client`);
+    falls back to `claude -p` when direct MCP credentials are not configured (or when `runner` is injected)."""
     name = "mcp"
 
     def __init__(self, root: Path, prefix: str = DEFAULT_MCP_PREFIX, runner=None, claude_bin: str | None = None):
         self.root = Path(root)
         self.prefix = prefix
+        self.server_id = _direct_mcp_server_id(prefix)
         self.runner = runner
         self.claude = claude_bin or _find_claude()
 
+    def _use_direct(self) -> bool:
+        if self.runner is not None:
+            return False
+        from core.connect import mcp_client
+
+        return mcp_client.is_ready(self.root, self.server_id)
+
     def ready(self):
-        if self.runner or self.claude:
+        if self._use_direct() or self.runner or self.claude:
             return True, ""
-        return False, "The Claude CLI was not found on this computer."
+        return False, "Connect the remote MCP server in Settings > Connections (or install Claude CLI)."
 
     def _ask(self, task: str, timeout: int = 240) -> tuple[Any, str | None]:
         if not (self.runner or self.claude):
@@ -465,6 +488,22 @@ class McpProvider(Provider):
 
     def search(self, query, limit=10, platform=""):
         n = max(1, min(20, int(limit or 10)))
+        if self._use_direct():
+            from core.connect import mcp_client
+
+            tool = "firecrawl_search" if self.server_id == "firecrawl" else "search"
+            res = mcp_client.call_tool(self.root, self.server_id, tool, {"query": query, "limit": n})
+            if not res.get("ok"):
+                return {"ok": False, "results": [], "credits": None, "error": res.get("error"), "via": "direct_mcp"}
+            resp = res.get("response")
+            items = resp.get("data") if isinstance(resp, dict) else (resp if isinstance(resp, list) else [])
+            if isinstance(items, dict):
+                items = items.get("web") or items.get("results") or []
+            rows = [
+                {"url": str(r.get("url") or ""), "title": str(r.get("title") or ""), "description": str(r.get("description") or "")}
+                for r in (items or []) if isinstance(r, dict) and r.get("url")
+            ]
+            return {"ok": True, "results": rows[:n], "credits": None, "error": None, "via": "direct_mcp"}
         data, err = self._ask(f"Search the web with the scraper tool for: {query}\nReturn at most {n} results as "
                               '{"results": [{"url": "...", "title": "...", "description": "..."}]}. '
                               'If the tool fails, return {"error": "<what it said>"}.')
@@ -475,6 +514,21 @@ class McpProvider(Provider):
         return {"ok": True, "results": res[:n], "credits": None, "error": None}
 
     def scrape(self, url):
+        if self._use_direct():
+            from core.connect import mcp_client
+
+            tool = "firecrawl_scrape" if self.server_id == "firecrawl" else "scrape"
+            res = mcp_client.call_tool(self.root, self.server_id, tool, {"url": url, "formats": ["markdown"]})
+            if not res.get("ok"):
+                return {"ok": False, "url": url, "credits": None, "error": res.get("error"), "via": "direct_mcp"}
+            resp = res.get("response")
+            d = resp.get("data") if isinstance(resp, dict) and isinstance(resp.get("data"), dict) else (resp if isinstance(resp, dict) else {})
+            md = str(d.get("markdown") or res.get("raw_text") or "")[:20000]
+            meta = d.get("metadata") if isinstance(d.get("metadata"), dict) else {}
+            return {"ok": True, "url": url, "final_url": str(meta.get("sourceURL") or d.get("final_url") or url),
+                    "status": meta.get("statusCode"), "title": str(meta.get("title") or d.get("title") or ""),
+                    "description": str(meta.get("description") or d.get("description") or ""),
+                    "markdown": md, "credits": None, "error": None, "via": "direct_mcp"}
         data, err = self._ask(f"Fetch this page with the scraper tool: {url}\nReturn "
                               '{"final_url": "...", "title": "...", "description": "...", "markdown": "<the first 6000 '
                               'characters of the page text>"}. If the tool fails, return {"error": "<what it said>"}.')

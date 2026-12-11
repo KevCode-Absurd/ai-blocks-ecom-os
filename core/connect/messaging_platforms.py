@@ -1024,19 +1024,69 @@ def _pager(transport, url, headers, *, secrets, sleep, method="GET", body=None) 
     return rows
 
 
+def _mcp_list(resp) -> list:
+    if isinstance(resp, list):
+        return resp
+    if isinstance(resp, dict):
+        for k in ("data", "items", "flows", "campaigns", "lists", "segments", "metrics"):
+            if isinstance(resp.get(k), list):
+                return resp[k]
+    return []
+
+
+def pull_klaviyo_mcp(root: Path, *, now: datetime | None = None, invoker=None) -> dict:
+    """Read-only Klaviyo snapshot through direct zero-LLM Klaviyo MCP (`https://mcp.klaviyo.com/mcp?read-only=true`)."""
+    from core.connect import mcp_client
+
+    root = Path(root)
+    gaps: list[str] = []
+
+    def _call(tool_name: str, args: dict | None = None) -> list:
+        res = mcp_client.call_tool(root, "klaviyo", tool_name, args or {}, invoker=invoker)
+        if not res.get("ok"):
+            gaps.append(f"{tool_name}: {res.get('error') or 'failed'}")
+            return []
+        return _mcp_list(res.get("response"))
+
+    flows = _call("klaviyo_get_flows")
+    campaigns_email = _call("klaviyo_get_campaigns", {"channel": "email"})
+    campaigns_sms = _call("klaviyo_get_campaigns", {"channel": "sms"})
+    lists = [_norm_group(g) for g in _call("klaviyo_get_lists")]
+    segments = [_norm_group(g) for g in _call("klaviyo_get_segments")]
+    metrics = _call("klaviyo_get_metrics")
+    snap = save_klaviyo_snapshot(
+        root,
+        flows=flows,
+        campaigns={"email": campaigns_email, "sms": campaigns_sms},
+        lists=lists,
+        segments=segments,
+        metrics=metrics,
+        reports={"flows": {}, "campaigns": {}},
+        source="direct_mcp",
+        gaps=gaps,
+        now=now,
+    )
+    snap["via"] = "direct_mcp"
+    return snap
+
+
 def pull_klaviyo(root: Path, *, transport: Transport | None = None, sleep: Callable[[float], None] | None = None,
                  now: datetime | None = None) -> dict:
     """Read-only Klaviyo snapshot: flows, campaigns, lists, segments, metrics (Placed Order id) and the flow and
-    campaign values reports for the last 30 and 90 days. The two report endpoints are POST queries that only read.
-    Writes outputs/retention_desk/platform/klaviyo_snapshot.json atomically and returns a summary."""
+    campaign values reports for the last 30 and 90 days. Uses direct zero-LLM Klaviyo MCP automatically when signed in
+    without a private API key. Writes outputs/retention_desk/platform/klaviyo_snapshot.json atomically."""
     root = Path(root)
+    key = env_util.get_key(root, "KLAVIYO_PRIVATE_API_KEY")
+    if not key:
+        from core.connect import mcp_client
+
+        if transport is None and mcp_client.is_ready(root, "klaviyo"):
+            return pull_klaviyo_mcp(root, now=now)
+        raise PlatformError("KLAVIYO_PRIVATE_API_KEY is not in this brand's .env. Connect Klaviyo MCP in "
+                            "Settings > Connections, add the key, or import a Klaviyo CSV export.")
     transport = transport or _urllib_transport
     sleep = sleep or time.sleep
     secrets = _secrets(root)
-    key = env_util.get_key(root, "KLAVIYO_PRIVATE_API_KEY")
-    if not key:
-        raise PlatformError("KLAVIYO_PRIVATE_API_KEY is not in this brand's .env. Add it, or import a Klaviyo CSV "
-                            "export, or use the Klaviyo connector (runtime/klaviyo_via_mcp.md).")
     headers = _headers("klaviyo", {"KLAVIYO_PRIVATE_API_KEY": key})
     del key
     B = KLAVIYO_BASE + "/api"
