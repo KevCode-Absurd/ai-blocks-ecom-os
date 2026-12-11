@@ -654,6 +654,8 @@
     if (leafTab.focus) {
       const card = stage.querySelector(`[data-card="${leafTab.focus}"]`) || stage.querySelector(`[data-card*="${leafTab.focus.replace(/s$/, "")}"]`);
       if (card) {
+        const det = card.tagName === "DETAILS" ? card : card.closest("details");
+        if (det) det.open = true;
         card.classList.add("hub-focus");
         requestAnimationFrame(() => card.scrollIntoView({ block: "start", behavior: "smooth" }));
       }

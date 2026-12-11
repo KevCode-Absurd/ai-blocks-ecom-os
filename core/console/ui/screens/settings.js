@@ -166,11 +166,20 @@
     }
     function checklist() {
       const items = setupItems();
-      const jump = (x) => { const t = cards[x.go]; if (t) { t.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }); t.classList.remove("settings-flash"); void t.offsetWidth; t.classList.add("settings-flash"); } };
+      const jump = (x) => {
+        const t = cards[x.go];
+        if (!t) return;
+        const det = t.closest("details");
+        if (det) det.open = true;
+        requestAnimationFrame(() => {
+          t.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+          t.classList.remove("settings-flash"); void t.offsetWidth; t.classList.add("settings-flash");
+        });
+      };
       return h("ol", { class: "settings-steps", "aria-label": "Set-up steps" }, items.map((x, i) => h("li", { class: x.done ? "done" : "" },
         h("span", { class: "settings-sn", "aria-hidden": "true" }, x.done ? svgIcon(TICK, "settings-ti") : String(i + 1)),
         h("span", { class: "settings-st" }, x.label, h("span", { class: "sr" }, x.done ? " (done)" : " (to do)")),
-        x.done ? h("span", { class: "settings-sd" }, "Done") : h("button", { class: "btn text sm", type: "button", onclick: () => jump(x) }, x.cta + " →"))));
+        x.done ? h("span", { class: "settings-sd" }, "Done") : h("button", { class: "btn text sm", type: "button", onclick: () => jump(x) }, x.cta + " ->"))));
     }
 
     // ------------------------------------------------------------ 2. the permission matrix
@@ -397,10 +406,45 @@
       cards[id] = K.card({ id, ...DEF[id], body: bodies[id], cls: "settings-card" });
     }
     el.replaceChildren(head);
-    const list = Object.keys(parts).map((id) => cards[id]);
-    // Appearance (kit.js): this person's theme, density, number style, words, default range, motion and sidebar
-    if (K.appearance) list.push(K.appearance());
-    K.layout(el, "settings", list);
+    const essentials = [cards.control, cards.todo];
+    if (K.appearance) essentials.push(K.appearance());
+    K.layout(el, "settings", essentials);
+
+    // Progressive disclosure: group the remaining 9 power-user cards into 4 clean expandable sections
+    const modesArr = Object.values(S.autonomy || {});
+    const autoCount = modesArr.filter((a) => a.mode === "auto").length;
+    const askCount = modesArr.filter((a) => a.mode === "ask").length;
+    const advStack = h("div", { class: "settings-adv-stack" },
+      K.disclose({
+        summary: "Agent permissions & Meta guardrails",
+        hint: "Choose what runs automatically vs asks for approval, plus target CPA and 72-hour protection.",
+        meta: `${autoCount} auto, ${askCount} ask`,
+        open: false,
+        body: h("div", { class: "settings-disc-grid" }, cards.autonomy, cards.guardrails),
+      }),
+      K.disclose({
+        summary: "Notifications, approval channels & AI models",
+        hint: "Morning briefs, quiet hours, Slack/WhatsApp/Email delivery, and model routing.",
+        meta: CH[S.channel.current]?.label || "Channels & models",
+        open: false,
+        body: h("div", { class: "settings-disc-grid" }, cards.notify, cards.channel, cards.models),
+      }),
+      K.disclose({
+        summary: "Modules this brand uses",
+        hint: "Turn individual desks and hubs on or off for this workspace.",
+        meta: "Workspace switches",
+        open: false,
+        body: h("div", { class: "settings-disc-grid" }, cards.modules),
+      }),
+      K.disclose({
+        summary: "Meta launch defaults",
+        hint: "Creative extras, ad placements, and UTM tracking tags for newly created campaigns.",
+        meta: "3 defaults",
+        open: false,
+        body: h("div", { class: "settings-disc-grid" }, cards.extras, cards.placements, cards.utms),
+      })
+    );
+    el.append(advStack);
   }
 
   window.SCREENS = window.SCREENS || [];

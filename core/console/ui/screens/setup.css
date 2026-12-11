@@ -1,7 +1,9 @@
 /* Setup (screens/setup.js) on top of app.css and kit.css: the track of steps, the next step, the checklist and (agencies)
    every brand's progress. Ink only; prefix su-. The top-bar brand switcher (.bsw) styles live here too. */
-.su { display:grid; gap:var(--sp-4); }
+.su { display:grid; gap:var(--sp-4); padding-bottom:24px; }
 .su .grow { flex:1; }
+.su-more-stack { display:grid; gap:14px; }
+.su-more-stack > .card { margin:0; }
 .su code { font:500 12.5px/1.4 var(--mono); }
 
 /* ------------------------------------------------------------------ dots (track, checklist, next) */
@@ -17,7 +19,7 @@
 /* ------------------------------------------------------------------ the track */
 .su-prog { height:4px; margin:2px 0 var(--sp-5); border-radius:2px; background:var(--line); overflow:hidden; }
 .su-prog i { display:block; height:100%; background:var(--text); border-radius:2px; transition:width .6s var(--ease); }
-.su-track { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(var(--n), minmax(0,1fr)); }
+.su-track { list-style:none; margin:0; padding:0 0 6px; display:grid; grid-template-columns:repeat(var(--n), minmax(92px,1fr)); overflow-x:auto; scrollbar-width:thin; }
 .su-ti { position:relative; min-width:0; }
 .su-ti + .su-ti::before { content:""; position:absolute; top:16px; left:calc(-50% + 18px); right:calc(50% + 18px); border-top:2px solid var(--line); }
 .su-ti.done + .su-ti::before, .su-ti.done + .su-ti.done::before { border-top-color:var(--text); }

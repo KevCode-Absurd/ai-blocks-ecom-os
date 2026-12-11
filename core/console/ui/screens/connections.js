@@ -1,8 +1,7 @@
-/* Settings > Connections (PRD 25): every service the console can use, one tile each, grouped.
-   Also manages Direct Python MCP connections (zero-LLM default): 1-click OAuth sign-in, adding or pasting
-   custom remote MCP servers, inspecting live MCP tools, write-scope access for pausing/restarting/publishing
-   ads, and Agency multi-brand auto-discovery with rate-limit-safe dynamic import.
-   Data: GET /api/desk/setup/list and /api/desk/mcp/* (core/console/mcp_routes.py).
+/* Settings > Connections: progressive disclosure, 1-click Direct Python MCP default.
+   Shows one clear next step at the top, active/core connections cleanly below with a single action
+   per tile, and tucks optional MCPs, manual API keys, and engine overrides into disclosures.
+   All backend endpoints and features remain 100% intact (core/console/mcp_routes.py).
    Names only; no secret or token value ever reaches the page.
    Styles: screens/connections.css (prefix cn-). */
 (() => {
@@ -11,7 +10,8 @@
   const { h } = UI;
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V4M15 7V4M7 7h10v4a5 5 0 0 1-10 0z"/><path d="M12 16v4"/></svg>';
   const GROUPS = ["Ads", "Store", "Search", "Messages", "AI"];
-  const WORD = { connected: "Connected", broken: "Check failed", partial: "Half done", off: "" };
+  const CORE_MCP_IDS = new Set(["meta", "shopify"]);
+  const WORD = { connected: "Connected", broken: "Check failed", partial: "Half done", off: "Not connected" };
   let off = null;
   let pollTimer = null;
   let importPollTimer = null;
@@ -27,13 +27,12 @@
   }
 
   function mcpSubtitle(s, mode) {
-    if (mode === "claude") return s.connected ? "Signed in, paused while Claude mode is on" : "Paused while Claude mode is on";
+    if (mode === "claude") return s.connected ? "Signed in, paused while Claude fallback is on" : "Paused while Claude fallback is on";
     if (s.ready) {
       const srcTag = s.auth_source === "agency" ? "Agency sign-in, " : "";
       if (s.auth === "oauth2") {
         const writeTag = s.supports_write ? (s.has_write_scope ? "pause and publish ready, " : "read only, ") : "";
-        const toolTag = s.tools_count ? `${s.tools_count} tools, ` : "";
-        return `${srcTag}${writeTag}${toolTag}zero AI cost`;
+        return `${srcTag}${writeTag}zero AI cost`;
       }
       if (s.auth === "bearer") {
         const keyInfo = s.auth_source === "env" && s.env_key ? `${s.env_key}, ` : "key saved, ";
@@ -41,9 +40,9 @@
       }
       return `${srcTag}connected directly, zero AI cost`;
     }
-    if (s.auth === "oauth2") return s.url ? "Click Connect to sign in once" : "Click Edit to add server URL";
-    if (s.env_key) return `Add ${s.env_key} or click Edit to paste a key`;
-    return "Click Edit to finish setup";
+    if (s.auth === "oauth2") return s.url ? "1-click browser sign-in, zero AI cost" : "Add server URL to connect";
+    if (s.env_key) return `Paste API key or set ${s.env_key}`;
+    return "Finish quick setup";
   }
 
   function parseHeaderLines(raw) {
@@ -60,32 +59,20 @@
   }
 
   function buildCustomMcpPanel(mcp, catalog, editTarget, onDone, onClose) {
-    let tab = editTarget ? "form" : "paste";
     const box = h("div", { class: "cn-drawer" });
 
     const renderBody = () => {
-      const btnPaste = h("button", {
-        class: `cn-tab${tab === "paste" ? " is-on" : ""}`, type: "button",
-        onClick: () => { tab = "paste"; renderBody(); }
-      }, "Paste URL or JSON");
-      const btnForm = h("button", {
-        class: `cn-tab${tab === "form" ? " is-on" : ""}`, type: "button",
-        onClick: () => { tab = "form"; renderBody(); }
-      }, editTarget ? `Edit ${editTarget.label || editTarget.id}` : "Quick add or presets");
       const btnClose = h("button", { class: "btn line sm", type: "button", onClick: onClose }, "Close");
 
-      const head = h("div", { class: "cn-drawer-head" },
-        h("div", { class: "cn-tabs" }, btnPaste, btnForm),
-        btnClose);
-
-      if (tab === "paste") {
+      if (!editTarget) {
+        // Default fast path: 1-step paste URL or JSON, with presets and manual form tucked below
         const ta = h("textarea", {
           class: "cn-textarea",
-          rows: 6,
-          placeholder: 'Paste a remote MCP URL (https://mcp.stripe.com) or a JSON config snippet like:\n{\n  "mcpServers": {\n    "stripe": { "url": "https://mcp.stripe.com" }\n  }\n}'
+          rows: 4,
+          placeholder: 'Paste any remote MCP URL (e.g. https://mcp.stripe.com) or a mcpServers JSON block'
         });
         const scopeSel = h("select", { class: "cn-input" },
-          h("option", { value: "brand" }, "This brand only"),
+          h("option", { value: "brand" }, "This brand only (Recommended)"),
           ...(mcp.agency_available ? [h("option", { value: "agency" }, "All agency brands")] : [])
         );
         const submitBtn = h("button", { class: "btn primary sm", type: "button" }, "Import MCP");
@@ -104,124 +91,168 @@
             if (K.toast) K.toast(e.message || "Could not import pasted MCP.", "bad");
           }
         });
+
+        const manualBox = buildManualForm(mcp, catalog, null, onDone);
+        const presetChips = catalog.length
+          ? h("div", { class: "cn-presets" },
+              h("span", { class: "cn-preset-lbl" }, "Or pick a popular server:"),
+              ...catalog.map((p) => {
+                const chip = h("button", { class: "cn-chip-btn", type: "button", title: p.note || p.label }, p.label.replace(" MCP", ""));
+                chip.addEventListener("click", () => {
+                  manualBox.fillPreset(p);
+                  manualDisclosure.open = true;
+                  manualBox.focusUrl();
+                });
+                return chip;
+              }))
+          : null;
+
+        const manualDisclosure = K.disclose({
+          summary: "Configure manually (URL, auth type, API key, headers)",
+          hint: "Only needed if you want to set a custom ID, Bearer token, or HTTP headers.",
+          open: false,
+          body: manualBox.el,
+        });
+
         box.replaceChildren(
-          head,
-          h("p", { class: "cn-help-line" }, "Paste any remote Streamable HTTP MCP URL or a Claude / Cursor mcpServers JSON block. API keys and headers stay encrypted in .mcp_oauth and are never shown again."),
+          h("div", { class: "cn-drawer-head" },
+            h("div", null,
+              h("b", null, "Add or paste any MCP server"),
+              h("p", { class: "cn-help-line" }, "Paste a remote MCP URL or Claude / Cursor JSON block. Secrets stay local in .mcp_oauth.")),
+            btnClose),
           ta,
           h("div", { class: "cn-form-foot" },
             h("label", { class: "cn-inline-field" }, h("span", null, "Save for"), scopeSel),
-            submitBtn)
+            submitBtn),
+          ...(presetChips ? [presetChips] : []),
+          manualDisclosure
         );
         return;
       }
 
-      // Tab 2: Quick add presets + manual edit form
-      const idIn = h("input", { class: "cn-input", placeholder: "e.g. stripe, google_ads", value: editTarget ? editTarget.id : "", disabled: Boolean(editTarget) });
-      const labelIn = h("input", { class: "cn-input", placeholder: "e.g. Stripe MCP", value: editTarget ? (editTarget.label || "") : "" });
-      const urlIn = h("input", { class: "cn-input", placeholder: "https://mcp.example.com/mcp", value: editTarget ? (editTarget.url || "") : "" });
-      const authIn = h("select", { class: "cn-input" },
-        h("option", { value: "oauth2" }, "OAuth 2.1 (1-click sign-in)"),
-        h("option", { value: "bearer" }, "API Key / Bearer token"),
-        h("option", { value: "none" }, "Open / custom headers only")
-      );
-      authIn.value = editTarget ? (editTarget.auth || "oauth2") : "oauth2";
-      const groupIn = h("select", { class: "cn-input" },
-        ...["Ads", "Store", "Search", "Messages", "AI", "Custom"].map((g) => h("option", { value: g }, g))
-      );
-      groupIn.value = editTarget ? (editTarget.group || "Custom") : "Custom";
-      const tokenIn = h("input", { class: "cn-input", type: "password", placeholder: "Optional API key or Bearer token (stored in .mcp_oauth)" });
-      const envIn = h("input", { class: "cn-input", placeholder: "Optional .env key name (e.g. STRIPE_API_KEY)", value: editTarget ? (editTarget.env_key || "") : "" });
-      const hdrIn = h("textarea", { class: "cn-textarea cn-textarea-sm", rows: 2, placeholder: "Optional extra headers, one per line: X-API-Key: your-key" });
-      const scopeSel = h("select", { class: "cn-input" },
-        h("option", { value: "brand" }, "This brand only"),
-        ...(mcp.agency_available ? [h("option", { value: "agency" }, "All agency brands")] : [])
-      );
-
-      const presetRow = !editTarget && catalog.length
-        ? h("div", { class: "cn-presets" },
-            h("span", { class: "cn-preset-lbl" }, "Quick presets:"),
-            ...catalog.map((p) => {
-              const chip = h("button", { class: "cn-chip-btn", type: "button", title: p.note || p.label }, p.label.replace(" MCP", ""));
-              chip.addEventListener("click", () => {
-                idIn.value = p.id || "";
-                labelIn.value = p.label || "";
-                urlIn.value = p.url || "";
-                authIn.value = p.auth || "oauth2";
-                groupIn.value = p.group || "Custom";
-                envIn.value = p.env_key || "";
-              });
-              return chip;
-            }))
-        : null;
-
-      const saveBtn = h("button", { class: "btn primary sm", type: "button" }, editTarget ? "Save changes" : "Add MCP");
-      saveBtn.addEventListener("click", async () => {
-        const sid = idIn.value.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_");
-        if (!sid) { if (K.toast) K.toast("Enter a server id.", "bad"); return; }
-        if (!urlIn.value.trim()) { if (K.toast) K.toast("Enter the remote MCP server URL.", "bad"); return; }
-        saveBtn.disabled = true;
-        saveBtn.textContent = "Saving...";
-        try {
-          const body = {
-            server: sid,
-            label: labelIn.value.trim() || sid,
-            url: urlIn.value.trim(),
-            auth: authIn.value,
-            group: groupIn.value,
-            env_key: envIn.value.trim() || "",
-            scope: scopeSel.value,
-          };
-          if (tokenIn.value.trim()) body.bearer_token = tokenIn.value.trim();
-          const hdrs = parseHeaderLines(hdrIn.value);
-          if (Object.keys(hdrs).length) body.headers = hdrs;
-          await UI.api("/api/desk/mcp/configure", { method: "POST", body });
-          if (K.toast) K.toast(`Saved ${body.label}.`);
-          onDone();
-        } catch (e) {
-          saveBtn.disabled = false;
-          saveBtn.textContent = editTarget ? "Save changes" : "Add MCP";
-          if (K.toast) K.toast(e.message || "Could not save MCP server.", "bad");
-        }
-      });
-
-      const footBtns = [saveBtn];
-      if (editTarget) {
-        const rmBtn = h("button", { class: "btn line sm", type: "button" }, editTarget.builtin ? "Reset to default" : "Remove MCP");
-        rmBtn.addEventListener("click", async () => {
-          rmBtn.disabled = true;
-          try {
-            await UI.api("/api/desk/mcp/remove", { method: "POST", body: { server: editTarget.id, scope: scopeSel.value } });
-            if (K.toast) K.toast(editTarget.builtin ? `Reset ${editTarget.label} to default.` : `Removed ${editTarget.label}.`);
-            onDone();
-          } catch (e) {
-            rmBtn.disabled = false;
-            if (K.toast) K.toast(e.message || "Could not remove MCP.", "bad");
-          }
-        });
-        footBtns.unshift(rmBtn);
-      }
-
+      // Edit mode for an existing server
+      const manualBox = buildManualForm(mcp, catalog, editTarget, onDone);
       box.replaceChildren(
-        head,
-        ...(presetRow ? [presetRow] : []),
-        h("div", { class: "cn-form-grid" },
-          h("label", { class: "cn-field" }, h("span", null, "Server ID"), idIn),
-          h("label", { class: "cn-field" }, h("span", null, "Display name"), labelIn),
-          h("label", { class: "cn-field cn-span-2" }, h("span", null, "Remote MCP URL"), urlIn),
-          h("label", { class: "cn-field" }, h("span", null, "Sign-in method"), authIn),
-          h("label", { class: "cn-field" }, h("span", null, "Group"), groupIn),
-          h("label", { class: "cn-field" }, h("span", null, "API key / Bearer token (optional)"), tokenIn),
-          h("label", { class: "cn-field" }, h("span", null, ".env variable name (optional)"), envIn),
-          h("label", { class: "cn-field cn-span-2" }, h("span", null, "Custom headers (optional)"), hdrIn)
-        ),
-        h("div", { class: "cn-form-foot" },
-          h("label", { class: "cn-inline-field" }, h("span", null, "Save for"), scopeSel),
-          h("div", { class: "cn-btn-row" }, ...footBtns))
+        h("div", { class: "cn-drawer-head" },
+          h("div", null,
+            h("b", null, `Edit ${editTarget.label || editTarget.id}`),
+            h("p", { class: "cn-help-line" }, "Update the server URL, key, or reset it back to default.")),
+          btnClose),
+        manualBox.el
       );
     };
 
     renderBody();
     return box;
+  }
+
+  function buildManualForm(mcp, catalog, editTarget, onDone) {
+    const idIn = h("input", { class: "cn-input", placeholder: "e.g. stripe, google_ads", value: editTarget ? editTarget.id : "", disabled: Boolean(editTarget) });
+    const labelIn = h("input", { class: "cn-input", placeholder: "e.g. Stripe MCP", value: editTarget ? (editTarget.label || "") : "" });
+    const urlIn = h("input", { class: "cn-input", placeholder: "https://mcp.example.com/mcp", value: editTarget ? (editTarget.url || "") : "" });
+    const authIn = h("select", { class: "cn-input" },
+      h("option", { value: "oauth2" }, "OAuth 2.1 (1-click sign-in, recommended)"),
+      h("option", { value: "bearer" }, "API Key / Bearer token"),
+      h("option", { value: "none" }, "Open / custom headers only")
+    );
+    authIn.value = editTarget ? (editTarget.auth || "oauth2") : "oauth2";
+    const groupIn = h("select", { class: "cn-input" },
+      ...["Ads", "Store", "Search", "Messages", "AI", "Custom"].map((g) => h("option", { value: g }, g))
+    );
+    groupIn.value = editTarget ? (editTarget.group || "Custom") : "Custom";
+    const tokenIn = h("input", { class: "cn-input", type: "password", placeholder: "Paste API key or Bearer token (stored in .mcp_oauth)" });
+    const envIn = h("input", { class: "cn-input", placeholder: "e.g. STRIPE_API_KEY", value: editTarget ? (editTarget.env_key || "") : "" });
+    const hdrIn = h("textarea", { class: "cn-textarea cn-textarea-sm", rows: 2, placeholder: "X-API-Key: your-key (one per line)" });
+    const scopeSel = h("select", { class: "cn-input" },
+      h("option", { value: "brand" }, "This brand only (Recommended)"),
+      ...(mcp.agency_available ? [h("option", { value: "agency" }, "All agency brands")] : [])
+    );
+
+    const saveBtn = h("button", { class: "btn primary sm", type: "button" }, editTarget ? "Save changes" : "Add MCP");
+    saveBtn.addEventListener("click", async () => {
+      const sid = idIn.value.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_");
+      if (!sid) { if (K.toast) K.toast("Enter a server id.", "bad"); return; }
+      if (!urlIn.value.trim()) { if (K.toast) K.toast("Enter the remote MCP server URL.", "bad"); return; }
+      saveBtn.disabled = true;
+      saveBtn.textContent = "Saving...";
+      try {
+        const body = {
+          server: sid,
+          label: labelIn.value.trim() || sid,
+          url: urlIn.value.trim(),
+          auth: authIn.value,
+          group: groupIn.value,
+          env_key: envIn.value.trim() || "",
+          scope: scopeSel.value,
+        };
+        if (tokenIn.value.trim()) body.bearer_token = tokenIn.value.trim();
+        const hdrs = parseHeaderLines(hdrIn.value);
+        if (Object.keys(hdrs).length) body.headers = hdrs;
+        await UI.api("/api/desk/mcp/configure", { method: "POST", body });
+        if (K.toast) K.toast(`Saved ${body.label}.`);
+        onDone();
+      } catch (e) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = editTarget ? "Save changes" : "Add MCP";
+        if (K.toast) K.toast(e.message || "Could not save MCP server.", "bad");
+      }
+    });
+
+    const footBtns = [saveBtn];
+    if (editTarget) {
+      const rmBtn = h("button", { class: "btn line sm", type: "button" }, editTarget.builtin ? "Reset to default" : "Remove MCP");
+      rmBtn.addEventListener("click", async () => {
+        rmBtn.disabled = true;
+        try {
+          await UI.api("/api/desk/mcp/remove", { method: "POST", body: { server: editTarget.id, scope: scopeSel.value } });
+          if (K.toast) K.toast(editTarget.builtin ? `Reset ${editTarget.label} to default.` : `Removed ${editTarget.label}.`);
+          onDone();
+        } catch (e) {
+          rmBtn.disabled = false;
+          if (K.toast) K.toast(e.message || "Could not remove MCP.", "bad");
+        }
+      });
+      footBtns.unshift(rmBtn);
+    }
+
+    const showKeyFirst = editTarget && editTarget.auth === "bearer";
+    const advFields = K.disclose({
+      summary: "More options (group, .env variable, custom headers)",
+      open: false,
+      body: h("div", { class: "cn-form-grid" },
+        h("label", { class: "cn-field" }, h("span", null, "Server ID"), idIn),
+        h("label", { class: "cn-field" }, h("span", null, "Group"), groupIn),
+        h("label", { class: "cn-field" }, h("span", null, ".env variable name (optional)"), envIn),
+        ...(showKeyFirst ? [] : [h("label", { class: "cn-field" }, h("span", null, "API key / Bearer token (optional)"), tokenIn)]),
+        h("label", { class: "cn-field cn-span-2" }, h("span", null, "Custom headers (optional)"), hdrIn)
+      ),
+    });
+
+    const el = h("div", { class: "cn-manual-form" },
+      h("div", { class: "cn-form-grid" },
+        h("label", { class: "cn-field" }, h("span", null, "Display name"), labelIn),
+        h("label", { class: "cn-field" }, h("span", null, "Sign-in method"), authIn),
+        h("label", { class: "cn-field cn-span-2" }, h("span", null, "Remote MCP URL"), urlIn),
+        ...(showKeyFirst ? [h("label", { class: "cn-field cn-span-2" }, h("span", null, "API key / Bearer token"), tokenIn)] : [])
+      ),
+      advFields,
+      h("div", { class: "cn-form-foot" },
+        h("label", { class: "cn-inline-field" }, h("span", null, "Save for"), scopeSel),
+        h("div", { class: "cn-btn-row" }, ...footBtns))
+    );
+
+    return {
+      el,
+      fillPreset(p) {
+        idIn.value = p.id || "";
+        labelIn.value = p.label || "";
+        urlIn.value = p.url || "";
+        authIn.value = p.auth || "oauth2";
+        groupIn.value = p.group || "Custom";
+        envIn.value = p.env_key || "";
+      },
+      focusUrl() { setTimeout(() => urlIn.focus(), 40); },
+    };
   }
 
   function buildAgencyPanel(el, mcp, startConnectFn, onReload, onClose) {
@@ -231,6 +262,8 @@
 
     const metaSrv = (mcp.servers || []).find((s) => s.id === "meta");
     const shopSrv = (mcp.servers || []).find((s) => s.id === "shopify");
+    const hasAgencyAuth = Boolean((metaSrv && metaSrv.agency_connected) || (shopSrv && shopSrv.agency_connected));
+    let agStep = hasAgencyAuth ? 2 : 1;
 
     const pollImport = () => {
       stopImportPoll();
@@ -239,9 +272,7 @@
         try {
           importJob = await UI.api("/api/desk/mcp/agency/import_status", { fresh: true });
           renderPanel();
-          if (!importJob || importJob.state !== "running") {
-            stopImportPoll();
-          }
+          if (!importJob || importJob.state !== "running") stopImportPoll();
         } catch (_) { /* ignore transient poll errors */ }
       }, 2000);
     };
@@ -254,6 +285,8 @@
         if (!discovered.suggestions || !discovered.suggestions.length) {
           const errs = Object.values(discovered.errors || {}).join(" ");
           if (K.toast) K.toast(errs || "No accounts or stores found yet. Connect Meta or Shopify first.", "bad");
+        } else {
+          agStep = 3;
         }
         renderPanel();
       } catch (e) {
@@ -266,31 +299,58 @@
 
     const renderPanel = () => {
       const btnClose = h("button", { class: "btn line sm", type: "button", onClick: () => { stopImportPoll(); onClose(); } }, "Close");
-      const metaBtn = h("button", { class: "btn primary sm", type: "button" },
-        metaSrv && metaSrv.agency_connected ? "Reconnect Meta (Agency)" : "1. Connect Meta (Agency, Read + Publish)");
-      metaBtn.addEventListener("click", () => startConnectFn(
-        metaSrv || { id: "meta", label: "Meta Ads MCP" }, metaBtn, { scope: "agency", allow_writes: true }
-      ));
 
-      const shopBtn = h("button", { class: "btn line sm", type: "button" },
-        shopSrv && shopSrv.agency_connected ? "Reconnect Shopify (Agency)" : "Connect Shopify (Agency)");
-      shopBtn.addEventListener("click", () => startConnectFn(
-        shopSrv || { id: "shopify", label: "Shopify MCP" }, shopBtn, { scope: "agency", allow_writes: false }
-      ));
-
-      const scanBtn = h("button", { class: "btn primary sm", type: "button" }, "2. Discover all accounts & stores");
-      scanBtn.addEventListener("click", () => runDiscover(scanBtn));
+      const stepper = h("div", { class: "cn-ag-steps", role: "tablist" },
+        ...[
+          [1, "1. Sign in once"],
+          [2, "2. Find accounts"],
+          [3, "3. Create & import"],
+        ].map(([n, lbl]) => h("button", {
+          type: "button",
+          class: `cn-ag-step${agStep === n ? " is-on" : ""}${agStep > n ? " is-done" : ""}`,
+          onClick: () => { if (n <= 2 || (discovered && discovered.suggestions && discovered.suggestions.length)) { agStep = n; renderPanel(); } },
+        }, lbl)));
 
       const children = [
         h("div", { class: "cn-drawer-head" },
           h("div", null,
             h("b", null, "Agency multi-brand setup"),
-            h("p", { class: "cn-help-line" }, "Sign in once at the agency level. We detect all accessible Meta ad accounts and Shopify stores, separate them into isolated client brands, and import data one by one within rate limits.")),
+            h("p", { class: "cn-help-line" }, "Sign in once, detect every ad account and store, and spin up isolated brands within rate limits.")),
           btnClose),
-        h("div", { class: "cn-btn-row" }, metaBtn, shopBtn, scanBtn)
+        stepper
       ];
 
-      if (discovered && Array.isArray(discovered.suggestions) && discovered.suggestions.length) {
+      if (agStep === 1) {
+        const metaBtn = h("button", { class: "btn primary sm", type: "button" },
+          metaSrv && metaSrv.agency_connected ? "Reconnect Meta Business" : "Connect Meta Business (Recommended)");
+        metaBtn.addEventListener("click", () => startConnectFn(
+          metaSrv || { id: "meta", label: "Meta Ads MCP" }, metaBtn, { scope: "agency", allow_writes: true }
+        ));
+        const shopBtn = h("button", { class: "btn line sm", type: "button" },
+          shopSrv && shopSrv.agency_connected ? "Reconnect Shopify Agency" : "Also connect Shopify (optional)");
+        shopBtn.addEventListener("click", () => startConnectFn(
+          shopSrv || { id: "shopify", label: "Shopify MCP" }, shopBtn, { scope: "agency", allow_writes: false }
+        ));
+        const nextBtn = h("button", { class: "btn line sm", type: "button", onClick: () => { agStep = 2; renderPanel(); } }, "Next: Find accounts ->");
+
+        children.push(
+          h("div", { class: "cn-ag-stage" },
+            h("p", { class: "cn-help-line" }, hasAgencyAuth
+              ? "Agency sign-in is active. Continue to Step 2 to scan all accessible ad accounts and stores."
+              : "Start by signing in with your agency Meta Business account. We request read and publish access once."),
+            h("div", { class: "cn-btn-row" }, metaBtn, shopBtn, hasAgencyAuth ? nextBtn : null))
+        );
+      } else if (agStep === 2) {
+        const scanBtn = h("button", { class: "btn primary sm", type: "button" }, "Discover all accounts & stores");
+        scanBtn.addEventListener("click", () => runDiscover(scanBtn));
+        const backBtn = h("button", { class: "btn line sm", type: "button", onClick: () => { agStep = 1; renderPanel(); } }, "Back to sign-in");
+
+        children.push(
+          h("div", { class: "cn-ag-stage" },
+            h("p", { class: "cn-help-line" }, "Click once to list every Meta ad account and Shopify store attached to your sign-in."),
+            h("div", { class: "cn-btn-row" }, scanBtn, backBtn))
+        );
+      } else if (agStep === 3 && discovered && Array.isArray(discovered.suggestions) && discovered.suggestions.length) {
         const rows = [];
         const selections = discovered.suggestions.map((s) => ({ ...s, selected: true }));
 
@@ -313,7 +373,7 @@
         });
 
         const startChk = h("input", { type: "checkbox", checked: true });
-        const provBtn = h("button", { class: "btn primary sm", type: "button" }, "3. Create brands & start safe import");
+        const provBtn = h("button", { class: "btn primary sm", type: "button" }, "Create brands & start safe import");
         provBtn.addEventListener("click", async () => {
           const picked = selections.filter((x) => x.selected);
           if (!picked.length) { if (K.toast) K.toast("Pick at least one brand.", "bad"); return; }
@@ -335,7 +395,7 @@
             onReload();
           } catch (e) {
             provBtn.disabled = false;
-            provBtn.textContent = "3. Create brands & start safe import";
+            provBtn.textContent = "Create brands & start safe import";
             if (K.toast) K.toast(e.message || "Could not set up brands.", "bad");
           }
         });
@@ -376,7 +436,6 @@
       box.replaceChildren(...children);
     };
 
-    // Load any running import status right away
     UI.api("/api/desk/mcp/agency/import_status", { fresh: true }).then((st) => {
       if (st && st.items && st.items.length) {
         importJob = st;
@@ -390,13 +449,9 @@
   }
 
   function renderDirectMcp(el, mcp, catalog, onReload) {
-    if (!mcp || !Array.isArray(mcp.servers) || !mcp.servers.length) return null;
+    if (!mcp || !Array.isArray(mcp.servers) || !mcp.servers.length) return { sections: [] };
     const mode = mcp.mode || "direct";
     const readyCount = mcp.servers.filter((s) => s.connected).length;
-    const modeNote = mode === "direct"
-      ? "Direct Python MCP is on by default. Syncs, pausing, restarting, and publishing ads talk straight to each server with zero AI token cost."
-      : "Claude CLI fallback is on. Switch back to Direct Python MCP to run syncs and ad actions with zero AI token cost.";
-
     const drawerSlot = h("div", { class: "cn-drawer-slot" });
 
     const switchMode = async (nextMode) => {
@@ -466,23 +521,20 @@
       }
     };
 
-    const disconnect = async (srv, btn) => {
-      btn.disabled = true;
-      btn.textContent = "Disconnecting...";
+    const disconnect = async (srv) => {
       try {
         const scope = srv.auth_source === "agency" ? "agency" : "brand";
         await UI.api("/api/desk/mcp/disconnect", { method: "POST", body: { server: srv.id, scope } });
         if (K.toast) K.toast(`Signed out of ${srv.label}.`);
         onReload();
       } catch (e) {
-        btn.disabled = false;
-        btn.textContent = "Disconnect";
         if (K.toast) K.toast(e.message || `Could not disconnect ${srv.label}.`, "bad");
       }
     };
 
     const showTools = async (srv) => {
       drawerSlot.replaceChildren(h("div", { class: "cn-drawer" }, h("p", { class: "cn-help-line" }, `Loading live tools from ${srv.label}...`)));
+      drawerSlot.scrollIntoView({ behavior: "smooth", block: "nearest" });
       try {
         const res = await UI.api("/api/desk/mcp/tools", { method: "POST", body: { server: srv.id } });
         if (!res.ok) throw new Error(res.error || "Could not list tools");
@@ -506,75 +558,16 @@
 
     const openEdit = (srv) => {
       drawerSlot.replaceChildren(buildCustomMcpPanel(mcp, catalog, srv, onReload, () => drawerSlot.replaceChildren()));
+      drawerSlot.scrollIntoView({ behavior: "smooth", block: "nearest" });
     };
-
-    const tiles = mcp.servers.map((s) => {
-      const statusCls = s.ready ? "connected" : (s.connected ? "partial" : "off");
-      const actions = [];
-      if (s.auth === "oauth2") {
-        if (s.connected) {
-          if (s.supports_write && !s.has_write_scope) {
-            const upBtn = h("button", { class: "btn primary sm", type: "button", title: "Reconnect with write permission so you can pause, restart, and publish ads" }, "Enable Act");
-            upBtn.addEventListener("click", () => startConnect(s, upBtn, { allow_writes: true, scope: s.auth_source === "agency" ? "agency" : "brand" }));
-            actions.push(upBtn);
-          }
-          const tBtn = h("button", { class: "btn line sm", type: "button" }, "Tools");
-          tBtn.addEventListener("click", () => showTools(s));
-          actions.push(tBtn);
-          const dBtn = h("button", { class: "btn line sm", type: "button" }, "Disconnect");
-          dBtn.addEventListener("click", () => disconnect(s, dBtn));
-          actions.push(dBtn);
-        } else {
-          const cBtn = h("button", { class: "btn primary sm", type: "button" }, "Connect");
-          cBtn.addEventListener("click", () => startConnect(s, cBtn));
-          actions.push(cBtn);
-        }
-      } else {
-        if (s.connected) {
-          const tBtn = h("button", { class: "btn line sm", type: "button" }, "Tools");
-          tBtn.addEventListener("click", () => showTools(s));
-          actions.push(tBtn);
-        }
-      }
-      const eBtn = h("button", { class: "btn line sm", type: "button" }, "Edit");
-      eBtn.addEventListener("click", () => openEdit(s));
-      actions.push(eBtn);
-
-      const tip = `${s.url || ""}${s.note ? " | " + s.note : ""}`.trim();
-      return h("li", { class: `cn-tile cn-mcp-tile is-${statusCls}` },
-        h("span", { class: "cn-dot", "aria-hidden": "true" }),
-        h("div", { class: "cn-name" }, h("b", null, s.label || s.id), h("small", null, mcpSubtitle(s, mode))),
-        K.help(tip || s.label || s.id),
-        h("div", { class: "cn-actions" }, ...actions));
-    });
-
-    const btnDirect = h("button", {
-      class: `cn-mode-btn${mode === "direct" ? " is-on" : ""}`, type: "button",
-      onClick: () => switchMode("direct")
-    }, "Direct Python MCP (Default)");
-    const btnClaude = h("button", {
-      class: `cn-mode-btn${mode === "claude" ? " is-on" : ""}`, type: "button",
-      onClick: () => switchMode("claude")
-    }, "Claude CLI Fallback");
-
     const openAgencyDrawer = () => {
       drawerSlot.replaceChildren(buildAgencyPanel(el, mcp, startConnect, onReload, () => drawerSlot.replaceChildren()));
+      drawerSlot.scrollIntoView({ behavior: "smooth", block: "nearest" });
     };
     const openPasteDrawer = () => {
       drawerSlot.replaceChildren(buildCustomMcpPanel(mcp, catalog, null, onReload, () => drawerSlot.replaceChildren()));
+      drawerSlot.scrollIntoView({ behavior: "smooth", block: "nearest" });
     };
-
-    const addBtn = h("button", {
-      class: "btn primary sm", type: "button",
-      onClick: openPasteDrawer
-    }, "+ Add or paste MCP");
-
-    const agencyBtn = mcp.agency_available
-      ? h("button", {
-          class: "btn line sm", type: "button",
-          onClick: openAgencyDrawer
-        }, "Agency multi-brand setup")
-      : null;
 
     const autoPanel = sessionStorage.getItem("aib_cn_panel");
     if (autoPanel === "agency" && mcp.agency_available) {
@@ -585,30 +578,136 @@
       openPasteDrawer();
     }
 
-    const quickSteps = h("ol", { class: "cn-steps" },
-      h("li", null,
-        h("span", { class: "cn-step-num", "aria-hidden": "true" }, "1"),
-        h("div", { class: "cn-step-copy" }, h("b", null, "Connect in 1 click"), h("small", null, "Click Connect on Meta Ads or Shopify below and approve in your browser tab."))),
-      h("li", null,
-        h("span", { class: "cn-step-num", "aria-hidden": "true" }, "2"),
-        h("div", { class: "cn-step-copy" }, h("b", null, "Paste any extra MCP"), h("small", null, "Click + Add or paste MCP to add Stripe, GA4, HubSpot, or any custom URL or JSON."))),
-      h("li", null,
-        h("span", { class: "cn-step-num", "aria-hidden": "true" }, "3"),
-        h("div", { class: "cn-step-copy" }, h("b", null, "Agency multi-brand"), h("small", null, "Click Agency multi-brand setup to sign in once, split ad accounts into brands, and import safely.")))
-    );
+    // Build ONE focused next-step spotlight at the top (lazy-user mode: 1 clear button)
+    const metaSrv = mcp.servers.find((s) => s.id === "meta");
+    const shopSrv = mcp.servers.find((s) => s.id === "shopify");
+    const otherMenu = K.menuBtn({
+      label: "Other options",
+      size: "md",
+      items: [
+        mcp.agency_available ? {
+          label: "Agency multi-brand setup",
+          hint: "Sign in once and auto-create all client brands",
+          onClick: openAgencyDrawer,
+        } : null,
+        {
+          label: "Paste custom MCP URL or JSON",
+          hint: "Add Stripe, GA4, HubSpot, Notion, or any remote MCP",
+          onClick: openPasteDrawer,
+        },
+      ],
+    });
 
-    return h("section", { class: "cn-group cn-mcp-box" },
-      h("div", { class: "cn-mcp-head" },
-        h("div", null,
-          h("h3", null, `Direct MCP connections (${readyCount} of ${mcp.servers.length} ready)`),
-          h("p", { class: "cn-mcp-note" }, modeNote)),
-        h("div", { class: "cn-mcp-tools" },
-          addBtn,
-          ...(agencyBtn ? [agencyBtn] : []),
-          h("div", { class: "cn-mode", role: "group", "aria-label": "MCP runner mode" }, btnDirect, btnClaude))),
-      quickSteps,
-      drawerSlot,
-      h("ul", { class: "cn-list cn-mcp-list" }, ...tiles));
+    let heroCard;
+    if (metaSrv && !metaSrv.connected) {
+      const cta = h("button", { type: "button", class: "btn primary" }, "Connect Meta Ads (Recommended)");
+      cta.addEventListener("click", () => startConnect(metaSrv, cta));
+      heroCard = K.nextStep({
+        kicker: "Step 1 of 2",
+        title: "Connect Meta Ads in 1 click",
+        hint: "Sign in once in your browser. Zero API keys, zero AI token cost. Pause, restart, and publish ads directly.",
+        action: cta,
+        secondary: otherMenu,
+      });
+    } else if (shopSrv && !shopSrv.connected) {
+      const cta = h("button", { type: "button", class: "btn primary" }, "Connect Shopify Store (Recommended)");
+      cta.addEventListener("click", () => startConnect(shopSrv, cta));
+      heroCard = K.nextStep({
+        kicker: "Step 2 of 2",
+        title: "Connect Shopify in 1 click",
+        hint: "Meta Ads is ready. Connect your store next so every campaign is measured on real orders and profit.",
+        action: cta,
+        secondary: otherMenu,
+      });
+    } else {
+      heroCard = K.nextStep({
+        done: true,
+        kicker: `${readyCount} of ${mcp.servers.length} connected`,
+        title: "Core connections are live",
+        hint: "Syncs and ad actions talk directly to each MCP server with zero AI token cost.",
+        action: { label: "+ Add or paste MCP", onClick: openPasteDrawer },
+        secondary: mcp.agency_available ? { label: "Agency multi-brand setup", onClick: openAgencyDrawer } : null,
+      });
+    }
+
+    // Build clean single-action tiles (no 4-button clutter!)
+    const buildTile = (s) => {
+      const statusCls = s.ready ? "connected" : (s.connected ? "partial" : "off");
+      let actionEl;
+      if (s.connected) {
+        const items = [];
+        if (s.auth === "oauth2" && s.supports_write && !s.has_write_scope) {
+          items.push({
+            label: "Enable pause & publish",
+            hint: "Upgrade sign-in so you can manage ads directly",
+            onClick: () => startConnect(s, actionEl, { allow_writes: true, scope: s.auth_source === "agency" ? "agency" : "brand" }),
+          });
+        }
+        items.push({ label: "Inspect live tools", hint: "See every tool this server exposes", onClick: () => showTools(s) });
+        items.push({ label: "Edit server settings", hint: "Change URL, key, or custom headers", onClick: () => openEdit(s) });
+        if (s.auth === "oauth2") {
+          items.push({ label: "Disconnect", hint: "Remove saved sign-in token", danger: true, onClick: () => disconnect(s) });
+        }
+        actionEl = K.menuBtn({ label: "Manage", items });
+      } else if (s.auth === "oauth2" && s.url) {
+        const cBtn = h("button", { class: "btn primary sm", type: "button" }, "Connect");
+        cBtn.addEventListener("click", () => startConnect(s, cBtn));
+        actionEl = cBtn;
+      } else {
+        const eBtn = h("button", { class: "btn line sm", type: "button" }, "Set up");
+        eBtn.addEventListener("click", () => openEdit(s));
+        actionEl = eBtn;
+      }
+
+      const tip = `${s.url || ""}${s.note ? " | " + s.note : ""}`.trim();
+      return h("li", { class: `cn-tile cn-mcp-tile is-${statusCls}` },
+        h("span", { class: "cn-dot", "aria-hidden": "true" }),
+        h("div", { class: "cn-name" }, h("b", null, s.label || s.id), h("small", null, mcpSubtitle(s, mode))),
+        K.help(tip || s.label || s.id),
+        h("div", { class: "cn-actions" }, actionEl));
+    };
+
+    const primaryServers = mcp.servers.filter((s) => s.connected || CORE_MCP_IDS.has(s.id));
+    const extraServers = mcp.servers.filter((s) => !s.connected && !CORE_MCP_IDS.has(s.id));
+
+    const activeSection = h("section", { class: "cn-section" },
+      h("div", { class: "cn-sec-head" },
+        h("h3", null, "Your connections"),
+        h("span", { class: "cn-count num" }, `${readyCount} connected`)),
+      h("ul", { class: "cn-list cn-mcp-list" }, ...primaryServers.map(buildTile)));
+
+    const extraDisclosure = extraServers.length
+      ? K.disclose({
+          summary: "More MCP servers",
+          hint: "Connect email, web scraping, or paste any custom remote MCP server.",
+          meta: `${extraServers.length} available`,
+          open: false,
+          body: [
+            h("ul", { class: "cn-list cn-mcp-list" }, ...extraServers.map(buildTile)),
+            h("div", { class: "cn-btn-row" },
+              h("button", { type: "button", class: "btn line sm", onClick: openPasteDrawer }, "+ Add or paste custom MCP")),
+          ],
+        })
+      : null;
+
+    const engineSel = h("select", { class: "cn-input cn-engine-sel", "aria-label": "MCP runner mode" },
+      h("option", { value: "direct", selected: mode === "direct" || null }, "Direct Python MCP (Recommended, zero AI cost)"),
+      h("option", { value: "claude", selected: mode === "claude" || null }, "Claude CLI Fallback (uses Claude plan)")
+    );
+    engineSel.addEventListener("change", () => switchMode(engineSel.value));
+
+    const engineDisclosure = K.disclose({
+      summary: "Connection engine",
+      hint: "Direct Python MCP talks straight to each server with zero AI tokens. Only switch if you need Claude CLI fallback.",
+      meta: mode === "direct" ? "Direct Python (Recommended)" : "Claude CLI Fallback",
+      open: false,
+      body: h("label", { class: "cn-field cn-engine-field" }, h("span", null, "Active runner"), engineSel),
+    });
+
+    return {
+      sections: [heroCard, drawerSlot, activeSection, extraDisclosure].filter(Boolean),
+      engineDisclosure,
+    };
   }
 
   async function render(el) {
@@ -646,17 +745,28 @@
     const groups = GROUPS.map((g) => {
       const list = flows.filter((f) => f.group === g);
       if (!list.length) return null;
-      return h("section", { class: "cn-group" }, h("h3", null, g), h("ul", { class: "cn-list" }, ...list.map(tile)));
-    });
-    const mcpSection = renderDirectMcp(el, mcp, catalog, () => render(el));
-    const legacyHead = groups.some(Boolean)
-      ? h("div", { class: "cn-legacy-head" },
-          h("h3", null, "Manual API Keys & Optional Integrations"),
-          h("p", null, "Only needed if you prefer manual API keys or want to add Search Console, WhatsApp, Slack, or shipping tokens."))
+      return h("section", { class: "cn-group" }, h("h4", null, g), h("ul", { class: "cn-list" }, ...list.map(tile)));
+    }).filter(Boolean);
+
+    const mcpView = renderDirectMcp(el, mcp, catalog, () => render(el));
+
+    const manualDisclosure = groups.length
+      ? K.disclose({
+          summary: "Manual API keys & optional integrations",
+          hint: "Google Search Console, GA4, WhatsApp, Slack, shipping, or manual API tokens.",
+          meta: `${on} of ${flows.length} configured`,
+          open: false,
+          body: h("div", { class: "cn-legacy-grid" }, ...groups),
+        })
       : null;
+
     el.replaceChildren(
-      h("p", { class: "cn-count num" }, `${on} of ${flows.length} manual integrations configured`),
-      h("div", { class: "cn-wrap" }, ...[mcpSection, legacyHead, ...groups].filter(Boolean)));
+      h("div", { class: "cn-wrap" },
+        ...mcpView.sections,
+        manualDisclosure,
+        mcpView.engineDisclosure
+      )
+    );
     if (off) off();
     off = K.setup.on(() => { if (el.isConnected) render(el); });
   }

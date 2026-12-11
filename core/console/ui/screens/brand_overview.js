@@ -653,11 +653,19 @@
       more: "mer",
     });
 
-    // Smart Date Fallback Banner when warehouse lags selected dates (Stage 7)
+    // Smart Date Fallback or 1-Click Setup Spotlight when no data is in view
     const revNow = d?.overall?.store_revenue || 0;
     const spendNow = d?.overall?.total_ad_spend || 0;
     const lastData = ctx.brand && ctx.brand.data_to;
-    if (revNow === 0 && spendNow === 0 && lastData && lastData !== "None") {
+    if (!d.has_data) {
+      el.append(K.nextStep({
+        kicker: "Quick start",
+        title: "Connect Meta Ads and Shopify to see live profit",
+        hint: "Sign in once with 1-click MCP (zero API keys, zero AI cost). Everything fills in automatically.",
+        action: { label: "Connect in 1 click ->", href: "#connections" },
+        secondary: { label: "Add a brand", href: "#onboarding" },
+      }));
+    } else if (revNow === 0 && spendNow === 0 && lastData && lastData !== "None") {
       el.append(h("div", { class: "bov-stale-banner" },
         h("span", null, `No data in this range. Data runs to ${fmt.date(lastData, { year: true })}.`),
         h("div", { style: { display: "flex", gap: "8px" } },
@@ -668,7 +676,7 @@
               else location.hash = "#brand-overview";
             },
           }, "Jump to 30d Window"),
-          h("a", { class: "btn xs line", href: "#control-center/sync" }, "Sync Live Now →"))));
+          h("a", { class: "btn xs line", href: "#control-center/sync" }, "Sync Live Now ->"))));
     }
 
     CUR.redraw = () => render(el, ctx);
@@ -688,8 +696,8 @@
     });
 
     const cards = [
-      channelsCard(d),
       chartCard(d),
+      channelsCard(d),
     ].filter(Boolean);
 
     K.layout(el, "brand-overview", cards);

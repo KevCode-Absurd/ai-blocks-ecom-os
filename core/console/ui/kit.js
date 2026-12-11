@@ -2215,7 +2215,117 @@
     return bar;
   }
 
-  const K = { prefs, money, word, term, help, tip: tipOn, label, details, chip, delta, countUp, takeaway, metric, pageInfo, stats, kpi, kpis, metricStrip, openMetricEditor, seg, quickRangeBar, chart,
+  /* ------------------------------------------------------------------ Progressive disclosure primitives
+     K.disclose({ summary, hint?, meta?, open = false, body, cls?, id? }) -> <details class="k-disclose">
+     K.nextStep({ kicker?, title, hint?, action?, secondary?, done = false, cls? }) -> focused 1-action card
+     K.menuBtn({ label = "More", items, kind = "line", cls? }) -> compact popover menu button */
+  const DISC_CHEV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+
+  function disclose({ summary, hint, meta, open = false, body, cls = "", id = null } = {}) {
+    const content = h("div", { class: "k-disc-body" });
+    if (typeof body === "function") body(content);
+    else if (Array.isArray(body)) content.append(...body.filter(Boolean));
+    else if (body) content.append(body);
+    const det = h("details", { class: ["k-disclose", cls], open: open || null, id: id || null },
+      h("summary", { class: "k-disc-sum" },
+        h("span", { class: "k-disc-ic", html: DISC_CHEV }),
+        h("span", { class: "k-disc-copy" },
+          h("b", null, summary || "More options"),
+          hint ? h("small", null, hint) : null),
+        meta ? h("span", { class: "k-disc-meta" }, meta) : null),
+      content);
+    return det;
+  }
+
+  function nextStep({ kicker, title, hint, action, secondary, done = false, cls = "" } = {}) {
+    let primaryEl = null;
+    if (action) {
+      if (action instanceof Node) primaryEl = action;
+      else if (action.href) primaryEl = h("a", { class: "btn primary", href: action.href }, action.label);
+      else primaryEl = h("button", { type: "button", class: "btn primary", onclick: action.onClick }, action.label);
+    }
+    let secEl = null;
+    if (secondary) {
+      if (secondary instanceof Node) secEl = secondary;
+      else if (secondary.href) secEl = h("a", { class: "btn line", href: secondary.href }, secondary.label);
+      else secEl = h("button", { type: "button", class: "btn line", onclick: secondary.onClick }, secondary.label);
+    }
+    return h("section", { class: ["k-next", done && "is-done", cls] },
+      h("div", { class: "k-next-copy" },
+        kicker ? h("div", { class: "k-next-kick" }, h("i", { "aria-hidden": "true" }), h("span", null, kicker)) : null,
+        h("h3", null, title || ""),
+        hint ? h("p", null, hint) : null),
+      (primaryEl || secEl) ? h("div", { class: "k-next-acts" }, primaryEl, secEl) : null);
+  }
+
+  let openMenuPop = null;
+  function closeMenuPop(refocus = false) {
+    if (!openMenuPop) return;
+    const { pop, btn, onDown, onKey, onScroll } = openMenuPop;
+    openMenuPop = null;
+    btn.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", onDown, true);
+    document.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("scroll", onScroll, true);
+    window.removeEventListener("resize", onScroll);
+    pop.remove();
+    if (refocus && btn.isConnected) btn.focus({ preventScroll: true });
+  }
+  window.addEventListener("hashchange", () => closeMenuPop(false));
+
+  function menuBtn({ label = "More", items = [], kind = "line", size = "sm", cls = "" } = {}) {
+    const valid = (items || []).filter(Boolean);
+    const btn = h("button", {
+      type: "button",
+      class: ["btn", kind, size, "k-mbtn", cls],
+      "aria-haspopup": "menu",
+      "aria-expanded": "false",
+    }, h("span", null, label), h("span", { class: "k-mbtn-ic", html: QCARET_ICO }));
+
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (openMenuPop && openMenuPop.btn === btn) { closeMenuPop(true); return; }
+      closeMenuPop(false);
+      if (!valid.length) return;
+      const pop = h("div", { class: "k-menu-pop", role: "menu" },
+        ...valid.map((it) => {
+          const row = h("button", {
+            type: "button",
+            role: "menuitem",
+            class: ["k-menu-item", it.danger && "is-danger"],
+            disabled: it.disabled || null,
+          },
+            h("span", { class: "k-menu-lbl" }, it.label),
+            it.hint ? h("small", { class: "k-menu-hint" }, it.hint) : null);
+          row.addEventListener("click", (e) => {
+            e.stopPropagation();
+            closeMenuPop(false);
+            if (it.onClick) it.onClick(e);
+          });
+          return row;
+        }));
+      document.body.append(pop);
+      const br = btn.getBoundingClientRect();
+      const pr = pop.getBoundingClientRect();
+      const left = clamp(br.right - pr.width, 10, Math.max(10, window.innerWidth - pr.width - 10));
+      const below = br.bottom + 6;
+      const top = below + pr.height <= window.innerHeight - 10 ? below : Math.max(10, br.top - pr.height - 6);
+      pop.style.left = `${left}px`;
+      pop.style.top = `${top}px`;
+      btn.setAttribute("aria-expanded", "true");
+      const onDown = (e) => { if (!pop.contains(e.target) && !btn.contains(e.target)) closeMenuPop(false); };
+      const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); closeMenuPop(true); } };
+      const onScroll = (e) => { if (!e || (e.target !== pop && !pop.contains(e.target))) closeMenuPop(false); };
+      document.addEventListener("pointerdown", onDown, true);
+      document.addEventListener("keydown", onKey, true);
+      window.addEventListener("scroll", onScroll, true);
+      window.addEventListener("resize", onScroll);
+      openMenuPop = { pop, btn, onDown, onKey, onScroll };
+    });
+    return btn;
+  }
+
+  const K = { prefs, money, word, term, help, tip: tipOn, label, details, disclose, nextStep, menuBtn, chip, delta, countUp, takeaway, metric, pageInfo, stats, kpi, kpis, metricStrip, openMetricEditor, seg, quickRangeBar, chart,
     emptyState, skeleton, toast, card, layout, rail, appearance, charts, TERMS, enhanceSelect };
   window.K = K;
   UI.kit = K;

@@ -236,53 +236,80 @@
     } catch (e) { K.emptyState(el, { art: "plug", title: "Could not read the setup", hint: e.message }); return; }
     const steps = c.steps || [];
     const nextId = c.next && c.next.id;
+    const nextStepObj = steps.find((s) => s.id === nextId) || c.next || null;
+    const nextGives = (nextStepObj && nextStepObj.gives) || "";
     const left = c.total - c.done;
-    const optLeft = steps.filter((s) => s.optional && s.status !== "done");
-    const brands = br && (br.brands || []).length > 1 ? br.brands : null;
-    el.replaceChildren(K.takeaway({
-      say: c.ready ? `${c.name} is set up. The agent syncs each morning and only speaks when a change needs your yes.` : `${left} step${left === 1 ? "" : "s"} to a working agent.`,
-      verdict: c.ready ? "good" : "attention", status: c.ready ? "Ready" : `${left} to go`,
-      numbers: [
-        { id: "su-done", label: "Steps done", value: `${c.done} / ${c.total}`, sub: c.ready ? "every step needed" : `${Math.round((100 * c.done) / (c.total || 1))}%` },
-        { id: "su-next", label: "Next", value: c.next ? c.next.title : "—", sub: c.next ? (c.next.optional ? "optional" : "needed") : "nothing left", help: c.next ? `Gives you ${c.next.gives}.` : null },
-        { id: "su-opt", label: "Optional left", value: String(optLeft.length), sub: optLeft.length ? `${optLeft.length} extra` : "none",
-          help: "Optional steps add more, like losses after the sale. The agent works without them." + (optLeft.length ? " Left: " + optLeft.map((s) => s.title).join(", ") + "." : "") },
-        brands ? { id: "su-brands", label: "Brands", value: String(brands.length), sub: `${brands.filter((b) => b.ready).length} ready` } : null,
-      ],
-      action: { label: c.ready ? "Connect sources" : "Connect sources in app →", onClick: () => { location.hash = "#sources"; } },
-      more: { title: "Guided setup with Atlas AI", label: "Ask Atlas AI to help", body: (b) => b.append(
-        h("p", null, "Connect whichever sources this brand uses on ", h("a", { href: "#sources" }, "Sources"), " (Meta Ads, Shopify, WooCommerce, Shiprocket, COGS Sheet, or CSV). Every source is optional — the platform uses whatever you connect."),
-        h("p", null, "You can also answer the Guided Setup Interview below, open ", h("a", { href: "#chat" }, "Atlas AI"), ", or run ", h("code", null, "/setup"), " in Claude Code.")) },
-    }));
+
+    // 1. Focused 1-action Next Step spotlight (lazy-user mode: one button to move forward)
+    const spotlight = c.ready
+      ? K.nextStep({
+          done: true,
+          kicker: `${c.done} of ${c.total} steps done`,
+          title: `${c.name} is ready`,
+          hint: "Daily syncs run automatically. Nothing changes in your ad account without your approval.",
+          action: { label: "Open Brand Overview ->", href: "#brand-overview" },
+          secondary: { label: "Manage connections", href: "#connections" },
+        })
+      : K.nextStep({
+          kicker: `Step ${Math.min(c.done + 1, c.total)} of ${c.total}`,
+          title: nextStepObj ? nextStepObj.title : "Connect your ads and store",
+          hint: nextGives ? `Gives you ${nextGives}. Connect in 1 click without touching the terminal.` : `${left} step${left === 1 ? "" : "s"} left to finish setup. Connect in 1 click without touching the terminal.`,
+          action: { label: "Connect in 1 click ->", href: "#connections" },
+          secondary: { label: "Open Sources", href: "#sources" },
+        });
+
+    el.replaceChildren(spotlight);
+
     const cards = [track(c, nextId)];
-    if (br) {   // shown with one brand too: "+ Add a new brand" opens the Brand Setup Wizard, the one add-brand flow
+    if (br) {
       cards.push(K.card({ id: "brands", title: br.agency ? `${br.agency}: brands` : "Your brands", span: 12,
-        help: "Each brand runs in its own isolated workspace. Switch any time. A new brand is added with the Brand Setup Wizard: name, connections and real costs.",
-        tools: [h("a", { class: "btn primary sm", href: "#onboarding" }, "+ Add a new brand")],
+        help: "Each brand runs in its own isolated workspace. Switch any time or add another brand.",
+        tools: [h("a", { class: "btn primary sm", href: "#onboarding" }, "+ Add a brand")],
         body: h("div", { class: "su-grid" }, ...(br.brands || []).map((b) => {
           const [d, t] = String(b.setup || "0/0").split("/").map(Number);
           const card = h("button", { class: ["su-b", b.id === br.current && "cur", b.ready && "rdy"], type: "button", disabled: b.id === br.current },
             h("div", { class: "su-b-top" }, h("b", {}, b.label), h("span", { class: ["bsw-role", b.founder_mode && "is-founder"] }, b.founder_mode ? "Founder" : "Media buyer")),
-            h("div", { class: "su-b-meta" }, h("small", { class: "num" }, b.id === br.current ? "✓ active" : (b.ready ? "ready" : `${b.setup}`))),
+            h("div", { class: "su-b-meta" }, h("small", { class: "num" }, b.id === br.current ? "Active" : (b.ready ? "Ready" : `${b.setup}`))),
             h("span", { class: "su-bar" }, h("i", { style: { width: `${t ? (100 * d) / t : 0}%` } })));
           card.addEventListener("click", () => switchTo(b.id).catch((e) => toast(e.message, "err")));
           return card;
         })) }));
     }
+    K.layout(el, "setup", cards);
+
+    // Progressive disclosure: tuck interview and CLI checklist cleanly below the fold
+    const moreSetup = h("div", { class: "su-more-stack" });
     if (intakeData && intakeData.status) {
-      cards.push(intakeCard(intakeData, () => render(el)));
+      const st = intakeData.status;
+      const ansN = (st.answered || []).length;
+      const openN = (st.open || []).length;
+      moreSetup.append(K.disclose({
+        summary: "Guided brand interview",
+        hint: "Optional business questions that tailor profit, RTO, and growth recommendations.",
+        meta: `${ansN} answered, ${openN} open`,
+        open: false,
+        body: intakeCard(intakeData, () => render(el)),
+      }));
     }
+    const cliParts = [];
     if (c.next) {
-      cards.push(K.card({ id: "next", title: "Next step", span: 12, help: "Connect directly in Sources or run the command below.",
-        tools: [h("a", { class: "btn primary sm", href: "#sources" }, "Open Sources →")],
+      cliParts.push(K.card({ id: "next", title: "Next step CLI command", span: 12, help: "Run this if you prefer the terminal over the 1-click UI.",
         body: h("div", { class: "su-next" },
           h("div", { class: "su-next-t" }, h("span", { class: "su-dot big", html: iconOf(c.next) }), h("div", null, h("b", null, c.next.title), h("small", null, c.next.gives))),
           cmdBox(c.next, true), c.next.note ? h("p", { class: "su-note" }, c.next.note) : null) }));
     }
-    cards.push(K.card({ id: "steps", title: "Checklist", span: 12, sub: `${c.done}/${c.total}`,
-      help: "Every step in order. Connect any source directly in Sources, or choose Command for the CLI equivalent.",
+    cliParts.push(K.card({ id: "steps", title: "All setup steps", span: 12, sub: `${c.done}/${c.total}`,
+      help: "Every step in order. Click Command for the CLI equivalent.",
       body: h("ol", { class: "su-steps" }, ...steps.map((s) => stepRow(s, s.id === nextId))) }));
-    K.layout(el, "setup", cards);
+
+    moreSetup.append(K.disclose({
+      summary: "Full step checklist & CLI commands",
+      hint: "View every individual setup milestone or copy terminal commands.",
+      meta: `${c.done} of ${c.total} done`,
+      open: false,
+      body: h("div", { class: "su-more-stack" }, ...cliParts),
+    }));
+    el.append(moreSetup);
   }
 
   window.SCREENS = window.SCREENS || [];

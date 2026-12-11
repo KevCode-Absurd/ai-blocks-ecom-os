@@ -432,3 +432,46 @@ textarea.field { height:auto; padding:9px 11px; line-height:1.5; }
 .k-chart-opt:hover { background:var(--s1, rgba(0,0,0,.04)); }
 .k-chart-opt input:disabled + span { color:var(--muted); }
 .k-chart-menu .btn.text { align-self:flex-start; margin-top:4px; }
+
+/* ------------------------------------------------------------------ Progressive disclosure primitives (K.disclose, K.nextStep, K.menuBtn) */
+.k-disclose { border:1px solid var(--line-2); border-radius:var(--r-lg); background:var(--panel); overflow:hidden; transition:border-color var(--d-fast); }
+.k-disclose:hover { border-color:color-mix(in srgb, var(--text) 20%, var(--line-2)); }
+.k-disclose[open] { border-color:var(--line-2); }
+.k-disc-sum { list-style:none; display:flex; align-items:center; gap:12px; padding:15px 20px; cursor:pointer; user-select:none; transition:background var(--d-fast); }
+.k-disc-sum::-webkit-details-marker { display:none; }
+.k-disc-sum:hover { background:var(--panel-2); }
+.k-disc-sum:focus-visible { outline:2px solid var(--violet); outline-offset:-2px; }
+.k-disc-ic { display:inline-grid; place-items:center; width:18px; height:18px; flex:none; color:var(--muted); transition:transform 160ms var(--ease), color var(--d-fast); }
+.k-disc-ic svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.k-disclose[open] > .k-disc-sum .k-disc-ic { transform:rotate(90deg); color:var(--violet); }
+.k-disc-copy { flex:1; min-width:0; display:grid; gap:2px; }
+.k-disc-copy b { font:600 13.5px/1.3 var(--sans); color:var(--text); }
+.k-disc-copy small { font:400 12.5px/1.4 var(--sans); color:var(--muted); }
+.k-disc-meta { flex:none; font:500 12px/1.2 var(--sans); color:var(--text-2); padding:4px 10px; border-radius:999px; background:var(--raise); border:1px solid var(--line); white-space:nowrap; }
+.k-disc-body { padding:18px 20px 22px; border-top:1px solid var(--line); display:grid; gap:16px; background:var(--bg); }
+
+.k-next { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:18px 24px; padding:24px 28px; border-radius:12px;
+  background:var(--panel); border:1px solid color-mix(in srgb, var(--violet) 42%, var(--line-2)); box-shadow:var(--sh-card); }
+.k-next.is-done { border-color:var(--line-2); }
+.k-next-copy { display:grid; gap:6px; min-width:0; max-width:60ch; }
+.k-next-kick { display:inline-flex; align-items:center; gap:7px; font:600 12px/1.2 var(--sans); color:var(--violet); }
+.k-next-kick i { width:7px; height:7px; border-radius:50%; background:var(--violet); flex:none; }
+.k-next.is-done .k-next-kick { color:var(--pos); }
+.k-next.is-done .k-next-kick i { background:var(--pos); }
+.k-next-copy h3 { margin:0; font:600 17px/1.3 var(--sans); color:var(--text); letter-spacing:-0.015em; }
+.k-next-copy p { margin:0; font:400 13.5px/1.5 var(--sans); color:var(--muted); }
+.k-next-acts { display:flex; flex-wrap:wrap; align-items:center; gap:10px; flex:none; }
+
+.k-mbtn { display:inline-flex; align-items:center; gap:5px; }
+.k-mbtn-ic { display:inline-grid; place-items:center; width:14px; height:14px; color:var(--muted); }
+.k-mbtn-ic svg { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.k-menu-pop { position:fixed; z-index:260; min-width:210px; max-width:290px; padding:6px; display:grid; gap:2px;
+  border:1px solid var(--line-2); border-radius:10px;
+  background:color-mix(in srgb, var(--panel-2) 96%, transparent); backdrop-filter:blur(18px) saturate(1.2); -webkit-backdrop-filter:blur(18px) saturate(1.2);
+  box-shadow:var(--sh-float); animation:k-sel-in 120ms var(--ease) both; }
+.k-menu-item { display:grid; gap:2px; width:100%; padding:8px 10px; border:0; border-radius:7px; background:transparent; color:var(--text); text-align:left; cursor:pointer; transition:background var(--d-fast); }
+.k-menu-item:hover:not(:disabled) { background:var(--raise); }
+.k-menu-item:disabled { opacity:.45; cursor:not-allowed; }
+.k-menu-lbl { font:500 13px/1.3 var(--sans); color:var(--text); }
+.k-menu-hint { font:400 11.5px/1.35 var(--sans); color:var(--muted); }
+.k-menu-item.is-danger .k-menu-lbl { color:var(--neg); }

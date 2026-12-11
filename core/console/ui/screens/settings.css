@@ -3,6 +3,9 @@
    channels, launch defaults and Appearance. Tokens from app.css only; one family (Inter); ink and greys only. */
 
 .settings .grow { flex:1; }
+.settings-adv-stack { display:grid; gap:14px; margin-top:4px; padding-bottom:24px; }
+.settings-disc-grid { display:grid; gap:16px; }
+.settings-disc-grid > .card { margin:0; }
 .settings-i { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
 .settings-ti { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
 .settings-lk { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
