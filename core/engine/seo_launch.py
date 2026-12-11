@@ -135,7 +135,7 @@ def _save(root: Path, data: dict) -> None:
 # ------------------------------------------------------------------ fetch (no redirects followed, so hops can be counted)
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401 - urllib signature
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
 

@@ -227,6 +227,8 @@ def modules_person(root, body, ctx):
 # The Approval channels screen's mailbox check is a desk route too (desk/approvals/imap_check): importing the screen
 # registers it. The lead may add "approvals_screen" to desk_routes.MODULES instead; a second import changes nothing.
 try:
-    from core.console import approvals_screen as _approvals_screen  # noqa: F401
+    import importlib
+
+    importlib.import_module("core.console.approvals_screen")
 except Exception:      # pragma: no cover
     pass

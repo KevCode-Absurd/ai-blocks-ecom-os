@@ -67,6 +67,22 @@
 
       const email = h("input", { class: "field", type: "email", placeholder: "name@brand.com", "aria-label": "Email", autocomplete: "off" });
       const role = roleSel("viewer");
+      const PRESETS = [
+        { id: "custom", label: "Role preset: Custom" },
+        { id: "client", label: "Client Portal (Read-only, no costs)", role: "viewer", mods: ["board", "today", "manager", "ads", "creative-static"] },
+        { id: "buyer", label: "Media Buyer (Meta + Google + Creative)", role: "editor", mods: ["board", "today", "weekly-moves", "manager", "brand-structure", "ads", "analysis", "launch", "plan", "playbooks", "pacing", "budget", "goals", "google-overview", "creative-static", "creative-video"] },
+        { id: "creative", label: "Creative Team (Studio + Brand Brain)", role: "editor", mods: ["creative-static", "creative-video", "creative-influencers", "brandbrain", "coherence", "ads"] },
+        { id: "owner", label: "Agency Owner (Full access)", role: "owner", mods: null },
+      ];
+      const presetSel = h("select", { class: "field ppl-sel", "aria-label": "Quick role preset" },
+        PRESETS.map((pr) => h("option", { value: pr.id }, pr.label)));
+      presetSel.addEventListener("change", () => {
+        const hit = PRESETS.find((pr) => pr.id === presetSel.value);
+        if (!hit || hit.id === "custom") return;
+        role.value = hit.role;
+        addMods = hit.mods && M ? hit.mods.filter((id) => M.catalog.some((m) => m.id === id)) : null;
+        if (addModsBtn) addModsBtn.textContent = modsWord(addMods);
+      });
       const addModsBtn = M ? h("button", { class: "btn line sm ppl-mods", type: "button", title: "Which modules this person may open",
         onclick: () => pickModules("Modules for the new person", addMods, (v) => { addMods = v; addModsBtn.textContent = modsWord(v); }) }, modsWord(addMods)) : null;
       const add = h("button", { class: "btn primary sm", type: "button", onclick: () => {
@@ -74,7 +90,7 @@
         if (!e) { email.focus(); return; }
         const body = { email: e, role: role.value };
         if (addMods && role.value !== "owner") body.modules = addMods;
-        act("add", body).then(() => { email.value = ""; addMods = null; }, () => {});
+        act("add", body).then(() => { email.value = ""; addMods = null; presetSel.value = "custom"; }, () => {});
       } }, "Add and make link");
       email.addEventListener("keydown", (e) => { if (e.key === "Enter") add.click(); });
 
@@ -102,16 +118,49 @@
         ],
         action: { label: "Add a person", onClick: () => { email.scrollIntoView({ behavior: "smooth", block: "center" }); email.focus(); } },
       }));
+      const embedOrigin = location.origin.replace(/\/+$/, "");
+      const portalIframe = `<iframe src="${embedOrigin}/?embed=1#brand-overview" style="width:100%;height:860px;border:1px solid #e5e7eb;border-radius:12px" allow="clipboard-write"></iframe>`;
+      const portalBtn = `<a href="${embedOrigin}/#brand-overview" target="_blank" rel="noopener" style="display:inline-block;padding:10px 18px;background:#5b67e0;color:#fff;border-radius:8px;text-decoration:none;font:600 14px system-ui">Open Growth Portal</a>`;
+      const copyCode = async (txt, msg) => {
+        try { await navigator.clipboard.writeText(txt); UI.toast(msg, "ok"); }
+        catch { UI.toast("Select the snippet and press Ctrl+C.", "warn"); }
+      };
+      const embedCard = K.card({
+        id: "embed",
+        title: "Embed into agency or client website",
+        span: 12,
+        help: "Drop this portal into any agency site, Notion page, or client dashboard. Set AIB_EMBED_ORIGINS on Cloudflare to allow your website domain.",
+        body: h("div", { style: { display: "grid", gap: "12px" } },
+          h("div", { style: { display: "grid", gap: "6px" } },
+            h("b", { style: { fontSize: "12.5px" } }, "1-line Portal Button (works on any website right away)"),
+            h("code", { class: "ppl-link" }, portalBtn),
+            h("div", null, h("button", { type: "button", class: "btn line sm", onclick: () => copyCode(portalBtn, "Copied portal button HTML.") }, "Copy button HTML"))),
+          K.disclose({
+            summary: "Iframe embed code (for agency & client portals)",
+            hint: "Paste into your agency site and add your site URL to AIB_EMBED_ORIGINS.",
+            open: false,
+            body: h("div", { style: { display: "grid", gap: "8px" } },
+              h("code", { class: "ppl-link" }, portalIframe),
+              h("div", null, h("button", { type: "button", class: "btn line sm", onclick: () => copyCode(portalIframe, "Copied iframe embed snippet.") }, "Copy iframe code"))),
+          })),
+      });
+
       K.layout(el, "people", [
         K.card({ id: "people", title: "People and access", span: 8, sub: n ? `${n}` : null,
-          help: "Each person gets their own link, shown once. Every change they make is logged with their email.",
-          body: h("div", { class: "ppl-body" }, list, h("div", { class: ["ppl-add", M && "mods"] }, email, role, addModsBtn, add)) }),
+          help: "Pick a role preset or customize modules. Each person gets a private link shown once.",
+          body: h("div", { class: "ppl-body" }, list, h("div", { style: { marginBottom: "8px" } }, presetSel), h("div", { class: ["ppl-add", M && "mods"] }, email, role, addModsBtn, add)) }),
         K.card({ id: "switches", title: "Switches", span: 4,
           help: "Make yourself an Owner link before you turn on the last switch.",
           body: h("div", { class: "ppl-sw" }, moneyBox, pause, reqKey) }),
-        ladderCard(h, K, P.roles, P.matrix, "owner", byRole),
-        matrixCard(),
+        embedCard,
       ]);
+      el.append(K.disclose({
+        summary: "Role permissions & route matrix",
+        hint: "See exactly what Viewer, Editor, Agent Guide, and Owner roles can view or change.",
+        meta: `${ROLES.length} roles`,
+        open: false,
+        body: h("div", { style: { display: "grid", gap: "16px" } }, ladderCard(h, K, P.roles, P.matrix, "owner", byRole), matrixCard()),
+      }));
     }
 
     /* one person's costs and profit: follow the setting, or always show or hide them for this person (owners always see) */
@@ -210,14 +259,32 @@
 
     function showLink(who, link) {
       const box = h("code", { class: "ppl-link" }, link);
+      const embedLink = link.includes("?") ? `${link}&embed=1` : `${link}?embed=1`;
+      const iframeCode = `<iframe src="${embedLink}" style="width:100%;height:860px;border:1px solid #e5e7eb;border-radius:12px" allow="clipboard-write"></iframe>`;
       UI.modal({
-        title: `Link for ${who}`,
-        body: (b) => b.append(h("p", {}, "Shown once. Send it to them privately.", K.help("Anyone with this link gets their role.")), box),
-        actions: [{ label: "Done", kind: "line" }, { label: "Copy link", kind: "primary", onClick: async () => {
-          try { await navigator.clipboard.writeText(link); UI.toast("Copied the link.", "ok"); }
-          catch { const r = document.createRange(); r.selectNodeContents(box); const s = getSelection(); s.removeAllRanges(); s.addRange(r); UI.toast("Selected: press Ctrl+C to copy.", "warn"); }
-          return false;
-        } }],
+        title: `Personal access link for ${who}`,
+        body: (b) => b.append(
+          h("p", {}, "Shown once. Send this private link to them, or embed it inside their client/team portal.", K.help("Anyone with this link gets their exact role, module limits, and money privacy.")),
+          box,
+          K.disclose({
+            summary: "Embed this person's portal in a website (iframe)",
+            open: false,
+            body: h("code", { class: "ppl-link" }, iframeCode),
+          })
+        ),
+        actions: [
+          { label: "Done", kind: "line" },
+          { label: "Copy iframe", kind: "line", onClick: async () => {
+            try { await navigator.clipboard.writeText(iframeCode); UI.toast("Copied iframe embed snippet.", "ok"); }
+            catch { UI.toast("Could not copy iframe snippet.", "warn"); }
+            return false;
+          } },
+          { label: "Copy link", kind: "primary", onClick: async () => {
+            try { await navigator.clipboard.writeText(link); UI.toast("Copied the link.", "ok"); }
+            catch { const r = document.createRange(); r.selectNodeContents(box); const s = getSelection(); s.removeAllRanges(); s.addRange(r); UI.toast("Selected: press Ctrl+C to copy.", "warn"); }
+            return false;
+          } },
+        ],
       });
     }
 

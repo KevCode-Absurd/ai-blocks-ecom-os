@@ -440,23 +440,41 @@
       lockedCount ? h("button", { type: "button", class: "btn text sm", onclick: () => { S.levers = {}; draw(); } }, "Reset to Auto") : null);
     leversBox.addEventListener("toggle", () => { S.leversOpen = leversBox.open; });
 
-    return K.card({
-      id: "cst-gen",
-      title: "Generate Static Ad Batch",
-      span: 12,
-      sub: "Uses your palette, buyers and product photos",
-      tools: [modeSeg.el, genBtn],
+    const moreOpts = K.disclose ? K.disclose({
+      summary: "More options (platform, count, avatar, angle & brand look)",
+      hint: "Optional. Defaults are tuned from your Brand Brain and winning ads.",
+      open: Boolean(S.angle || lockedCount || winSel || axisLabel),
       body: h("div", { class: "cst-form" },
         h("div", { class: "cst-form-row" },
           h("label", { class: "cst-fl" }, h("span", null, "Target Platform"), platSel),
           h("label", { class: "cst-fl" }, h("span", null, "Count"), countSel),
-          h("label", { class: "cst-fl" }, h("span", null, "Product"), prodSel),
           h("label", { class: "cst-fl" }, h("span", null, "Avatar"), avSel),
           winSel ? h("label", { class: "cst-fl" }, h("span", null, "Reference Winner"), winSel) : null,
           axisLabel,
           h("label", { class: "cst-fl", style: { gridColumn: "span 2" } }, h("span", null, "Angle / Offer Focus"), angleInp)),
         leversBox,
         palBar),
+    }) : h("div", { class: "cst-form" },
+      h("div", { class: "cst-form-row" },
+        h("label", { class: "cst-fl" }, h("span", null, "Target Platform"), platSel),
+        h("label", { class: "cst-fl" }, h("span", null, "Count"), countSel),
+        h("label", { class: "cst-fl" }, h("span", null, "Avatar"), avSel),
+        winSel ? h("label", { class: "cst-fl" }, h("span", null, "Reference Winner"), winSel) : null,
+        axisLabel,
+        h("label", { class: "cst-fl", style: { gridColumn: "span 2" } }, h("span", null, "Angle / Offer Focus"), angleInp)),
+      leversBox,
+      palBar);
+
+    return K.card({
+      id: "cst-gen",
+      title: "Generate Static Ad Batch",
+      span: 12,
+      sub: "Pick a product and workflow, then press Generate. Uses your Brand Brain automatically.",
+      tools: [modeSeg.el, genBtn],
+      body: h("div", { class: "cst-form" },
+        h("div", { class: "cst-form-row" },
+          h("label", { class: "cst-fl" }, h("span", null, "Product (Recommended)"), prodSel)),
+        moreOpts),
     });
   }
 

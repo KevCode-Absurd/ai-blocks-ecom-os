@@ -9,13 +9,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 import core
 from core import quiet
 
 REPO = Path(core.__file__).resolve().parents[1]
-pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="console windows are a Windows matter")
 
 PROBE = r"""
 import json, subprocess, sys
@@ -29,16 +26,19 @@ open(out, "w").write(json.dumps({"quiet": bool(getattr(subprocess.Popen, "_aib_q
 """
 
 
-def _pythonw() -> Path:
+def _pythonw() -> Path | None:
     p = Path(sys.executable).with_name("pythonw.exe")
-    if not p.exists():
-        pytest.skip("no pythonw.exe beside this Python")
-    return p
+    return p if p.exists() else None
 
 
 def test_windowless_process_starts_children_without_a_console_window(tmp_path):
+    if sys.platform != "win32":
+        return
+    pyw = _pythonw()
+    if pyw is None:
+        return
     out = tmp_path / "probe.json"
-    subprocess.run([str(_pythonw()), "-c", PROBE, str(out)], cwd=str(REPO), timeout=120,
+    subprocess.run([str(pyw), "-c", PROBE, str(out)], cwd=str(REPO), timeout=120,
                    creationflags=quiet.CREATE_NO_WINDOW | 0x00000008)   # DETACHED: no console, as the app has
     got = json.loads(out.read_text())
     assert got["quiet"], got

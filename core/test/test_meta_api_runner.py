@@ -12,9 +12,14 @@ from core.alwayson import autosync
 from core.connect import meta_api_runner as R
 from core.connect import meta_mcp
 from core.connect import meta_pull as mp
-from core.test.test_autosync_window import TODAY, T, Y, _brand, _meta_days, quiet  # noqa: F401  (fixture)
+from core.test.test_autosync_window import TODAY, T, Y, _brand, _meta_days, apply_quiet
 from core.connect.dlt_sources import load
 from core.memory import models
+
+
+@pytest.fixture
+def quiet(monkeypatch):
+    apply_quiet(monkeypatch)
 
 READ_ONLY = {"data": [{"permission": "ads_read", "status": "granted"}]}
 

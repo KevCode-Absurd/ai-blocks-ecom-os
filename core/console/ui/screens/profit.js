@@ -486,6 +486,19 @@
       tools: [viewSeg.el, daysSeg.el, sortSeg.el] });
     rows(listEl, d, pick, sync);
 
+    const losing = (d.campaigns || []).filter((c) => (+c.profit || 0) < 0 && (+c.spend || 0) > 0)
+      .sort((a, b) => (+a.profit || 0) - (+b.profit || 0));
+    if (losing.length && K.nextStep) {
+      const topLoss = losing[0];
+      el.append(K.nextStep({
+        kicker: `${losing.length} campaign${losing.length === 1 ? "" : "s"} below break-even`,
+        title: `Biggest drag: ${topLoss.name}`,
+        hint: `Lost ${fmt.inr(Math.abs(topLoss.profit || 0))} on ${fmt.inr(topLoss.spend || 0)} spend. Inspect its numbers or queue a pause.`,
+        action: { label: "Inspect campaign", onClick: () => openCampaign(topLoss, d) },
+        secondary: { label: "Open Board", href: "#board" },
+      }));
+    }
+
     K.layout(el, "profit", [camps]);
 
     const deepBody = h("div", { class: "pfx-deep-body" });

@@ -363,7 +363,8 @@ def test_routes(brand):
     post = {k: v for k, v in desk_routes.POST.items() if k.startswith("desk/board/")}
     assert set(post) == {"desk/board/move", "desk/board/comment", "desk/board/level", "desk/board/tick", "desk/board/propose"}
     assert post["desk/board/level"]["role"] == "owner" and all(v["write"] for v in post.values())
-    fn = lambda p: post[p]["fn"]       # noqa: E731
+    def fn(p):
+        return post[p]["fn"]
     v = get(brand, {}, {"by": "owner"}) if callable(get) else get["fn"](brand, {}, {"by": "owner"})
     assert v["cards"] == [] and not v["exists"] and v["level"] == "assist"
     assert not (brand / "outputs" / "board" / "board.json").exists()           # a GET only reads

@@ -13,8 +13,6 @@ import shutil
 import subprocess
 from pathlib import Path
 
-import pytest
-
 UI = Path(__file__).resolve().parents[1] / "console" / "ui"
 ORACLE = UI / "screens" / "oracle.js"
 NODE = shutil.which("node")
@@ -183,8 +181,8 @@ def _early_block() -> str:
     return src[a:b]
 
 
-@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_oracle_js_parses():
+    assert NODE is not None, "node is required to check oracle.js"
     r = subprocess.run([NODE, "--check", str(ORACLE)], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr
 
@@ -219,8 +217,8 @@ def test_no_caveat_lines_and_house_style():
     assert b".or-es-ctl" in css and b".or-es-q " in css
 
 
-@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_renders_the_contract_fixture():
+    assert NODE is not None, "node is required to render oracle.js"
     r = subprocess.run([NODE, "-e", HARNESS, str(ORACLE), json.dumps({"full": FIXTURE, "few": TOO_FEW})],
                        capture_output=True, text=True, timeout=60, encoding="utf-8")
     assert r.returncode == 0, r.stderr
@@ -346,8 +344,8 @@ BASIC_BODY = r"""
 """
 
 
-@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_renders_the_basic_view():
+    assert NODE is not None, "node is required to render oracle.js"
     harness = HARNESS[:HARNESS.index("(async () => {")] + BASIC_BODY
     r = subprocess.run([NODE, "-e", harness, str(ORACLE), json.dumps({"full": FULL_BASIC})],
                        capture_output=True, text=True, timeout=60, encoding="utf-8")
@@ -401,8 +399,8 @@ def _depth_run(answer: dict) -> dict:
     return json.loads(r.stdout.strip().splitlines()[-1])
 
 
-@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_video_depth_not_pulled_says_so_instead_of_zero():
+    assert NODE is not None, "node is required to render oracle.js"
     ans = {**FULL_BASIC, "data": {**FULL_BASIC["data"], "video_depth": {
         "pulled": False, "since": None, "features": DEPTH_FEATS, "units_with_data": 0, "applies": True}}}
     out = _depth_run(ans)
@@ -416,8 +414,8 @@ def test_video_depth_not_pulled_says_so_instead_of_zero():
     assert "Not pulled yet" not in out["basic"] and "Watched 25% of video" not in out["advanced"]
 
 
-@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_video_depth_row_and_the_low_completion_flag():
+    assert NODE is not None, "node is required to render oracle.js"
     row = {"feature": "p75_rate", "label": "Watched 75% of video", "stage": "video", "stage_label": "Video", "unit": "pct",
            "rho": 0.27, "p": 0.001, "n": 180, "better": "higher", "link": "moderate", "surprise": None,
            "line": "Those with more plays watched to 75% tend to earn a higher ROAS later (moderate link, +0.27).",

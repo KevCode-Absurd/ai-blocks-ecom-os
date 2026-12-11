@@ -98,6 +98,8 @@ kbd { display:inline-block; min-width:18px; padding:0 4px; border:1px solid var(
 /* ------------------------------------------------------------------ app shell: sidebar, agent tape, page, status bar */
 .app { display:grid; grid-template-columns:var(--side) minmax(0,1fr); grid-template-rows:var(--tape) minmax(0,1fr) var(--foot);
   grid-template-areas:"side tape" "side main" "side foot"; height:100vh; height:100dvh; }
+:root[data-embed="1"] .app { grid-template-rows:0 minmax(0,1fr) var(--foot); }
+:root[data-embed="1"] .tape { display:none; }
 
 .side { grid-area:side; display:flex; flex-direction:column; min-height:0; background:var(--bg); border-right:1px solid var(--line); }
 .top { position:relative; z-index:20; display:grid; gap:6px; padding:10px 10px 8px; }

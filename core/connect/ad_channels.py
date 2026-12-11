@@ -261,8 +261,8 @@ def config(root: Path) -> dict:
     """The brand's ad_channels block (empty when it has none), checked."""
     blk = connections.load(root).get("ad_channels") or {}
     g = blk.get("google_ads")
-    if isinstance(g, dict) and g.get("route", "api") not in ("api", "csv"):
-        raise ValueError("connections.yaml ad_channels.google_ads.route must be api or csv")
+    if isinstance(g, dict) and g.get("route", "api") not in ("api", "csv", "mcp"):
+        raise ValueError("connections.yaml ad_channels.google_ads.route must be api, mcp, or csv")
     return blk if isinstance(blk, dict) else {}
 
 
@@ -290,7 +290,28 @@ def fetch(root: Path, conn: dict | None = None, today: date | None = None, trans
     blk = (conn or connections.load(root)).get("ad_channels") or {}
     out: dict = {}
     g = blk.get("google_ads")
-    if isinstance(g, dict) and g.get("route", "api") == "api":
+    from core.connect import mcp_client
+
+    mcp_google_ready = mcp_client.is_ready(root, "google_ads")
+    if mcp_google_ready and (not isinstance(g, dict) or g.get("route") in ("mcp", None) or not all(connections.env(root).get(k) for k in GOOGLE_ENV)):
+        g_cfg = g if isinstance(g, dict) else {}
+        since, until = google_window(root, g_cfg, today)
+        try:
+            res = mcp_client.pull_google_ads_mcp(
+                root,
+                since=str(since),
+                until=str(until),
+                customer_id=str(g_cfg.get("customer_id") or "") or None,
+            )
+            if res.get("ok"):
+                p, st = _state(root)
+                st["google_ads_until"] = str(until)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(json.dumps(st, indent=2), encoding="utf-8")
+            out["google_ads"] = res
+        except Exception as e:
+            out["google_ads"] = {"error": str(e)[:300]}
+    elif isinstance(g, dict) and g.get("route", "api") == "api":
         keys = connections.env(root)
         missing = [k for k in GOOGLE_ENV if not keys.get(k)]
         if missing:

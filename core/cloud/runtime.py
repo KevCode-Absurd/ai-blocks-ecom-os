@@ -212,11 +212,24 @@ def bootstrap_brands(
     targets = list(brand_ids or _parse_brand_list(os.environ.get("AIB_CLOUD_BRANDS")))
     if not targets:
         targets = [p.name for p in discover_active_brands(base)]
+    vkey = r2_sync.vault_key_from_env()
     out: dict[str, r2_sync.RestoreResult] = {}
     for bid in targets:
         if not bid or "/" in bid or "\\" in bid or ".." in bid:
             continue
         out[bid] = r2_sync.pull(base / bid, cfg)
+        if vkey is not None and (base / bid).is_dir():
+            try:
+                r2_sync.pull_oauth_vault(base / bid, bid, cfg, vkey)
+            except Exception:
+                pass
+    if vkey is not None:
+        ag_dir = base.parent / "agency"
+        ag_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            r2_sync.pull_oauth_vault(ag_dir, "agency", cfg, vkey)
+        except Exception:
+            pass
     return out
 
 
@@ -333,6 +346,21 @@ def run_cron_pass(
             backup_results[brand.name] = asdict(snap)
             if not snap.ok:
                 all_ok = False
+            vkey = r2_sync.vault_key_from_env()
+            if vkey is not None:
+                try:
+                    r2_sync.push_oauth_vault(brand, brand.name, cfg, vkey)
+                except Exception:
+                    pass
+
+    if cfg is not None:
+        vkey = r2_sync.vault_key_from_env()
+        ag_dir = base.parent / "agency"
+        if vkey is not None and (ag_dir / ".mcp_oauth").is_dir():
+            try:
+                r2_sync.push_oauth_vault(ag_dir, "agency", cfg, vkey)
+            except Exception:
+                pass
 
     finished = _utc_now()
     with _STATE_LOCK:

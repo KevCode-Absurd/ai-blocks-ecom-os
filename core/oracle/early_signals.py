@@ -1034,7 +1034,8 @@ def _corr_row(fid: str, x: np.ndarray, y: np.ndarray, good: np.ndarray, roas: np
     bad_txt, good_txt = (low_txt, high_txt) if better == "higher" else (high_txt, low_txt)
     more, less = OUTCOME_WORDS[target][1], OUTCOME_WORDS[target][2]
     lab = _lower_first(label)
-    pct = lambda v: "-" if v is None else f"{round(v * 100)}%"    # noqa: E731
+    def pct(v):
+        return "-" if v is None else f"{round(v * 100)}%"
     hi, _lo = PHRASE.get(fid, (f"a higher {lab}", f"a lower {lab}"))
     if word == "none":
         line = (f"No clear link: {lab} in the first {window} days says little about the result later "

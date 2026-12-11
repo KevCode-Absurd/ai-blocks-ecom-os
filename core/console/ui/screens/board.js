@@ -328,6 +328,37 @@
     finally { btn.disabled = false; btn.textContent = label; }
   }
 
+  function nextStepBanner(cards) {
+    if (!K || !K.nextStep) return null;
+    const waiting = cards.filter((c) => c.stage === "proposed")
+      .sort((a, b) => Math.abs((money(b)?.v) || 0) - Math.abs((money(a)?.v) || 0));
+    if (waiting.length) {
+      const top = waiting[0];
+      const m = money(top);
+      return K.nextStep({
+        kicker: `${waiting.length} waiting for your yes`,
+        title: top.title,
+        hint: m ? `Highest impact move on your board (${m.text}). Review the numbers and approve or reject in one click.` : "Review the top agent proposal and approve or reject in one click.",
+        action: { label: "Review top move", onClick: () => openCard(top.id) },
+      });
+    }
+    return K.nextStep({
+      kicker: "All clear",
+      title: "No proposals waiting right now",
+      hint: "Ask your agents to scan live data and post fresh ideas for your approval.",
+      action: {
+        label: "Ask agents for ideas",
+        onClick: async () => {
+          try {
+            const r = await api("/api/desk/board/propose", { method: "POST", body: {} });
+            toast(`${r.posted || 0} new cards.`, "ok");
+            await load(true);
+          } catch (e) { toast(e.message, "err"); }
+        },
+      },
+    });
+  }
+
   function draw() {
     if (!S.el || !S.data) return;
     const d = S.data;
@@ -335,7 +366,7 @@
     const cols = COLS.map((col) => column(col, cards.filter((c) => c.stage === col.id)));
     const keep = document.activeElement && document.activeElement.closest && document.activeElement.closest(".bd-card");
     const focusId = S.focus || (keep && keep.dataset.id);
-    S.el.replaceChildren(h("div", { class: "bd" }, toolbar(),
+    S.el.replaceChildren(h("div", { class: "bd" }, nextStepBanner(cards), toolbar(),
       h("div", { class: ["bd-cols", !rejOpen() && "rej-closed"] }, cols),
       h("p", { class: "bd-keys bd-muted" }, "A approve · R reject · ← → move · Enter open")));
     if (focusId) {

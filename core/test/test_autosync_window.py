@@ -64,8 +64,7 @@ class Fake:
         return {"ok": True, "results": out, "seconds": 1.0, "cost_usd": 0.01}
 
 
-@pytest.fixture
-def quiet(monkeypatch):
+def apply_quiet(monkeypatch):
     """No structure calls, no store, no cross-screen checks: only the Meta days move."""
     monkeypatch.setattr(meta_structure, "structure_items", lambda *a, **k: [])
     monkeypatch.setattr(meta_structure, "new_structure_ids", lambda *a, **k: {"campaign": [], "adset": [], "ad": []})
@@ -73,6 +72,11 @@ def quiet(monkeypatch):
                                                                   "note": None, "landed": False})
     monkeypatch.setattr(autosync, "settle", lambda root, day=None: {"day": str(day), "settled": True, "why_not": []})
     monkeypatch.setattr(numbers_engine, "write_last_verify", lambda root: None)
+
+
+@pytest.fixture
+def quiet(monkeypatch):
+    apply_quiet(monkeypatch)
 
 
 # ------------------------------------------------------------------ the plan

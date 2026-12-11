@@ -55,8 +55,7 @@ console.log(JSON.stringify(out));
 @pytest.fixture(scope="module")
 def nav(tmp_path_factory):
     node = shutil.which("node")
-    if not node:
-        pytest.skip("node is not installed")
+    assert node, "node is required to run navigation tests"
     script = tmp_path_factory.mktemp("nav") / "nav.js"
     script.write_text(SCRIPT, encoding="utf-8")
     ids = sorted(set(OLD_IDS) | {"board", "modules", "ad-analytics", "signals-group", "stock-group", "manager-group", "crm",

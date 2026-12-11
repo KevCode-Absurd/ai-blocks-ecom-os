@@ -624,3 +624,111 @@ def pull(brand_root: Path, cfg: SnapshotConfig, *, force: bool = False) -> Resto
             status="error",
             error=f"{type(exc).__name__}: {str(exc)[:240]}",
         )
+
+
+# ---------------------------------------------------------------------------
+# AES-256-GCM Encrypted OAuth Token Vault (survives ephemeral container restarts)
+# ---------------------------------------------------------------------------
+
+_VAULT_AAD = b"aib-mcp-oauth-vault-v1"
+_VAULT_KEY_ENV = "AIB_VAULT_KEY"
+
+
+def vault_key_from_env(env: dict[str, str] | None = None) -> bytes | None:
+    """Derive a 32-byte AES-256 key from `AIB_VAULT_KEY` (returns None if unset or too short)."""
+    src = env if env is not None else os.environ
+    raw = str(src.get(_VAULT_KEY_ENV) or "").strip()
+    if len(raw) < 16:
+        return None
+    return hashlib.sha256(raw.encode("utf-8")).digest()
+
+
+def encrypt_oauth_vault(payload: dict[str, object], key: bytes) -> bytes:
+    """Encrypt a scope's `.mcp_oauth/*.json` dictionary using AES-256-GCM with authenticated metadata."""
+    import base64
+
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    if len(key) != 32:
+        raise ValueError("vault key must be 32 bytes")
+    nonce = os.urandom(12)
+    plaintext = json.dumps(payload, separators=(",", ":"), sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ct = AESGCM(key).encrypt(nonce, plaintext, _VAULT_AAD)
+    envelope = {
+        "v": 1,
+        "alg": "AES-256-GCM",
+        "nonce": base64.b64encode(nonce).decode("ascii"),
+        "ct": base64.b64encode(ct).decode("ascii"),
+        "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    return json.dumps(envelope, sort_keys=True).encode("utf-8")
+
+
+def decrypt_oauth_vault(blob: bytes, key: bytes) -> dict[str, object]:
+    """Decrypt and authenticate an AES-256-GCM OAuth vault envelope."""
+    import base64
+
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    if len(key) != 32:
+        raise ValueError("vault key must be 32 bytes")
+    env_doc = json.loads(blob.decode("utf-8"))
+    if not isinstance(env_doc, dict) or env_doc.get("v") != 1 or env_doc.get("alg") != "AES-256-GCM":
+        raise ValueError("unsupported encrypted vault envelope")
+    nonce = base64.b64decode(str(env_doc["nonce"]))
+    ct = base64.b64decode(str(env_doc["ct"]))
+    raw = AESGCM(key).decrypt(nonce, ct, _VAULT_AAD)
+    parsed = json.loads(raw.decode("utf-8"))
+    if not isinstance(parsed, dict):
+        raise ValueError("decrypted vault payload is not a JSON object")
+    return parsed
+
+
+def _vault_key(cfg: SnapshotConfig, scope_id: str) -> str:
+    clean = scope_id.strip().replace("/", "_").replace("\\", "_")
+    return f"{cfg.prefix}/vault/{clean}.enc.json"
+
+
+def push_oauth_vault(target_root: Path, scope_id: str, cfg: SnapshotConfig, key: bytes) -> bool:
+    """Encrypt all `.mcp_oauth/*.json` files under `target_root` and upload to R2/S3."""
+    oauth_dir = Path(target_root).resolve() / ".mcp_oauth"
+    servers: dict[str, object] = {}
+    if oauth_dir.is_dir():
+        for p in sorted(oauth_dir.glob("*.json")):
+            if not p.is_file():
+                continue
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict) and data:
+                servers[p.stem] = data
+    blob = encrypt_oauth_vault({"scope": scope_id, "servers": servers}, key)
+    put_bytes(cfg, _vault_key(cfg, scope_id), blob, content_type="application/json")
+    return True
+
+
+def pull_oauth_vault(target_root: Path, scope_id: str, cfg: SnapshotConfig, key: bytes) -> int:
+    """Download and decrypt `.mcp_oauth/*.json` files from R2/S3 into `target_root` (`chmod 0600`)."""
+    blob = get_bytes(cfg, _vault_key(cfg, scope_id))
+    if blob is None:
+        return 0
+    doc = decrypt_oauth_vault(blob, key)
+    servers = doc.get("servers")
+    if not isinstance(servers, dict):
+        return 0
+    oauth_dir = Path(target_root).resolve() / ".mcp_oauth"
+    oauth_dir.mkdir(parents=True, exist_ok=True)
+    restored = 0
+    for srv_id, payload in servers.items():
+        sid = str(srv_id or "").strip().lower()
+        if not sid or "/" in sid or "\\" in sid or ".." in sid or not isinstance(payload, dict):
+            continue
+        dest = oauth_dir / f"{sid}.json"
+        dest.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        try:
+            os.chmod(dest, 0o600)
+        except OSError:
+            pass
+        restored += 1
+    return restored

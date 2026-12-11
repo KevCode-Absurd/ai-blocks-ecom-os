@@ -428,19 +428,39 @@
     return card;
   }
 
+  function webhookCard(d) {
+    const bid = encodeURIComponent((window.UI && window.UI.brand && window.UI.brand.id) || (d && d.brand) || "brand");
+    const origin = location.origin.replace(/\/+$/, "");
+    const slackUrl = `${origin}/hooks/approvals/${bid}/slack`;
+    const waUrl = `${origin}/hooks/approvals/${bid}/whatsapp`;
+    return K.card({
+      id: "webhooks",
+      title: "1-tap Slack & WhatsApp approval buttons",
+      span: 12,
+      help: "Paste these into your Slack App (Interactivity) or Meta WhatsApp Cloud API (Webhook) so you can approve or reject ads with one tap.",
+      body: h("div", { style: { display: "grid", gap: "12px" } },
+        h("div", { style: { display: "grid", gap: "4px" } },
+          h("b", { style: { fontSize: "12.5px" } }, "Slack Interactivity Request URL"),
+          codeBox(slackUrl)),
+        h("div", { style: { display: "grid", gap: "4px" } },
+          h("b", { style: { fontSize: "12.5px" } }, "WhatsApp Cloud API Webhook URL"),
+          codeBox(waUrl))),
+    });
+  }
+
   function draw(el, d, ctx) {
     const reload = () => render(el, ctx);
     const setup = setupCard(d, reload);
     const openSetup = (id) => K.setup.open(id, { onDone: reload });
     el.replaceChildren(header(d, ctx, reload));
-    // PRD 25: one main thing (what waits on you); the rest one click away in a drawer
+    // PRD 25: one main thing (what waits on you); the rest one click away in a drawer or disclosure
     const more = K.card({ id: "more", title: "More", span: 12, help: "Each opens in a side panel.",
       body: h("div", { style: { display: "flex", flexWrap: "wrap", gap: "8px 20px" } }, [
         ["Decisions", () => historyCard(d)], ["Your calls", () => callsCard(d)], ["Outbox", () => outboxCard(d, ctx)],
         ["Outbox by day", () => activityCard(d)], ["Channel readiness", () => readyCard(d, openSetup)],
         ["Who may approve", () => whoCard(d)], ["What is set", () => keysCard(d)],
       ].map(([label, make]) => K.details({ title: label, body: (b) => b.append(h("div", { class: "apv" }, make())) }, label))) });
-    K.layout(el, "approvals", [waitingCard(d), previewCard(d), setup, repliesCard(d, ctx, reload), more]);
+    K.layout(el, "approvals", [waitingCard(d), webhookCard(d), previewCard(d), setup, repliesCard(d, ctx, reload), more]);
   }
 
   window.SCREENS = window.SCREENS || [];

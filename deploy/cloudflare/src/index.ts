@@ -15,7 +15,9 @@ export interface Env {
   AIB_CONSOLE_PASSWORD_JSON?: string;
   AIB_BRAND_SECRETS_JSON?: string;
   AIB_MCP_OAUTH_JSON?: string;
+  AIB_VAULT_KEY?: string;
   AIB_PUBLIC_ORIGIN?: string;
+  AIB_EMBED_ORIGINS?: string;
   AIB_MCP_CLIENT_METADATA_URL?: string;
 }
 
@@ -50,7 +52,9 @@ export class D2COSContainer extends Container<Env> {
         AIB_CONSOLE_PASSWORD_JSON: env.AIB_CONSOLE_PASSWORD_JSON ?? "",
         AIB_BRAND_SECRETS_JSON: env.AIB_BRAND_SECRETS_JSON ?? "",
         AIB_MCP_OAUTH_JSON: env.AIB_MCP_OAUTH_JSON ?? "",
+        AIB_VAULT_KEY: env.AIB_VAULT_KEY ?? "",
         AIB_PUBLIC_ORIGIN: env.AIB_PUBLIC_ORIGIN ?? "",
+        AIB_EMBED_ORIGINS: env.AIB_EMBED_ORIGINS ?? "",
         AIB_MCP_CLIENT_METADATA_URL: env.AIB_MCP_CLIENT_METADATA_URL ?? "",
       },
     });

@@ -572,60 +572,110 @@
     const be = (structData && structData.breakeven_roas) || d.breakeven_roas || 2.2;
     const winners = camps.filter((c) => c.roas >= be && c.spend > 0).sort((a, b) => b.profit - a.profit);
     const leaks = camps.filter((c) => c.roas < be && c.spend > 0).sort((a, b) => a.profit - b.profit);
-    const topWin = winners[0] || camps[0] || null;
-    const topLeak = leaks[0] || null;
+    const topWins = winners.slice(0, 2);
+    const topLeaks = leaks.slice(0, 3);
+    const totalLeakDrag = topLeaks.reduce((sum, c) => sum + Math.min(0, +c.profit || 0), 0);
     // Proposals live only on the Board (PRD-21 section 7): the top waiting cards, each opening the Board.
     const moves = ((boardData && boardData.cards) || []).filter((c) => c.stage === "proposed")
       .sort((a, b) => (+b.money_at_stake || 0) - (+a.money_at_stake || 0)).slice(0, 3);
 
-    return h("section", { class: "bov-coffee", "aria-label": "Morning Coffee 60-Second Executive Brief" },
-      // 1. What Worked
-      h("div", { class: "bov-coffee-card" },
-        h("div", { class: "bov-coffee-hd" },
-          h("span", null, h("i", { class: "bov-coffee-dot ok" }), "What Worked"),
-          topWin ? h("span", { class: "num up" }, `${fmt.roas(topWin.roas)} ROAS`) : null),
-        h("div", { class: "bov-coffee-title", title: topWin ? topWin.name : "" }, topWin ? topWin.name : "Sync Meta Ads to see top winners"),
-        h("div", { class: "bov-coffee-sub num" },
-          topWin
-            ? `Spend ${fmt.inr(topWin.spend)} · Est. profit ${fmt.inr(topWin.profit, { sign: true })} (${Math.round((topWin.spend_share || 0) * 100)}% share)`
-            : "Your best campaign shows here after a sync."),
-        h("div", { class: "bov-coffee-acts" },
-          h("a", { class: "btn xs line", href: "#simulator" }, "Simulate Scale →"),
-          h("a", { class: "btn xs line", href: "#brand-structure" }, "Structure Tree"))),
-      // 2. What Leaked Money
-      h("div", { class: "bov-coffee-card" },
-        h("div", { class: "bov-coffee-hd" },
-          h("span", null, h("i", { class: "bov-coffee-dot bad" }), "What Leaked Money"),
-          topLeak ? h("span", { class: "num neg" }, `${fmt.roas(topLeak.roas)} ROAS`) : h("span", { class: "up" }, "No leaks")),
-        h("div", { class: "bov-coffee-title", title: topLeak ? topLeak.name : "" }, topLeak ? topLeak.name : "All active campaigns above break-even"),
-        h("div", { class: "bov-coffee-sub num" },
-          topLeak
-            ? `Spent ${fmt.inr(topLeak.spend)} below ${fmt.roas(be)} b/e · Est. drag ${fmt.inr(topLeak.profit, { sign: true })}`
-            : `All campaigns beat ${fmt.roas(be)} break-even.`),
-        h("div", { class: "bov-coffee-acts" },
-          topLeak
-            ? h("button", {
-                type: "button", class: "btn xs line",
-                onclick: async (ev) => {
-                  ev.currentTarget.disabled = true;
-                  await ctx.api("/api/desk/os/structure/action", { method: "POST", body: { level: "campaign", entity_id: topLeak.id, entity_name: topLeak.name, action: "pause" } });
-                  UI.toast(`Queued pause for ${topLeak.name}.`, "ok");
-                },
-              }, "Queue Pause")
-            : null,
-          h("a", { class: "btn xs line", href: "#board" }, "Open Board →"))),
-      // 3. Top 3 Moves Today
-      h("div", { class: "bov-coffee-card" },
-        h("div", { class: "bov-coffee-hd" },
-          h("span", null, h("i", { class: "bov-coffee-dot acc" }), "Waiting for your yes"),
-          h("span", null, boardData && boardData.counts ? `${boardData.counts.proposed || 0} on the Board` : "Board")),
-        moves.length
-          ? h("div", { class: "bov-coffee-moves" }, moves.map((m) => h("div", { class: "bov-coffee-move" },
-              h("span", { title: m.title }, m.title),
-              h("a", { class: "btn xs line", href: "#board" }, "Open"))))
-          : h("div", { class: "bov-coffee-sub" }, boardData ? "Nothing is waiting." : "Open the Board to see what is waiting."),
-        h("div", { class: "bov-coffee-acts" },
-          h("a", { class: "btn xs line", href: "#board" }, "Open Board →"))));
+    const buildAuditBrief = () => {
+      const brandName = (ctx && ctx.brand && ctx.brand.name) || "Brand";
+      const lines = [`*60-Second Leak & Scale Audit: ${brandName}*`, ""];
+      if (topLeaks.length) {
+        lines.push(`*Top Money Leaks (${fmt.inr(Math.abs(totalLeakDrag))} est. drag):*`);
+        topLeaks.forEach((c, i) => lines.push(`${i + 1}. ${c.name} - ${fmt.roas(c.roas)} ROAS on ${fmt.inr(c.spend)} spend (est. ${fmt.inr(c.profit, { sign: true })})`));
+      } else {
+        lines.push("*Money Leaks:* None. All active campaigns beat break-even.");
+      }
+      lines.push("");
+      if (topWins.length) {
+        lines.push("*Top Winners to Scale:*");
+        topWins.forEach((c, i) => lines.push(`${i + 1}. ${c.name} - ${fmt.roas(c.roas)} ROAS on ${fmt.inr(c.spend)} spend (est. ${fmt.inr(c.profit, { sign: true })})`));
+      }
+      if (moves.length) {
+        lines.push("", `*Waiting for Approval (${moves.length}):*`);
+        moves.forEach((m, i) => lines.push(`${i + 1}. ${m.title}`));
+      }
+      return lines.join("\n");
+    };
+
+    const copyAuditBtn = h("button", {
+      type: "button",
+      class: "btn line xs",
+      onclick: async () => {
+        const text = buildAuditBrief();
+        try {
+          await navigator.clipboard.writeText(text);
+          UI.toast("Copied 60-second client audit brief.", "ok");
+        } catch {
+          UI.toast("Could not copy automatically.", "warn");
+        }
+      },
+    }, "Copy Client Audit Brief");
+
+    const auditBanner = h("div", { class: "bov-audit-bar" },
+      h("div", { class: "bov-audit-summary" },
+        h("strong", null, "Instant Leak & Scale Audit"),
+        h("span", { class: "muted num" },
+          topLeaks.length
+            ? `${topLeaks.length} leak${topLeaks.length === 1 ? "" : "s"} (${fmt.inr(Math.abs(totalLeakDrag))} est. drag) · ${topWins.length} winner${topWins.length === 1 ? "" : "s"} to scale`
+            : (topWins.length ? `${topWins.length} winner${topWins.length === 1 ? "" : "s"} above ${fmt.roas(be)} b/e · zero leaks` : "Sync Meta Ads to run your 60-second leak audit"))),
+      h("div", { class: "bov-audit-acts" }, copyAuditBtn));
+
+    return h("section", { class: "bov-audit-wrap", "aria-label": "Instant Leak Audit and 60-Second Executive Brief" },
+      auditBanner,
+      h("div", { class: "bov-coffee" },
+        // 1. Top Winners to Scale
+        h("div", { class: "bov-coffee-card" },
+          h("div", { class: "bov-coffee-hd" },
+            h("span", null, h("i", { class: "bov-coffee-dot ok" }), "Winners to Scale"),
+            topWins[0] ? h("span", { class: "num up" }, `${fmt.roas(topWins[0].roas)} ROAS`) : null),
+          topWins.length
+            ? h("div", { class: "bov-coffee-moves" }, topWins.map((w) => h("div", { class: "bov-coffee-move" },
+                h("div", { class: "bov-audit-item" },
+                  h("b", { title: w.name }, w.name),
+                  h("small", { class: "num muted" }, `${fmt.roas(w.roas)} ROAS · ${fmt.inr(w.spend)} spend · ${fmt.inr(w.profit, { sign: true })}`)),
+                h("a", { class: "btn xs line", href: "#simulator" }, "Scale"))))
+            : h("div", { class: "bov-coffee-sub" }, "Your top profitable campaigns show here after a sync."),
+          h("div", { class: "bov-coffee-acts" },
+            h("a", { class: "btn xs line", href: "#simulator" }, "Simulate Scale ->"),
+            h("a", { class: "btn xs line", href: "#brand-structure" }, "Structure Tree"))),
+        // 2. Top Money Leaks
+        h("div", { class: "bov-coffee-card" },
+          h("div", { class: "bov-coffee-hd" },
+            h("span", null, h("i", { class: "bov-coffee-dot bad" }), "Top Money Leaks"),
+            topLeaks.length ? h("span", { class: "num neg" }, `${fmt.inr(totalLeakDrag, { sign: true })}`) : h("span", { class: "up" }, "No leaks")),
+          topLeaks.length
+            ? h("div", { class: "bov-coffee-moves" }, topLeaks.map((lk) => h("div", { class: "bov-coffee-move" },
+                h("div", { class: "bov-audit-item" },
+                  h("b", { title: lk.name }, lk.name),
+                  h("small", { class: "num muted" }, `${fmt.roas(lk.roas)} ROAS · ${fmt.inr(lk.spend)} spend · ${fmt.inr(lk.profit, { sign: true })}`)),
+                h("button", {
+                  type: "button",
+                  class: "btn xs line",
+                  onclick: async (ev) => {
+                    ev.currentTarget.disabled = true;
+                    await ctx.api("/api/desk/os/structure/action", { method: "POST", body: { level: "campaign", entity_id: lk.id, entity_name: lk.name, action: "pause" } });
+                    UI.toast(`Queued pause for ${lk.name}.`, "ok");
+                  },
+                }, "Queue Pause"))))
+            : h("div", { class: "bov-coffee-sub" }, `All active campaigns beat ${fmt.roas(be)} break-even.`),
+          h("div", { class: "bov-coffee-acts" },
+            h("a", { class: "btn xs line", href: "#profit" }, "Open Profit ->"),
+            h("a", { class: "btn xs line", href: "#board" }, "Open Board ->"))),
+        // 3. Top 3 Moves Today
+        h("div", { class: "bov-coffee-card" },
+          h("div", { class: "bov-coffee-hd" },
+            h("span", null, h("i", { class: "bov-coffee-dot acc" }), "Waiting for your yes"),
+            h("span", null, boardData && boardData.counts ? `${boardData.counts.proposed || 0} on the Board` : "Board")),
+          moves.length
+            ? h("div", { class: "bov-coffee-moves" }, moves.map((m) => h("div", { class: "bov-coffee-move" },
+                h("span", { title: m.title }, m.title),
+                h("a", { class: "btn xs line", href: "#board" }, "Open"))))
+            : h("div", { class: "bov-coffee-sub" }, boardData ? "Nothing is waiting." : "Open the Board to see what is waiting."),
+          h("div", { class: "bov-coffee-acts" },
+            h("a", { class: "btn xs line", href: "#board" }, "Open Board ->")))));
   }
 
   async function render(el, ctx) {

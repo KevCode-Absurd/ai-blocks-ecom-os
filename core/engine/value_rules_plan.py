@@ -954,7 +954,8 @@ def cached(root: str | Path, basis: str | None = None, window=None, wait: bool =
 def _safe_compute(*a) -> None:
     try:
         _compute(*a)
-    except Exception:  # noqa: BLE001 - a failed background refresh keeps the last answer; the next visit retries
+    except Exception:
+        # A failed background refresh keeps the last answer; the next visit retries.
         with _LOCK:
             _REFRESHING.discard(a[3])
 

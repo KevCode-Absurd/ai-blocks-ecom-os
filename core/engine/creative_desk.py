@@ -5255,7 +5255,10 @@ def discover_creators(
     max_f = max(min_f, int(max_followers or 10_000_000))
     want = max(1, min(30, int(limit or 10)))
     if http is None and fetcher is not None:   # legacy test hook: fetcher(url, payload, headers, method)
-        http = lambda m, u, h, b, t: fetcher(u, payload=b, headers=h, method=m)[:2]   # noqa: E731
+        def _legacy_http(m, u, h, b, t):
+            return fetcher(u, payload=b, headers=h, method=m)[:2]
+
+        http = _legacy_http
 
     base = {"ok": False, "niche": eff_niche, "platform": plat, "creators": [], "found": 0, "pages_used": 0,
             "credits_used": None, "credits_left": None, "board_cards": 0}
@@ -5417,7 +5420,10 @@ def analyze_creator_and_script(
     catalog = prod_data.get("catalog") or []
     guardrails = _brand_guardrails_split(ctx)
     if http is None and fetcher is not None:
-        http = lambda m, u, h, b, t: fetcher(u, payload=b, headers=h, method=m)[:2]   # noqa: E731
+        def _legacy_http(m, u, h, b, t):
+            return fetcher(u, payload=b, headers=h, method=m)[:2]
+
+        http = _legacy_http
 
     pulled_text = ""
     source = "owner_notes" if sample_notes.strip() else "none"

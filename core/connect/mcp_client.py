@@ -129,6 +129,28 @@ BUILTIN_SERVERS: dict[str, dict[str, Any]] = {
         "env_key": "APIFY_API_KEY",
         "note": "Official Apify remote MCP using APIFY_API_KEY from .env.",
     },
+    "google_ads": {
+        "id": "google_ads",
+        "label": "Google Ads MCP",
+        "group": "Ads",
+        "url": "",
+        "auth": "oauth2",
+        "oauth_kind": "dcr",
+        "scope_read": "https://www.googleapis.com/auth/adwords",
+        "scope_write": "https://www.googleapis.com/auth/adwords",
+        "note": "Direct Google Ads remote MCP. Add your remote Google Ads MCP URL to sync Search, Shopping, and PMax with zero AI cost.",
+    },
+    "ga4": {
+        "id": "ga4",
+        "label": "Google Analytics (GA4) MCP",
+        "group": "Search",
+        "url": "",
+        "auth": "oauth2",
+        "oauth_kind": "dcr",
+        "scope_read": "https://www.googleapis.com/auth/analytics.readonly",
+        "scope_write": "https://www.googleapis.com/auth/analytics.readonly",
+        "note": "Direct GA4 remote MCP. Add your remote GA4 MCP URL to pull daily sessions, funnel drop-off, and attribution with zero AI cost.",
+    },
 }
 
 # Quick-add presets users can add in 1 click (or customize / paste any remote MCP URL or JSON).
@@ -556,6 +578,7 @@ def remove_server(root: Path | str, server_id: str, *, scope: str = "brand") -> 
     if tp.is_file():
         tp.unlink()
         removed_tok = True
+        _schedule_vault_sync(target)
     return {
         "ok": True,
         "server": sid,
@@ -791,6 +814,31 @@ def _write_store(path: Path, data: dict[str, Any]) -> None:
         os.chmod(path, 0o600)
     except OSError:
         pass
+    _schedule_vault_sync(path.parent.parent)
+
+
+def _schedule_vault_sync(target_root: Path) -> None:
+    """Push encrypted `.mcp_oauth/` vault to Cloudflare R2 in the background when `AIB_VAULT_KEY` is configured."""
+    try:
+        from core.cloud import r2_sync
+
+        vkey = r2_sync.vault_key_from_env()
+        if vkey is None:
+            return
+        cfg = r2_sync.SnapshotConfig.from_env()
+        if cfg is None:
+            return
+        scope_id = "agency" if target_root.name == "agency" else target_root.name
+
+        def _push() -> None:
+            try:
+                r2_sync.push_oauth_vault(target_root, scope_id, cfg, vkey)
+            except Exception:
+                pass
+
+        threading.Thread(target=_push, name=f"aib-vault-{scope_id}", daemon=True).start()
+    except Exception:
+        pass
 
 
 class FileTokenStorage:
@@ -965,6 +1013,7 @@ def logout(root: Path | str, server_id: str, *, scope: str = "brand") -> dict[st
     if p.is_file():
         p.unlink()
         removed = True
+        _schedule_vault_sync(p.parent.parent)
     return {"ok": True, "server": sid, "scope": scope, "removed": removed}
 
 
@@ -1988,6 +2037,177 @@ def call_batch(
         return out
     out["ok"] = True
     return out
+
+
+# ---------------------------------------------------------------------------
+# Direct Zero-LLM Google Ads & GA4 MCP Pull Helpers
+# ---------------------------------------------------------------------------
+
+
+def pull_google_ads_mcp(
+    root: Path | str,
+    *,
+    since: str,
+    until: str,
+    customer_id: str | None = None,
+    invoker: Callable[[str, str, dict[str, Any]], tuple[str, Any, bool]] | None = None,
+) -> dict[str, Any]:
+    """Pull daily Google Ads campaign metrics directly via Google Ads MCP ($0 LLM) and land CSV."""
+    import pandas as pd
+
+    from core.connect.ad_channels import GOOGLE_FILE, SPEND_COLUMNS
+    from core.connect.landing import merge_rows
+
+    root_p = Path(root)
+    gaql = (
+        "SELECT segments.date, campaign.id, campaign.name, metrics.cost_micros, "
+        "metrics.clicks, metrics.conversions, metrics.conversions_value "
+        f"FROM campaign WHERE segments.date BETWEEN '{since}' AND '{until}' "
+        "AND metrics.cost_micros > 0"
+    )
+    args: dict[str, Any] = {"query": gaql, "since": since, "until": until}
+    if customer_id:
+        args["customer_id"] = re.sub(r"\D+", "", str(customer_id))
+    res = call_tool(root_p, "google_ads", "search", args, allow_writes=False, invoker=invoker)
+    if not res.get("ok"):
+        return {"ok": False, "error": res.get("error") or "Google Ads MCP call failed"}
+
+    parsed = res.get("parsed")
+    raw_rows: list[dict[str, Any]] = []
+    if isinstance(parsed, list):
+        raw_rows = [r for r in parsed if isinstance(r, dict)]
+    elif isinstance(parsed, dict):
+        for k in ("results", "rows", "data", "campaigns"):
+            if isinstance(parsed.get(k), list):
+                raw_rows = [r for r in parsed[k] if isinstance(r, dict)]
+                break
+
+    norm: list[dict[str, Any]] = []
+    for r in raw_rows:
+        seg = r.get("segments") if isinstance(r.get("segments"), dict) else {}
+        camp = r.get("campaign") if isinstance(r.get("campaign"), dict) else {}
+        met = r.get("metrics") if isinstance(r.get("metrics"), dict) else {}
+        dt = str(seg.get("date") or r.get("date") or "")[:10]
+        if not dt:
+            continue
+        cost_micros = met.get("cost_micros") or met.get("costMicros") or r.get("cost_micros")
+        spend = float(cost_micros) / 1e6 if cost_micros is not None else float(r.get("spend") or 0.0)
+        norm.append(
+            {
+                "date": dt,
+                "channel": "google_ads",
+                "campaign_id": str(camp.get("id") or r.get("campaign_id") or ""),
+                "campaign": str(camp.get("name") or r.get("campaign") or ""),
+                "spend": round(spend, 2),
+                "clicks": int(float(met.get("clicks") or r.get("clicks") or 0)),
+                "conversions": round(float(met.get("conversions") or r.get("conversions") or 0.0), 4),
+                "conversion_value": round(
+                    float(met.get("conversions_value") or met.get("conversionsValue") or r.get("conversion_value") or 0.0),
+                    2,
+                ),
+                "source": "google_ads_mcp",
+            }
+        )
+
+    df = pd.DataFrame(norm, columns=SPEND_COLUMNS) if norm else pd.DataFrame(columns=SPEND_COLUMNS)
+    dest = root_p / GOOGLE_FILE
+    stats = (
+        {"added": 0, "changed": 0, "dropped": 0, "total": 0}
+        if df.empty and not dest.exists()
+        else merge_rows(dest, df.astype(str), ["date", "channel", "campaign_id"], window=(since, until), window_col="date")
+    )
+    return {
+        "ok": True,
+        "via": "direct_mcp",
+        "window": [since, until],
+        "rows": len(norm),
+        "spend": round(float(df["spend"].sum()) if not df.empty else 0.0, 2),
+        **stats,
+    }
+
+
+def pull_ga4_mcp(
+    root: Path | str,
+    *,
+    since: str,
+    until: str,
+    property_id: str | None = None,
+    invoker: Callable[[str, str, dict[str, Any]], tuple[str, Any, bool]] | None = None,
+) -> dict[str, Any]:
+    """Pull daily GA4 traffic metrics directly via GA4 MCP ($0 LLM) and land `inputs/ga4/traffic_daily.csv`."""
+    import csv
+
+    from core.connect.ga4_ingest import GA_DIR, TRAFFIC_COLUMNS
+
+    root_p = Path(root)
+    args: dict[str, Any] = {
+        "start_date": since,
+        "end_date": until,
+        "dimensions": ["date", "sessionSourceMedium", "sessionCampaignName"],
+        "metrics": ["sessions", "engagedSessions", "addToCarts", "checkouts", "ecommercePurchases", "purchaseRevenue"],
+    }
+    if property_id:
+        args["property_id"] = str(property_id).strip()
+    res = call_tool(root_p, "ga4", "run_report", args, allow_writes=False, invoker=invoker)
+    if not res.get("ok"):
+        return {"ok": False, "error": res.get("error") or "GA4 MCP call failed"}
+
+    parsed = res.get("parsed")
+    raw_rows: list[dict[str, Any]] = []
+    if isinstance(parsed, list):
+        raw_rows = [r for r in parsed if isinstance(r, dict)]
+    elif isinstance(parsed, dict):
+        for k in ("rows", "data", "results"):
+            if isinstance(parsed.get(k), list):
+                raw_rows = [r for r in parsed[k] if isinstance(r, dict)]
+                break
+
+    out_rows: list[dict[str, Any]] = []
+    for r in raw_rows:
+        dt_raw = str(r.get("date") or "")
+        dt = f"{dt_raw[:4]}-{dt_raw[4:6]}-{dt_raw[6:8]}" if len(dt_raw) == 8 and dt_raw.isdigit() else dt_raw[:10]
+        if not dt:
+            continue
+        sm = str(r.get("source_medium") or r.get("sessionSourceMedium") or "(direct) / (none)")
+        src, _, med = sm.partition(" / ")
+        sess = int(float(r.get("sessions") or 0))
+        eng = int(float(r.get("engaged_sessions") or r.get("engagedSessions") or 0))
+        out_rows.append(
+            {
+                "date": dt,
+                "source_medium": sm,
+                "source": src.strip(),
+                "medium": med.strip(),
+                "campaign": str(r.get("campaign") or r.get("sessionCampaignName") or ""),
+                "ad_content": str(r.get("ad_content") or ""),
+                "channel": "meta_paid" if "facebook" in src.lower() or "instagram" in src.lower() else ("google" if "google" in src.lower() else "other"),
+                "is_meta_paid": "true" if ("facebook" in src.lower() or "instagram" in src.lower()) else "false",
+                "sessions": sess,
+                "engaged_sessions": eng,
+                "engagement_rate": round(eng / sess, 4) if sess > 0 else 0.0,
+                "avg_engagement_s": 0.0,
+                "add_to_carts": int(float(r.get("add_to_carts") or r.get("addToCarts") or 0)),
+                "checkouts": int(float(r.get("checkouts") or 0)),
+                "purchases": int(float(r.get("purchases") or r.get("ecommercePurchases") or 0)),
+                "revenue": round(float(r.get("revenue") or r.get("purchaseRevenue") or 0.0), 2),
+            }
+        )
+
+    dest = root_p / GA_DIR / "traffic_daily.csv"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with dest.open("w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=TRAFFIC_COLUMNS)
+        w.writeheader()
+        w.writerows(out_rows)
+
+    return {
+        "ok": True,
+        "via": "direct_mcp",
+        "window": [since, until],
+        "rows": len(out_rows),
+        "sessions": sum(int(x["sessions"]) for x in out_rows),
+        "path": str(dest),
+    }
 
 
 # ---------------------------------------------------------------------------

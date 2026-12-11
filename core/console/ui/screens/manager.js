@@ -176,18 +176,26 @@
     colSel.addEventListener("change", () => { S.cols = colSel.value; draw(d); });
     const sweepBtn = window.MetaGuard ? window.MetaGuard.sweepButton(S.ctx) : null;
     const createBtn = h("button", { type: "button", class: "btn primary sm am-create", onclick: () => window.MetaGuard && window.MetaGuard.openDraftBuilder(S.ctx) }, "+ New Draft");
+    const extraCount = [S.show !== "delivery", S.cols !== "core", Boolean(S.by), d.mode === "publish"].filter(Boolean).length;
+    const advControls = h("div", { class: "am-toolbar", style: { marginTop: "6px" } },
+      show,
+      colSel,
+      by,
+      h("div", { class: "am-tbr" },
+        sweepBtn,
+        h("button", { class: "btn line sm am-desk-open", type: "button", onclick: () => openBuyingDesk(d) }, "Buying desk", glyph("arrow")),
+        modeSwitch(d)));
+    const moreBar = K.disclose ? K.disclose({
+      summary: `Filters, columns & Meta mode (${MODES[d.mode] || d.mode}${extraCount ? ` · ${extraCount} active` : ""})`,
+      open: Boolean(S.by || d.mode === "publish"),
+      body: advControls,
+    }) : advControls;
     return h("div", { class: "am-head" },
       h("div", { class: "am-toolbar" },
         tabs,
         h("label", { class: "am-search" }, glyph("search"), q),
-        show,
-        colSel,
-        by,
-        h("div", { class: "am-tbr" },
-          sweepBtn,
-          h("button", { class: "btn line sm am-desk-open", type: "button", onclick: () => openBuyingDesk(d) }, "Buying desk", glyph("arrow")),
-          modeSwitch(d),
-          createBtn)));
+        h("div", { class: "am-tbr" }, createBtn)),
+      moreBar);
   }
 
   function openBuyingDesk(d, entity) {

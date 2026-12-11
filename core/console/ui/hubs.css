@@ -26,9 +26,16 @@
 .hub-tabs {
   display: flex;
   align-items: center;
-  gap: 8px 6px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  max-width: 100%;
   padding: 2px 0;
+  scrollbar-width: none;
+}
+
+.hub-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .hub-tab {
@@ -36,7 +43,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 13px;
+  padding: 7px 13px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
@@ -46,6 +53,7 @@
   transition: color 0.14s ease, background 0.14s ease, border-color 0.14s ease;
   text-decoration: none;
   white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 .hub-tab:hover {
@@ -56,10 +64,9 @@
 
 .hub-tab[aria-selected="true"] {
   color: var(--text);
-  background: color-mix(in srgb, var(--violet) 16%, var(--panel));
-  border-color: color-mix(in srgb, var(--violet) 55%, var(--line));
+  background: color-mix(in srgb, var(--violet) 14%, var(--panel));
+  border-color: color-mix(in srgb, var(--violet) 48%, var(--line));
   font-weight: 600;
-  box-shadow: inset 0 -2px 0 var(--violet);
 }
 
 .hub-tab-count {
@@ -202,16 +209,7 @@
 
 @media (max-width: 720px) {
   .hub-tabs {
-    overflow-x: auto;
-    flex-wrap: nowrap;
     padding-bottom: 4px;
-    scrollbar-width: none;
-  }
-  .hub-tabs::-webkit-scrollbar {
-    display: none;
-  }
-  .hub-tab[aria-selected="true"]::after {
-    bottom: -5px;
   }
 }
 

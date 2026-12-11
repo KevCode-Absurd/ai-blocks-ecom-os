@@ -13,11 +13,17 @@ from pathlib import Path
 
 import duckdb
 import pandas as pd
+import pytest
 
 from core.alwayson import autosync
 from core.connect import meta_api_runner, meta_mcp, meta_structure
 from core.connect.meta_pull import HEADERS
-from core.test.test_autosync_window import TODAY, Fake, T, Y, _brand as tiny, quiet  # noqa: F401  (quiet is a fixture)
+from core.test.test_autosync_window import TODAY, Fake, T, Y, _brand as tiny, apply_quiet
+
+
+@pytest.fixture
+def quiet(monkeypatch):
+    apply_quiet(monkeypatch)
 
 D = date(2026, 12, 1)
 
@@ -134,7 +140,7 @@ def test_token_route_sends_the_exact_3_second_count_on_ad_days():
 
 # ------------------------------------------------------------------ one model call per pull; the coherence hook
 
-def test_nightly_on_the_connector_route_makes_one_model_call(tmp_path, quiet, monkeypatch):  # noqa: F811
+def test_nightly_on_the_connector_route_makes_one_model_call(tmp_path, quiet, monkeypatch):
     from core.connect import sync as S
     root = tiny(tmp_path)
     monkeypatch.setattr(meta_structure, "new_structure_ids", lambda *a, **k: {"campaign": [], "adset": [], "ad": ["77"]})
@@ -164,7 +170,7 @@ def test_new_creative_ids_reach_the_coherence_check(tmp_path, monkeypatch):
     assert autosync.check_new_creatives(tmp_path, [])["skipped"] == "no new creatives"
 
 
-def test_a_pull_that_stores_new_creatives_runs_the_check_once(tmp_path, quiet, monkeypatch):  # noqa: F811
+def test_a_pull_that_stores_new_creatives_runs_the_check_once(tmp_path, quiet, monkeypatch):
     from core.connect import sync as S
     root = tiny(tmp_path)
     calls = []

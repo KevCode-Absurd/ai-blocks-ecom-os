@@ -118,6 +118,26 @@ SHORT_CACHED_GET = {"approvals", "brands", "memory", "traces/overview"}   # shor
 CACHE_TTL = {"core": 600.0, "desk": 120.0, "short": 12.0}   # a backstop only: the key already carries the data version
 
 
+def _embed_origins() -> list[str]:
+    """Parse comma- or whitespace-separated origins from `AIB_EMBED_ORIGINS` into normalized `scheme://host[:port]`."""
+    raw = (os.environ.get("AIB_EMBED_ORIGINS") or "").strip()
+    if not raw:
+        return []
+    out: list[str] = []
+    for part in raw.replace(",", " ").split():
+        parsed = urlparse(part.strip())
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            norm = f"{parsed.scheme}://{parsed.netloc}"
+            if norm not in out:
+                out.append(norm)
+    return out
+
+
+def _frame_ancestors_csp() -> str:
+    origins = _embed_origins()
+    return "frame-ancestors 'self'" + ((" " + " ".join(origins)) if origins else "")
+
+
 def _warehouse_busy(error: BaseException) -> bool:
     message = str(error).lower()
     return any(
@@ -272,6 +292,8 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", cache_control)
             self.send_header("X-Brand-Id", R().name)
+            if ctype == "text/html":
+                self.send_header("Content-Security-Policy", _frame_ancestors_csp())
             if enc:
                 self.send_header("Content-Encoding", enc)
             if enc or gz_body is not None or speed.compressible(ctype, len(data)):
@@ -301,8 +323,11 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             return who
 
         def _cookie(self, value: str, max_age: int) -> str:
-            sec = "; Secure" if access.is_https(self.headers) else ""
-            return f"{access.cookie_name(self.server.server_address[1])}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{sec}"
+            https = access.is_https(self.headers)
+            embed = bool(_embed_origins()) and https
+            samesite = "None" if embed else "Strict"
+            sec = "; Secure" if https else ""
+            return f"{access.cookie_name(self.server.server_address[1])}={value}; HttpOnly; SameSite={samesite}; Path=/; Max-Age={max_age}{sec}"
 
         def _redirect(self, where: str):
             self._code = 302
@@ -368,6 +393,15 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
                 from core.connect import mcp_client
                 code, body, ctype = mcp_client.handle_client_metadata_request(self.headers)
                 self._public_reply(code, body, ctype, (("Cache-Control", "public, max-age=300"),))
+                return None
+            if u.path.startswith("/hooks/approvals/"):
+                from core.act import webhook_bridge
+                hit = webhook_bridge.match_hook_path(u.path)
+                if hit and hit[1] == "whatsapp":
+                    code, body, ctype = webhook_bridge.handle_whatsapp_verify(R().parent, hit[0], q)
+                    self._public_reply(code, body, ctype, (("Cache-Control", "no-store"),))
+                    return None
+                self._public_reply(404, b'{"error":"not found"}', "application/json", (("Cache-Control", "no-store"),))
                 return None
             if u.path.startswith("/p/"):
                 self._public_get(u, q)
@@ -621,6 +655,19 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             n = int(self.headers.get("Content-Length") or 0)
             if self.path.startswith("/p/"):   # a prospect's signing or access page, or a webhook: core/crm/public.py
                 return self._public_post(n)
+            if self.path.startswith("/hooks/approvals/"):   # signed 1-tap Slack & WhatsApp approval webhooks
+                from core.act import webhook_bridge
+                u_hook = urlparse(self.path)
+                hit = webhook_bridge.match_hook_path(u_hook.path)
+                if not hit:
+                    return self._public_reply(404, b'{"error":"not found"}', "application/json", (("Cache-Control", "no-store"),))
+                raw_hook = self.rfile.read(n) if n else b""
+                hdr_map = {k: v for k, v in self.headers.items()}
+                if hit[1] == "slack":
+                    code, body, ctype = webhook_bridge.handle_slack_webhook(R().parent, hit[0], raw_hook, hdr_map)
+                else:
+                    code, body, ctype = webhook_bridge.handle_whatsapp_webhook(R().parent, hit[0], raw_hook, hdr_map)
+                return self._public_reply(code, body, ctype, (("Cache-Control", "no-store"),))
             self._raw = self.rfile.read(n) if n else b""
             u = urlparse(self.path)
             q = {k: v[-1] for k, v in parse_qs(u.query).items()}

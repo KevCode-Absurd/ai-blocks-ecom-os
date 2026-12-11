@@ -32,7 +32,8 @@
   (function () {
     try { var p = JSON.parse(localStorage.getItem("aib-prefs") || "{}") || {};
       if (p.density === "compact") document.documentElement.setAttribute("data-density", "compact");
-      if (p.motion === "less") document.documentElement.setAttribute("data-motion", "less"); } catch (e) {}
+      if (p.motion === "less") document.documentElement.setAttribute("data-motion", "less");
+      if (/[?&]embed=1\b/.test(location.search)) document.documentElement.setAttribute("data-embed", "1"); } catch (e) {}
   })();
 </script>
 <link rel="stylesheet" href="app.css">
