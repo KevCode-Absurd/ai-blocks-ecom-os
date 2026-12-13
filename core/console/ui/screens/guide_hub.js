@@ -190,18 +190,35 @@
     store.set(CHECK_KEY, JSON.stringify(obj));
   }
 
+  function isDarkTheme() {
+    return document.documentElement.getAttribute("data-theme") === "dark";
+  }
+  function shotUrl(base, dark = isDarkTheme()) {
+    if (!base) return "";
+    return dark ? base.replace(/\.webp$/, "-dark.webp") : base;
+  }
+
   function openLightbox(wf) {
     modal({
       title: wf.title,
       body(el) {
+        let dark = isDarkTheme();
+        const img = h("img", { class: "gh-lightbox-img", src: shotUrl(wf.shot, dark), alt: wf.title });
+        const seg = K.seg(
+          [{ value: "dark", label: "Dark mode" }, { value: "light", label: "Light mode" }],
+          dark ? "dark" : "light",
+          (v) => { dark = v === "dark"; img.src = shotUrl(wf.shot, dark); },
+          { small: true, label: "Screenshot theme" }
+        );
         el.append(
-          h("img", { class: "gh-lightbox-img", src: wf.shot, alt: wf.title }),
+          h("div", { style: { display: "flex", justifyContent: "flex-end", marginBottom: "8px" } }, seg.el),
+          img,
           h("p", { class: "gh-summary", style: { marginTop: "10px" } }, wf.title, K.help(wf.summary))
         );
       },
       actions: [
         { label: "Close", kind: "line" },
-        { label: `${wf.cta} ->`, kind: "primary", onClick: ({ close }) => { close(); location.hash = wf.target; } },
+        { label: wf.cta, kind: "primary", onClick: ({ close }) => { close(); location.hash = wf.target; } },
       ],
     });
   }
@@ -310,10 +327,14 @@
           grid.replaceChildren(...list.map((wf) => {
             const img = h("img", {
               class: "gh-shot",
-              src: wf.shot,
+              src: shotUrl(wf.shot),
+              dataset: { shotBase: wf.shot },
               alt: wf.title,
               loading: "lazy",
-              onerror: () => { img.style.display = "none"; },
+              onerror: () => {
+                if (img.src !== wf.shot && img.src.includes("-dark.webp")) { img.src = wf.shot; return; }
+                img.style.display = "none";
+              },
             });
             const shotWrap = h("div", { class: "gh-shot-wrap", title: "Click to zoom screenshot", onclick: () => openLightbox(wf) },
               img,
@@ -340,7 +361,7 @@
               h("div", { class: "gh-card-head" }, h("h3", null, wf.title, K.help(wf.summary)), h("span", { class: "gh-tag" }, wf.category)),
               stepsEl,
               h("div", { class: "gh-card-foot" },
-                h("a", { class: "btn primary sm", href: wf.target }, `${wf.cta} ->`),
+                h("a", { class: "btn primary sm", href: wf.target }, wf.cta),
                 h("a", { class: "hub-guide-link", href: `/guide#${wf.guideAnchor}`, target: "aib-guide" }, "Deep docs")));
           }));
         }
@@ -372,7 +393,7 @@
             h("div", { class: "gh-card-head" }, h("h3", null, `${g.term}: ${g.plain}`, K.help(g.meaning)), h("span", { class: "gh-tag" }, g.cat)),
             h("div", { class: "gh-term-formula" }, g.formula),
             h("div", { class: "gh-card-foot" },
-              h("a", { class: "btn line xs", href: g.link }, "Open screen ->"),
+              h("a", { class: "btn line xs", href: g.link }, "Open screen"),
               h("a", { class: "hub-guide-link", href: `/guide#${g.anchor}`, target: "aib-guide" }, "Learn more")))));
         }
 
@@ -391,6 +412,15 @@
     }
 
     draw();
+    if (typeof MutationObserver !== "undefined") {
+      const obs = new MutationObserver(() => {
+        if (!el.isConnected) { obs.disconnect(); return; }
+        el.querySelectorAll("img.gh-shot[data-shot-base]").forEach((im) => {
+          im.src = shotUrl(im.dataset.shotBase);
+        });
+      });
+      obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    }
   }
 
   window.SCREENS = window.SCREENS || [];

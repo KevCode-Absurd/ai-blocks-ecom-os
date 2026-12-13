@@ -118,14 +118,23 @@ def test_hubs_manifest_assets_exist_and_zero_duplicate_tab_ids():
 def test_interactive_guide_screenshots_and_calculator_present():
     expected_shots = [
         "brand-overview.webp",
+        "brand-overview-dark.webp",
         "meta-ads.webp",
+        "meta-ads-dark.webp",
         "creative-video.webp",
+        "creative-video-dark.webp",
         "seo-geo.webp",
+        "seo-geo-dark.webp",
         "lp-builder.webp",
+        "lp-builder-dark.webp",
         "retention.webp",
+        "retention-dark.webp",
         "profit.webp",
+        "profit-dark.webp",
         "simulator.webp",
+        "simulator-dark.webp",
         "control-center.webp",
+        "control-center-dark.webp",
     ]
     missing = [s for s in expected_shots if not (SHOTS_DIR / s).is_file() or (SHOTS_DIR / s).stat().st_size < 5000]
     assert missing == [], f"Missing or empty guide screenshots: {missing}"

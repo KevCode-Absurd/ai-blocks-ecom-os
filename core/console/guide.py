@@ -497,9 +497,23 @@ JS = r"""
   });
   // Theme: follow console's saved choice + allow direct toggling in the Guide window
   var tBtn = $("#g-theme");
+  function syncThemeShots(dark) {
+    $$("img.g-img").forEach(function (im) {
+      var base = im.getAttribute("data-shot-base");
+      if (!base) {
+        var cur = im.getAttribute("src") || "";
+        if (cur.indexOf("/static/guide-shots/") === 0 && /\.webp$/.test(cur)) {
+          base = cur.replace(/-dark\.webp$/, ".webp");
+          im.setAttribute("data-shot-base", base);
+        }
+      }
+      if (base) im.src = dark ? base.replace(/\.webp$/, "-dark.webp") : base;
+    });
+  }
   function syncThemeIcon() {
-    if (!tBtn) return;
     var dark = document.documentElement.getAttribute("data-theme") === "dark";
+    syncThemeShots(dark);
+    if (!tBtn) return;
     tBtn.title = dark ? "Switch to light theme" : "Switch to dark theme";
     tBtn.setAttribute("aria-label", tBtn.title);
     tBtn.innerHTML = dark
