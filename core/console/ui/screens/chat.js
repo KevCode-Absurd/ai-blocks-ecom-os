@@ -1395,16 +1395,14 @@
       h("div", {
         class: "cp-ctx-pills",
         role: "group",
-        "aria-label": "Quick desk context pills",
-        style: { display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "6px", marginTop: "2px" },
+        "aria-label": "Quick topics",
       }, pills.map((pill) =>
         h("button", {
           type: "button",
-          class: "pill line cp-ctx-pill",
+          class: "cp-ctx-pill",
           dataset: { screen: pill.id, hash: pill.hash },
-          title: `Ask about ${pill.label} (${pill.hash})`,
+          title: `Ask about ${pill.label}`,
           disabled: S.sending,
-          style: { cursor: "pointer" },
           onclick: () => sendMessage(pill.prompt, pill.id),
         }, pill.label))),
       h("div", { class: "cp-starters" }, prompts.map((p) => {

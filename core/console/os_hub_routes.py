@@ -135,11 +135,36 @@ def _breakeven_roas(root: Path) -> float:
     return 2.2
 
 
-def _build_structure(root: Path, days: int = 30) -> dict:
+_STRUCT_CACHE: dict[tuple, dict] = {}
+
+
+def _file_stamp(p: Path) -> tuple[int, int] | None:
+    try:
+        st = p.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _build_structure(root: Path, days: int = 30, *, active_only: bool = False) -> dict:
     wh = root / "warehouse.duckdb"
+    ls_p = root / "outputs" / "console" / "live_status.json"
+    ctl_p = root / "outputs" / "act" / "controls.jsonl"
+    ws = root / "workspace.yaml"
+    cache_key = (
+        str(root.resolve()),
+        int(days),
+        bool(active_only),
+        _file_stamp(wh),
+        _file_stamp(ls_p),
+        _file_stamp(ctl_p),
+        _file_stamp(ws),
+    )
+    hit = _STRUCT_CACHE.get(cache_key)
+    if hit is not None:
+        return hit
     be_roas = _breakeven_roas(root)
     brand_name = root.name.replace("-", " ").replace("_", " ").title()
-    ws = root / "workspace.yaml"
     if ws.exists():
         try:
             d = yaml.safe_load(ws.read_text(encoding="utf-8")) or {}
@@ -151,6 +176,7 @@ def _build_structure(root: Path, days: int = 30) -> dict:
         return {
             "brand": brand_name,
             "days": days,
+            "active_only": active_only,
             "breakeven_roas": be_roas,
             "total_spend": 0.0,
             "total_revenue": 0.0,
@@ -162,6 +188,10 @@ def _build_structure(root: Path, days: int = 30) -> dict:
             "date_to": None,
         }
 
+    raw_camp_status: dict[str, str] = {}
+    raw_adset_status: dict[str, str] = {}
+    raw_ad_status: dict[str, str] = {}
+
     con = read_scope.ro(wh)
     try:
         mx = con.execute("SELECT MAX(date) FROM meta_daily_insights").fetchone()
@@ -170,6 +200,7 @@ def _build_structure(root: Path, days: int = 30) -> dict:
             return {
                 "brand": brand_name,
                 "days": days,
+                "active_only": active_only,
                 "breakeven_roas": be_roas,
                 "total_spend": 0.0,
                 "total_revenue": 0.0,
@@ -181,6 +212,18 @@ def _build_structure(root: Path, days: int = 30) -> dict:
                 "date_to": None,
             }
         start_day = max_day - timedelta(days=max(1, days - 1))
+
+        for tbl, idc, target in (
+            ("raw.meta_campaigns", "campaign_id", raw_camp_status),
+            ("raw.meta_adsets", "adset_id", raw_adset_status),
+            ("raw.meta_ads", "ad_id", raw_ad_status),
+        ):
+            try:
+                for eid, st, eff in con.execute(f"SELECT {idc}, status, effective_status FROM {tbl}").fetchall():
+                    if eid is not None:
+                        target[str(eid)] = str(eff or st or "").upper()
+            except Exception:
+                pass
 
         # Campaign rows
         camp_rows = con.execute(
@@ -232,6 +275,65 @@ def _build_structure(root: Path, days: int = 30) -> dict:
     finally:
         con.close()
 
+    # Authoritative live status overlay from live_status.json + recent completed owner controls
+    from core.console import controls as _controls
+
+    ls = _controls.live_status_data(root)
+    ls_camps = {
+        str(c.get("id")): str(c.get("effective_status") or c.get("status") or "ACTIVE").upper()
+        for c in ((ls or {}).get("campaigns") or [])
+        if c.get("id")
+    }
+    ls_adsets = {
+        str(a.get("id")): str(a.get("effective_status") or a.get("status") or "ACTIVE").upper()
+        for a in ((ls or {}).get("adsets") or [])
+        if a.get("id")
+    }
+    ls_ads = {
+        str(a.get("id")): str(a.get("effective_status") or a.get("status") or "ACTIVE").upper()
+        for a in ((ls or {}).get("ads") or [])
+        if a.get("id")
+    }
+    has_live_camps = isinstance(ls, dict) and isinstance(ls.get("campaigns"), list)
+    has_live_adsets = isinstance(ls, dict) and isinstance(ls.get("adsets"), list)
+    has_live_ads = isinstance(ls, dict) and isinstance(ls.get("ads"), list)
+
+    ls_at = str((ls or {}).get("as_of") or "")
+    recent_overrides: dict[tuple[str, str], str] = {}
+    for ctl in _controls.controls(root, 100)[::-1]:
+        if ctl.get("dry_run") or ctl.get("status") != "done":
+            continue
+        if ls_at and str(ctl.get("at") or "") < ls_at[:19]:
+            continue
+        lv, eid, act = str(ctl.get("level") or ""), str(ctl.get("entity_id") or ""), str(ctl.get("action") or "")
+        if lv and eid:
+            if act == "pause":
+                recent_overrides[(lv, eid)] = "PAUSED"
+            elif act == "restart":
+                recent_overrides[(lv, eid)] = "ACTIVE"
+
+    def _status_for(level: str, eid: str) -> str:
+        eid_s = str(eid)
+        if (level, eid_s) in recent_overrides:
+            return recent_overrides[(level, eid_s)]
+        if level == "campaign":
+            if has_live_camps:
+                return ls_camps.get(eid_s, "PAUSED")
+            return raw_camp_status.get(eid_s, "UNKNOWN")
+        if level == "adset":
+            if has_live_adsets:
+                return ls_adsets.get(eid_s, "PAUSED")
+            return raw_adset_status.get(eid_s, "UNKNOWN")
+        if has_live_ads:
+            return ls_ads.get(eid_s, "PAUSED")
+        return raw_ad_status.get(eid_s, "UNKNOWN")
+
+    if active_only:
+        camp_rows = [r for r in camp_rows if _status_for("campaign", str(r[0])) == "ACTIVE"]
+        active_cids = {str(r[0]) for r in camp_rows}
+        adset_rows = [r for r in adset_rows if str(r[2] or "") in active_cids]
+        ad_rows = [r for r in ad_rows if str(r[3] or "") in active_cids]
+
     gm = 1.0 / be_roas if be_roas > 0 else 0.45
 
     def _health(roas: float, spend: float) -> str:
@@ -258,9 +360,12 @@ def _build_structure(root: Path, days: int = 30) -> dict:
         prof = round(rv_f * gm - sp_f, 2)
         fmt_clean = (fmt_name or "Unknown").strip() or "Unknown"
         hook_rate = round(float(v3s or 0) / float(impr), 4) if impr and float(impr) > 0 and v3s else None
+        ad_st = _status_for("ad", str(aid))
         ad_obj = {
             "id": str(aid),
             "name": str(aname or aid),
+            "status": ad_st,
+            "is_active": ad_st == "ACTIVE",
             "format": fmt_clean,
             "spend": round(sp_f, 2),
             "revenue": round(rv_f, 2),
@@ -289,9 +394,12 @@ def _build_structure(root: Path, days: int = 30) -> dict:
         for c in children:
             fmt_counts[c["format"]] = fmt_counts.get(c["format"], 0) + 1
         top_fmt = max(fmt_counts, key=fmt_counts.get) if fmt_counts else "Mixed"
+        as_st = _status_for("adset", str(asid))
         adsets_by_camp.setdefault(str(cid or ""), []).append({
             "id": str(asid),
             "name": str(asname or asid),
+            "status": as_st,
+            "is_active": as_st == "ACTIVE",
             "dominant_format": top_fmt,
             "spend": round(sp_f, 2),
             "revenue": round(rv_f, 2),
@@ -310,9 +418,12 @@ def _build_structure(root: Path, days: int = 30) -> dict:
         roas = round(rv_f / sp_f, 2) if sp_f > 0 else 0.0
         prof = round(rv_f * gm - sp_f, 2)
         stage = _classify_funnel(str(cname or ""))
+        camp_st = _status_for("campaign", str(cid))
         camp_obj = {
             "id": str(cid),
             "name": str(cname or cid),
+            "status": camp_st,
+            "is_active": camp_st == "ACTIVE",
             "spend": round(sp_f, 2),
             "revenue": round(rv_f, 2),
             "purchases": round(float(ord_ or 0), 1),
@@ -361,9 +472,10 @@ def _build_structure(root: Path, days: int = 30) -> dict:
             "health": _health(roas, sp_f),
         })
 
-    return {
+    out = {
         "brand": brand_name,
         "days": days,
+        "active_only": active_only,
         "date_from": str(start_day),
         "date_to": str(max_day),
         "breakeven_roas": be_roas,
@@ -374,25 +486,62 @@ def _build_structure(root: Path, days: int = 30) -> dict:
         "funnels": funnels,
         "formats": formats,
     }
+    if len(_STRUCT_CACHE) > 24:
+        _STRUCT_CACHE.clear()
+    _STRUCT_CACHE[cache_key] = out
+    return out
 
 
 @route_get("desk/os/structure")
 def os_structure(root: Path, q: dict, ctx: dict) -> dict:
     try:
-        days = max(7, min(365, int(q.get("days") or 30)))
+        days = max(1, min(365, int(q.get("days") or 30)))
     except ValueError:
         days = 30
-    return _build_structure(root, days=days)
+    active_only = str(q.get("active_only") or "").strip().lower() in ("1", "true", "yes")
+    return _build_structure(root, days=days, active_only=active_only)
 
 
 @route_post("desk/os/structure/action", role="owner", write=True)
 def os_structure_action(root: Path, body: dict, ctx: dict) -> dict:
     entity_id = str(body.get("entity_id") or "").strip()
     entity_name = str(body.get("entity_name") or entity_id).strip()
-    level = str(body.get("level") or "campaign").strip()
+    level = str(body.get("level") or "campaign").strip().lower()
     action = str(body.get("action") or "pause").strip().lower()
     if not entity_id or action not in ("pause", "scale", "clone"):
         raise ValueError("Provide valid entity_id and action (pause|scale|clone).")
+
+    # Direct Meta MCP pause: route straight through core.console.controls.create (zero-LLM Direct MCP when connected)
+    if action == "pause" and level in ("campaign", "adset", "ad") and entity_id.isdigit():
+        from core.console import controls as _controls
+        t = _controls.create(
+            root,
+            {
+                "level": level,
+                "entity_id": entity_id,
+                "action": "pause",
+                "why": str(body.get("why") or f"Paused {level} '{entity_name}' directly from console"),
+            },
+            by=str(ctx.get("by") or "owner"),
+        )
+        record_audit(
+            root,
+            actor=ctx.get("by", "owner"),
+            kind="structure_action",
+            target=f"{level}:{entity_id}",
+            summary=f"Direct pause on {level} '{entity_name}' ({t.get('status')})",
+            before={"status": t.get("status_before") or "ACTIVE"},
+            after={"status": "PAUSED", "ticket_id": t.get("ticket_id")},
+        )
+        return {
+            "ok": True,
+            "ticket": t,
+            "ticket_id": t.get("ticket_id"),
+            "status": t.get("status"),
+            "dry_run": bool(t.get("dry_run")),
+            "result": t.get("result") or "",
+            "message": t.get("result") or f"Paused {entity_name}.",
+        }
 
     queue_path = root / "outputs" / "console" / "structure_queue.jsonl"
     queue_path.parent.mkdir(parents=True, exist_ok=True)
@@ -414,11 +563,11 @@ def os_structure_action(root: Path, body: dict, ctx: dict) -> dict:
         actor=ctx.get("by", "owner"),
         kind="structure_action",
         target=f"{level}:{entity_id}",
-        summary=f"Queued {action} on {level} '{entity_name}' (safe approval gate)",
+        summary=f"Queued {action} on {level} '{entity_name}'",
         before={"status": "active"},
         after={"status": "queued", "action": action},
     )
-    return {"ok": True, "ticket": ticket, "message": f"Queued {action} for {entity_name} (dry-run safe)."}
+    return {"ok": True, "ticket": ticket, "message": f"Queued {action} for {entity_name}."}
 
 
 # ---------- Stage 26: Inline Editable Configs Everywhere ----------

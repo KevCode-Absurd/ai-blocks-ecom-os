@@ -521,7 +521,7 @@ def fetch_store_window(root: Path, conn: dict, since: date, today: date, *, allo
             from core.connect import metabase
             lo = min(since, metabase_since or since)
             try:
-                payload = metabase.pull(st["metabase"], keys, lo, today, root=root)
+                payload = metabase.pull(st["metabase"], keys, lo, today, root=root, skip_sku_for_day=today)
             except PermissionError:
                 out["note"] = "This store's orders load overnight."
                 return out

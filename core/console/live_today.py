@@ -656,7 +656,8 @@ def refresh(root: Path, runner=None, wait: bool = False, transport=None, include
         def pull():
             from core.alwayson import autosync
             try:
-                r = autosync.quick(root, progress=lambda msg, stage=None: _set_state(root, message=msg))
+                r = autosync.quick(root, progress=lambda msg, stage=None: _set_state(root, message=msg),
+                                   include_live_status=include_live_status)
                 ms = r.get("meta_store") or {}
                 _set_state(root, state="done" if autosync.ok(r) else "failed", message=ms.get("message"),
                            finished=datetime.now().isoformat(timespec="seconds"))

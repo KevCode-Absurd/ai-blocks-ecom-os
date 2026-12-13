@@ -65,7 +65,7 @@ KIND_LABEL = {
 HUMAN_MOVES = {
     "proposed": {"approved", "rejected"},
     "approved": {"proposed", "rejected"},
-    "executing": {"done", "approved"},
+    "executing": {"done", "approved", "proposed"},
     "done": set(),
     "rejected": {"proposed"},
 }

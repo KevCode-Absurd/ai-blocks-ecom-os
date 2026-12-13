@@ -54,6 +54,7 @@
 .bd-score-m::after { content:""; position:absolute; inset:0 auto 0 0; width:calc(var(--v, 0) * 100%); border-radius:2px; background:var(--text-2); }
 .bd-wait, .bd-res { margin:0; font:400 11.5px/1.4 var(--sans); color:var(--muted); display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
 .bd-res.err, .bd-errt { color:var(--text); font-weight:500; }
+.bd-c-acts { display:flex; align-items:center; gap:6px; padding-top:4px; border-top:1px solid var(--line); }
 .bd-keys { margin:0; }
 
 /* drawer */

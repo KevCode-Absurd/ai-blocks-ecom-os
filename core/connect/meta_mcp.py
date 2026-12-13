@@ -488,7 +488,8 @@ def _window_args(account_id: str, level: str, since: date, until: date, fields: 
 
 def window_plan(brand_root: Path, account_id: str, today: date | None = None, *, yesterday: bool = True,
                 recheck_days: int = 0, extras: tuple[str, ...] = (), ad_rows: str = "yesterday",
-                max_days: int | None = None, include_structure: bool = True) -> dict:
+                max_days: int | None = None, include_structure: bool = True,
+                include_live_status: bool = True) -> dict:
     """The read-only calls of a hands-free pull: only the days that move, never the history again.
 
     `max_days` (e.g. 2 for Tier-1 quick refresh) strictly caps the lookback to [yesterday, today] so Refresh stays fast
@@ -550,7 +551,8 @@ def window_plan(brand_root: Path, account_id: str, today: date | None = None, *,
                           "why": "the day's snapshot of Meta's rankings (Meta keeps no history)"})
     if "breakdowns" in extras:
         items.extend(i for i in meta_breakdowns.plan_items(brand_root, account_id, today) if not i.get("backfill"))
-    items.extend(live_status_items(account_id))
+    if include_live_status:
+        items.extend(live_status_items(account_id))
     if include_structure:
         items.extend(meta_structure.structure_items(brand_root, account_id, today))
         # Creatives and media of ads already known but not held yet ride in this same call: one model call per pull on

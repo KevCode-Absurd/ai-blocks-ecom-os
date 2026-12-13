@@ -41,7 +41,8 @@ _cache: dict = {"mtime": None, "catalog": None}
 # read or parsed. test_modules_permissions checks the route map against the live catalog.
 FALLBACK = [
     ("board", "Board", [("board", "Board"), ("agent-os", "Agents"), ("agent", "Always-on"), ("approvals", "Approval channels")]),
-    ("today", "Meta Ads", [("today", "Overview"), ("weekly-moves", "This week's moves"), ("manager", "Campaigns"), ("brand-structure", "Structure tree"), ("ads", "Creatives"), ("analysis", "Breakdowns"), ("launch", "Launch Studio"), ("plan", "Plan Next"), ("playbooks", "Playbooks"), ("pacing", "Pacing"), ("budget", "Budget Curves"), ("goals", "Goals & Floors"), ("signals", "Signals & Tracking"), ("capi", "Profit CAPI"), ("valuerules", "Value Rules"), ("history", "Account History")]),
+    ("today", "Meta Ads", [("today", "Overview"), ("weekly-moves", "This week's moves"), ("manager", "Campaigns"), ("brand-structure", "Funnel Spend"), ("ads", "Creatives"), ("analysis", "Breakdowns"), ("pacing", "Pacing"), ("budget", "Budget Curves"), ("goals", "Goals & Floors"), ("signals", "Signals & Tracking"), ("capi", "Profit CAPI"), ("valuerules", "Value Rules"), ("history", "Account History")]),
+    ("launch", "Launch Studio", [("launch", "Launch Studio"), ("plan", "Plan Next"), ("playbooks", "Playbooks")]),
     ("google-overview", "Google Ads", [("google-overview", "Overview"), ("google-keywords", "Keywords & Negatives"), ("google-audit", "Feed & Bidding Audit"), ("creative-google", "Ad Copy")]),
     ("creative-static", "Creative Studio", [("creative-static", "Static Ads"), ("creative-video", "Video Ads"), ("creative-influencers", "Influencers & UGC")]),
     ("seo-geo", "SEO & AEO", [("seo-geo", "AEO / GEO (AI Search)"), ("seo-research", "Keywords & Competitors"), ("seo-aeo-board", "AEO Query Board"), ("seo-audit", "Technical Audit"), ("seo-launch", "SEO Launch & Watch"), ("seo-content", "Content Studio")]),

@@ -473,3 +473,16 @@ def for_brand(root: Path, *, transport=None) -> GraphRunner | None:
         return None
     acct = str(((connections.load(Path(root)).get("meta") or {}).get("account_id")) or "")
     return GraphRunner(tok, acct, transport=transport)
+
+
+def fallback_for_brand(root: Path, *, transport=None) -> GraphRunner | None:
+    """Zero-LLM read-only Graph API fallback whenever a read-only META_ACCESS_TOKEN exists for this brand
+    (even if connections.yaml uses `route: mcp`), so reads cost $0 when Direct Meta MCP is not signed in."""
+    from core.connect import connections
+    tok = token(root)
+    if not tok:
+        return None
+    acct = str(((connections.load(Path(root)).get("meta") or {}).get("account_id")) or "")
+    if not acct:
+        return None
+    return GraphRunner(tok, acct, transport=transport)

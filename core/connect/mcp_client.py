@@ -443,6 +443,7 @@ def configure_server(
     url: str | None = None,
     auth: str | None = None,
     env_key: str | None = None,
+    client_id: str | None = None,
     client_metadata_url: str | None = None,
     label: str | None = None,
     group: str | None = None,
@@ -498,6 +499,14 @@ def configure_server(
             entry["env_key"] = ek
         else:
             entry.pop("env_key", None)
+    if client_id is not None:
+        cid = str(client_id).strip()
+        if cid and (len(cid) > 200 or re.search(r"\s", cid)):
+            raise ValueError("client_id must not contain whitespace and must be <= 200 characters")
+        if cid:
+            entry["client_id"] = cid
+        else:
+            entry.pop("client_id", None)
     if client_metadata_url is not None:
         cmu = str(client_metadata_url).strip()
         if cmu and not re.match(r"^https://", cmu, re.I):
@@ -853,10 +862,19 @@ def _schedule_vault_sync(target_root: Path) -> None:
 class FileTokenStorage:
     """Brand-isolated persistent TokenStorage for `mcp.client.auth.OAuthClientProvider`."""
 
-    def __init__(self, root: Path | str, server_id: str) -> None:
+    def __init__(
+        self,
+        root: Path | str,
+        server_id: str,
+        *,
+        static_client_id: str | None = None,
+        redirect_uri: str | None = None,
+    ) -> None:
         self.root = Path(root)
         self.server_id = _clean_server_id(server_id)
         self.path = token_path(self.root, self.server_id)
+        self.static_client_id = str(static_client_id or "").strip() or None
+        self.redirect_uri = str(redirect_uri or "").strip() or None
 
     async def get_tokens(self) -> Any:
         from mcp.shared.auth import OAuthToken
@@ -871,7 +889,10 @@ class FileTokenStorage:
 
     async def set_tokens(self, tokens: Any) -> None:
         cur = _read_store(self.path)
-        cur["tokens"] = tokens.model_dump(mode="json", exclude_none=True)
+        tok_dict = tokens.model_dump(mode="json", exclude_none=True)
+        cur["tokens"] = tok_dict
+        if tok_dict.get("scope") and not cur.get("scope"):
+            cur["scope"] = str(tok_dict["scope"])
         cur["connected_at"] = cur.get("connected_at") or _now_iso()
         cur["refreshed_at"] = _now_iso()
         _write_store(self.path, cur)
@@ -879,6 +900,15 @@ class FileTokenStorage:
     async def get_client_info(self) -> Any:
         from mcp.shared.auth import OAuthClientInformationFull
 
+        if self.static_client_id:
+            cb = self.redirect_uri or f"http://127.0.0.1:{DEFAULT_CALLBACK_PORT}/oauth/callback"
+            return OAuthClientInformationFull(
+                client_id=self.static_client_id,
+                redirect_uris=[AnyUrl(cb)],
+                grant_types=["authorization_code"],
+                response_types=["code"],
+                token_endpoint_auth_method="none",
+            )
         data = _read_store(self.path).get("client_info")
         if not isinstance(data, dict) or not data.get("client_id"):
             return None
@@ -993,7 +1023,8 @@ def has_write_scope(root: Path | str | None, server_id: str) -> bool:
     if src == "none":
         return False
     store = _read_store(token_path(eff_root, server_id))
-    scope_txt = str(store.get("scope") or "").lower()
+    tok_scope = (store.get("tokens") or {}).get("scope") if isinstance(store.get("tokens"), dict) else ""
+    scope_txt = str(store.get("scope") or tok_scope or "").lower()
     srv_url = str(store.get("server_url") or "").lower()
     sid = _clean_server_id(server_id)
     if sid == "meta":
@@ -1073,6 +1104,7 @@ def status(root: Path | str) -> dict[str, Any]:
                 "auth_source": src,
                 "agency_connected": agency_conn,
                 "oauth_kind": spec.get("oauth_kind") or "",
+                "client_id": spec.get("client_id") or "",
                 "env_key": spec.get("env_key") or "",
                 "header_names": hdr_names,
                 "connected": connected,
@@ -1081,7 +1113,7 @@ def status(root: Path | str) -> dict[str, Any]:
                 "has_write_scope": has_write_scope(root_p, sid) if connected else False,
                 "connected_at": store.get("connected_at"),
                 "refreshed_at": store.get("refreshed_at"),
-                "scope": store.get("scope") or "",
+                "scope": store.get("scope") or ((store.get("tokens") or {}).get("scope") if isinstance(store.get("tokens"), dict) else "") or "",
                 "tools_count": len(tools),
                 "tools": tools[:40],
                 "note": spec.get("note") or "",
@@ -1240,6 +1272,7 @@ class _WebCallback:
         self.event = threading.Event()
         self.code: str | None = None
         self.state: str | None = None
+        self.iss: str | None = None
         self.error: str | None = None
         self.registered_state: str | None = None
         self.created_at = time.monotonic()
@@ -1256,9 +1289,12 @@ class _WebCallback:
             self.registered_state = st
             _WEB_CALLBACKS_BY_STATE[st] = self
 
-    def deliver(self, code: str | None, state: str | None, error: str | None = None) -> None:
+    def deliver(
+        self, code: str | None, state: str | None, error: str | None = None, iss: str | None = None
+    ) -> None:
         self.code = code
         self.state = state
+        self.iss = iss
         self.error = error
         self.event.set()
 
@@ -1290,6 +1326,7 @@ def handle_web_oauth_callback(query: dict[str, Any]) -> tuple[int, bytes, str]:
 
     code = _first("code")
     state = _first("state")
+    iss = _first("iss")
     err = _first("error_description") or _first("error")
 
     target: _WebCallback | None = None
@@ -1314,19 +1351,20 @@ def handle_web_oauth_callback(query: dict[str, Any]) -> tuple[int, bytes, str]:
     if target is None:
         return 400, _CALLBACK_EXPIRED_HTML.encode("utf-8"), "text/html"
 
-    target.deliver(code=code, state=state, error=err)
+    target.deliver(code=code, state=state, error=err, iss=iss)
     return 200, _CALLBACK_OK_HTML.encode("utf-8"), "text/html"
 
 
 class _LoopbackCallback:
     """One-shot loopback HTTP receiver for OAuth 2.1 `?code=...&state=...`."""
 
-    def __init__(self, port: int) -> None:
+    def __init__(self, port: int, *, host_for_uri: str = "127.0.0.1") -> None:
         self.port = port
-        self.redirect_uri = f"http://127.0.0.1:{port}/oauth/callback"
+        self.redirect_uri = f"http://{host_for_uri}:{port}/oauth/callback"
         self.event = threading.Event()
         self.code: str | None = None
         self.state: str | None = None
+        self.iss: str | None = None
         self.error: str | None = None
         self._server: http.server.ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -1347,6 +1385,7 @@ class _LoopbackCallback:
                 else:
                     parent.code = (q.get("code") or [None])[0]
                     parent.state = (q.get("state") or [None])[0]
+                    parent.iss = (q.get("iss") or [None])[0]
                 body = _CALLBACK_OK_HTML.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1381,6 +1420,57 @@ class _LoopbackCallback:
             self._server = None
 
 
+def _make_callback_result(code: str, state: str | None, iss: str | None = None) -> Any:
+    """Return `AuthorizationCodeResult` on mcp 2.x, or a `(code, state)` tuple on mcp 1.x."""
+    try:
+        from mcp.shared.auth import AuthorizationCodeResult
+
+        return AuthorizationCodeResult(code=code, state=state, iss=iss)
+    except Exception:
+        return code, state
+
+
+def _format_exc(exc: BaseException) -> str:
+    """Unwrap Python 3.11+ ExceptionGroup / TaskGroup errors so users see the real underlying failure."""
+    cur: BaseException = exc
+    while isinstance(cur, BaseExceptionGroup) and cur.exceptions:
+        cur = cur.exceptions[0]
+    return f"{type(cur).__name__}: {str(cur)[:280]}"
+
+
+def _new_mcp_http_client(*, headers: dict[str, str], timeout: float, auth: Any) -> Any:
+    """Create the async HTTP client expected by the installed `mcp` SDK (`httpx2` on mcp 2.x, `httpx` on mcp 1.x).
+
+    Ensures every outbound request (including bare `httpx2.Request` objects created by `mcp.client.auth` during
+    OAuth discovery) carries a `User-Agent` header so endpoints like `www.facebook.com` never redirect to
+    `/unsupportedbrowser`.
+    """
+    async def _ensure_user_agent(request: Any) -> None:
+        if "user-agent" not in request.headers:
+            request.headers["User-Agent"] = "AI-Blocks-D2C-OS/1.0"
+
+    eff_headers = {"User-Agent": "AI-Blocks-D2C-OS/1.0", **(headers or {})}
+    try:
+        import httpx2
+
+        kwargs: dict[str, Any] = {
+            "timeout": httpx2.Timeout(timeout, read=max(timeout, 120.0)),
+            "headers": eff_headers,
+            "event_hooks": {"request": [_ensure_user_agent]},
+        }
+        if auth is not None:
+            kwargs["auth"] = auth
+        return httpx2.AsyncClient(**kwargs)
+    except Exception:
+        return httpx.AsyncClient(
+            auth=auth,
+            headers=eff_headers,
+            timeout=httpx.Timeout(timeout, read=max(timeout, 120.0)),
+            follow_redirects=True,
+            event_hooks={"request": [_ensure_user_agent]},
+        )
+
+
 def _build_http_client(
     root: Path,
     server_id: str,
@@ -1393,10 +1483,10 @@ def _build_http_client(
     scope: str | None = None,
     bearer_override: str | None = None,
     storage_root: Path | None = None,
-) -> httpx.AsyncClient:
+) -> Any:
     auth_kind = str(spec.get("auth") or "oauth2").lower()
     headers: dict[str, str] = _custom_headers_for(root, server_id, spec)
-    auth: httpx.Auth | None = None
+    auth: Any = None
 
     if bearer_override:
         headers["Authorization"] = f"Bearer {bearer_override}"
@@ -1429,8 +1519,15 @@ def _build_http_client(
             eff_root = root
         else:
             eff_root, _ = _resolve_oauth_root(root, server_id, spec)
-        storage = FileTokenStorage(eff_root, server_id)
-        cimd = resolve_cimd_url(spec, origin=cb_origin)
+        static_cid = str(spec.get("client_id") or "").strip() or None
+        if not static_cid and server_id == "meta":
+            static_cid = (
+                env_util.get_key(root, "META_OAUTH_CLIENT_ID")
+                or (os.environ.get("META_OAUTH_CLIENT_ID") or "").strip()
+                or None
+            )
+        storage = FileTokenStorage(eff_root, server_id, static_client_id=static_cid, redirect_uri=cb_uri)
+        cimd = None if static_cid else resolve_cimd_url(spec, origin=cb_origin)
 
         async def _no_interactive_redirect(_url: str) -> None:
             raise RuntimeError(
@@ -1449,12 +1546,21 @@ def _build_http_client(
             client_metadata_url=cimd,
         )
 
-    return httpx.AsyncClient(
-        auth=auth,
-        headers=headers,
-        timeout=httpx.Timeout(timeout, read=max(timeout, 120.0)),
-        follow_redirects=True,
-    )
+    return _new_mcp_http_client(headers=headers, timeout=timeout, auth=auth)
+
+
+def _open_streamable_http(url: str, http_client: Any) -> Any:
+    """Open `streamable_http_client` with a generous SSE event limit (Meta Ads MCP tool lists & insights exceed 1 MB)."""
+    import inspect
+    from mcp.client.streamable_http import streamable_http_client
+
+    kw: dict[str, Any] = {"http_client": http_client}
+    try:
+        if "max_sse_event_size" in inspect.signature(streamable_http_client).parameters:
+            kw["max_sse_event_size"] = 32 * 1024 * 1024
+    except (TypeError, ValueError):
+        pass
+    return streamable_http_client(url, **kw)
 
 
 async def _login_async(
@@ -1490,13 +1596,17 @@ async def _login_async(
         return {"ok": True, "server": server_id, "scope": scope_target, "url": url, "tools": tools, "tools_count": len(tools)}
 
     eff_origin = _normalize_origin(redirect_origin) or _normalize_origin(os.environ.get("AIB_PUBLIC_ORIGIN"))
+    # Meta's Development Mode automatically permits http://localhost:<port>/... without listing it in Valid OAuth
+    # Redirect URIs (whereas http://127.0.0.1 triggers "HTTPS is required"). Use localhost for local Meta OAuth.
+    if server_id == "meta" and eff_origin and eff_origin.startswith("http://127.0.0.1"):
+        eff_origin = "http://localhost" + eff_origin[len("http://127.0.0.1"):]
     web_cb: _WebCallback | None = None
     if eff_origin:
         web_cb = _WebCallback(f"{eff_origin}{WEB_CALLBACK_PATH}")
         cb: _WebCallback | _LoopbackCallback = web_cb
     else:
         port = _pick_callback_port()
-        cb = _LoopbackCallback(port)
+        cb = _LoopbackCallback(port, host_for_uri="localhost" if server_id == "meta" else "127.0.0.1")
     cb.start()
     auth_urls: list[str] = []
 
@@ -1510,8 +1620,9 @@ async def _login_async(
         if open_browser and _is_loopback_origin(eff_origin):
             webbrowser.open(auth_url)
 
-    async def _callback() -> tuple[str, str | None]:
-        return await asyncio.to_thread(cb.wait, timeout)
+    async def _callback() -> Any:
+        code, state = await asyncio.to_thread(cb.wait, timeout)
+        return _make_callback_result(code, state, getattr(cb, "iss", None))
 
     oauth_scope = str(spec.get("scope_write") if allow_writes else spec.get("scope_read") or "")
     try:
@@ -1526,7 +1637,8 @@ async def _login_async(
             scope=oauth_scope,
             storage_root=target,
         ) as http_client:
-            async with streamable_http_client(url, http_client=http_client) as (read_stream, write_stream, _):
+            async with _open_streamable_http(url, http_client) as streams:
+                read_stream, write_stream = streams[0], streams[1]
                 async with ClientSession(read_stream, write_stream) as session:
                     await session.initialize()
                     listed = await session.list_tools()
@@ -1581,7 +1693,14 @@ def login(
             )
         )
     except Exception as exc:
-        return {"ok": False, "server": server_id, "error": f"{type(exc).__name__}: {str(exc)[:280]}"}
+        msg = _format_exc(exc)
+        if "dynamic registration is not available" in msg.lower():
+            msg = (
+                "Meta Ads MCP rejected automatic registration for this custom client. "
+                "Add a Meta Developer App ID as OAuth Client ID in Connections -> Edit Meta Ads MCP "
+                "(with your callback URL whitelisted in Facebook Login), or use a read-only META_ACCESS_TOKEN."
+            )
+        return {"ok": False, "server": server_id, "error": msg}
 
 
 def start_login(
@@ -1708,7 +1827,8 @@ async def _list_tools_detailed_async(root: Path, server_id: str, *, timeout: flo
     if not url:
         raise ValueError(f"No URL configured for MCP server {server_id!r}")
     async with _build_http_client(root, server_id, spec, timeout=timeout) as http_client:
-        async with streamable_http_client(url, http_client=http_client) as (read_stream, write_stream, _):
+        async with _open_streamable_http(url, http_client) as streams:
+            read_stream, write_stream = streams[0], streams[1]
             async with ClientSession(read_stream, write_stream) as session:
                 await session.initialize()
                 listed = await session.list_tools()
@@ -1755,7 +1875,7 @@ def list_tools(root: Path | str, server_id: str, *, timeout: float = 45.0) -> di
             "tools_count": len(names),
         }
     except Exception as exc:
-        return {"ok": False, "server": server_id, "tools": [], "tools_detail": [], "error": f"{type(exc).__name__}: {str(exc)[:260]}"}
+        return {"ok": False, "server": server_id, "tools": [], "tools_detail": [], "error": _format_exc(exc)}
 
 
 async def _call_tool_async(
@@ -1775,7 +1895,8 @@ async def _call_tool_async(
     if not url:
         raise ValueError(f"No URL configured for MCP server {server_id!r}")
     async with _build_http_client(root, server_id, spec, timeout=timeout) as http_client:
-        async with streamable_http_client(url, http_client=http_client) as (read_stream, write_stream, _):
+        async with _open_streamable_http(url, http_client) as streams:
+            read_stream, write_stream = streams[0], streams[1]
             async with ClientSession(read_stream, write_stream) as session:
                 await session.initialize()
                 res = await session.call_tool(tool_name, arguments=arguments)
@@ -1837,7 +1958,7 @@ def call_tool(
                         )
                     )
         except Exception as exc:
-            err_msg = f"{type(exc).__name__}: {str(exc)[:280]}"
+            err_msg = _format_exc(exc)
             status_code = getattr(getattr(exc, "response", None), "status_code", None)
             if is_rate_limit_error(err_msg, status_code=status_code):
                 out["rate_limited"] = True
@@ -1883,73 +2004,89 @@ async def _call_batch_async(
     paginate_meta: bool = False,
     max_pages: int = 25,
     timeout: float = 300.0,
-    page_delay_s: float = 0.25,
+    page_delay_s: float = 0.15,
     max_retries: int = 2,
     backoff_base_s: float = 1.5,
+    max_concurrency: int = 3,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     from mcp import ClientSession
-    from mcp.client.streamable_http import streamable_http_client
 
     spec = server_spec(root, server_id)
     url = str(spec.get("url") or "").strip()
     if not url:
         raise ValueError(f"No URL configured for MCP server {server_id!r}")
 
+    sem = asyncio.Semaphore(max(1, int(max_concurrency)))
+
+    async def _run_one(
+        session: Any, idx: int, it: dict[str, Any]
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        item_results: list[dict[str, Any]] = []
+        item_calls: list[dict[str, Any]] = []
+        item_unmatched: list[dict[str, Any]] = []
+        tool_name = str(it["tool"])
+        base_args = dict(it.get("args") or {})
+        page_num = 1
+        cursor: str | None = None
+        cursor_key = "cursor"
+        async with sem:
+            while page_num <= max_pages:
+                call_args = dict(base_args)
+                if cursor:
+                    call_args[cursor_key] = cursor
+                attempt = 0
+                while True:
+                    res = await session.call_tool(tool_name, arguments=call_args)
+                    raw_text, parsed, is_err = _extract_mcp_text(res)
+                    if (is_err or (isinstance(parsed, dict) and parsed.get("error_message"))) and is_rate_limit_error(raw_text):
+                        wait_s = _retry_after_seconds(raw_text, attempt, base_delay=backoff_base_s)
+                        _record_rate_limit(server_id, wait_s)
+                        if attempt < max_retries:
+                            attempt += 1
+                            await asyncio.sleep(wait_s)
+                            continue
+                    break
+                ok = bool(raw_text) and not is_err
+                item_calls.append({"tool": tool_name, "ok": ok})
+                if not ok:
+                    item_unmatched.append({"tool": tool_name, "why": raw_text[:200] or "error or empty result"})
+                    break
+                item_results.append(
+                    {
+                        "index": idx,
+                        "item": it.get("item") or tool_name,
+                        "part": it.get("part") or 1,
+                        "page": page_num,
+                        "cursor": bool(cursor),
+                        "text": raw_text,
+                    }
+                )
+                if not paginate_meta:
+                    break
+                next_cur, next_key = _next_cursor_from(parsed, tool_name)
+                if not next_cur or next_cur == cursor:
+                    break
+                cursor = next_cur
+                cursor_key = next_key
+                page_num += 1
+                if page_delay_s > 0:
+                    await asyncio.sleep(page_delay_s)
+        return item_results, item_calls, item_unmatched
+
+    async with _build_http_client(root, server_id, spec, timeout=timeout) as http_client:
+        async with _open_streamable_http(url, http_client) as streams:
+            read_stream, write_stream = streams[0], streams[1]
+            async with ClientSession(read_stream, write_stream) as session:
+                await session.initialize()
+                per_item = await asyncio.gather(*(_run_one(session, idx, it) for idx, it in enumerate(items)))
+
     results: list[dict[str, Any]] = []
     tool_calls: list[dict[str, Any]] = []
     unmatched: list[dict[str, Any]] = []
-
-    async with _build_http_client(root, server_id, spec, timeout=timeout) as http_client:
-        async with streamable_http_client(url, http_client=http_client) as (read_stream, write_stream, _):
-            async with ClientSession(read_stream, write_stream) as session:
-                await session.initialize()
-                for idx, it in enumerate(items):
-                    tool_name = str(it["tool"])
-                    base_args = dict(it.get("args") or {})
-                    page_num = 1
-                    cursor: str | None = None
-                    cursor_key = "cursor"
-                    while page_num <= max_pages:
-                        call_args = dict(base_args)
-                        if cursor:
-                            call_args[cursor_key] = cursor
-                        attempt = 0
-                        while True:
-                            res = await session.call_tool(tool_name, arguments=call_args)
-                            raw_text, parsed, is_err = _extract_mcp_text(res)
-                            if (is_err or (isinstance(parsed, dict) and parsed.get("error_message"))) and is_rate_limit_error(raw_text):
-                                wait_s = _retry_after_seconds(raw_text, attempt, base_delay=backoff_base_s)
-                                _record_rate_limit(server_id, wait_s)
-                                if attempt < max_retries:
-                                    attempt += 1
-                                    await asyncio.sleep(wait_s)
-                                    continue
-                            break
-                        ok = bool(raw_text) and not is_err
-                        tool_calls.append({"tool": tool_name, "ok": ok})
-                        if not ok:
-                            unmatched.append({"tool": tool_name, "why": raw_text[:200] or "error or empty result"})
-                            break
-                        results.append(
-                            {
-                                "index": idx,
-                                "item": it.get("item") or tool_name,
-                                "part": it.get("part") or 1,
-                                "page": page_num,
-                                "cursor": bool(cursor),
-                                "text": raw_text,
-                            }
-                        )
-                        if not paginate_meta:
-                            break
-                        next_cur, next_key = _next_cursor_from(parsed, tool_name)
-                        if not next_cur or next_cur == cursor:
-                            break
-                        cursor = next_cur
-                        cursor_key = next_key
-                        page_num += 1
-                        if page_delay_s > 0:
-                            await asyncio.sleep(page_delay_s)
+    for ir, ic, iu in per_item:
+        results.extend(ir)
+        tool_calls.extend(ic)
+        unmatched.extend(iu)
     return results, tool_calls, unmatched
 
 
@@ -2033,7 +2170,7 @@ def call_batch(
                 )
     except Exception as exc:
         out["seconds"] = round(time.monotonic() - t0, 2)
-        out["error"] = f"{type(exc).__name__}: {str(exc)[:280]}"
+        out["error"] = _format_exc(exc)
         return out
 
     out["seconds"] = round(time.monotonic() - t0, 2)
@@ -2246,6 +2383,7 @@ def main(argv: list[str] | None = None) -> int:
     p_in.add_argument("server", help="meta | shopify | klaviyo | firecrawl | apify | <custom>")
     p_in.add_argument("--write", action="store_true", help="Request write scopes (Meta pause/restart/publish or Klaviyo drafts)")
     p_in.add_argument("--agency", action="store_true", help="Save shared agency-level login for all client brands")
+    p_in.add_argument("--client-id", default="", help="Optional developer-provided OAuth Client ID (e.g. Meta App ID)")
     p_in.add_argument("--no-browser", action="store_true", help="Print sign-in URL instead of opening browser")
 
     p_out = sub.add_parser("logout", help="Remove stored OAuth tokens for a server")
@@ -2270,12 +2408,16 @@ def main(argv: list[str] | None = None) -> int:
         def _print_url(u: str) -> None:
             print(f"\nOpen this URL to sign in:\n  {u}\n", flush=True)
 
+        scope_val = "agency" if getattr(args, "agency", False) else "brand"
+        if getattr(args, "client_id", ""):
+            configure_server(root, args.server, client_id=args.client_id, scope=scope_val)
+
         res = login(
             root,
             args.server,
             allow_writes=bool(args.write),
             open_browser=not bool(args.no_browser),
-            scope="agency" if getattr(args, "agency", False) else "brand",
+            scope=scope_val,
             on_authorize_url=_print_url,
         )
         print(json.dumps(res, indent=2))

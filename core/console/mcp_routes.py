@@ -87,6 +87,7 @@ def post_mcp_configure(root: Path, body: dict[str, Any], ctx: dict[str, Any]) ->
         url=body.get("url"),
         auth=body.get("auth"),
         env_key=body.get("env_key"),
+        client_id=body.get("client_id"),
         client_metadata_url=body.get("client_metadata_url"),
         label=body.get("label"),
         group=body.get("group"),
@@ -168,3 +169,24 @@ get_mcp_agency_import_status.nocache = True
 @route_post("desk/mcp/agency/import_cancel", role="owner")
 def post_mcp_agency_import_cancel(root: Path, _body: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
     return mcp_agency.cancel_import(root)
+
+
+@route_get("desk/mcp/meta/paste_prompt")
+def get_meta_paste_prompt(root: Path, q: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+    from core.connect import mcp_capture
+
+    inc_ad = str((q.get("ad_daily") or [""])[-1] if isinstance(q.get("ad_daily"), list) else q.get("ad_daily") or "").lower() in ("1", "true", "yes")
+    return mcp_capture.build_paste_prompt(root, include_ad_daily=inc_ad)
+
+
+get_meta_paste_prompt.nocache = True
+
+
+@route_post("desk/mcp/meta/paste_ingest", role="editor")
+def post_meta_paste_ingest(root: Path, body: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+    from core.connect import mcp_capture
+
+    raw = str(body.get("text") or body.get("json") or "").strip()
+    if not raw:
+        raise ValueError("Paste the JSON response from Claude's Meta Ads connector first.")
+    return mcp_capture.ingest_pasted_meta(root, raw)

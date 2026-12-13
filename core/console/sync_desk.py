@@ -23,6 +23,12 @@ from core.console.desk_routes import post as route_post
 # re-check of the last 7 days is the worker's Monday nightly (notifications.yaml refresh.recheck_week).
 MIDNIGHT_RECONCILE_HM = (0, 30)
 RETRY_COOLDOWN_SEC = 1800
+FATAL_RETRY_COOLDOWN_SEC = 14400  # 4h backoff when Claude OAuth expired or weekly limit hit (prevents retry storms)
+_FATAL_RECONCILE_ERR_RE = __import__("re").compile(
+    r"weekly limit|usage limit|limit .{0,20}resets|credit balance|failed to authenticate|"
+    r"oauth session expired|session expired|not logged in|unauthorized|claude_not_found",
+    __import__("re").I,
+)
 _RECONCILE_LOCK = threading.Lock()
 _RECONCILE_RUNNING = False
 _BRAND_RECONCILE_ACTIVE: set[str] = set()
@@ -249,12 +255,15 @@ def reconcile_needed(root: Path, *, now: datetime | None = None, fresh: dict | N
     store_latest = (fresh.get("sources") or {}).get("store", {}).get("latest")
     st = _load_reconcile_state(root)
 
-    # Cooldown after a recent attempt so a network/MCP outage never spams retries
+    # Cooldown after any recent attempt so an outage, auth expiry, or single lagging source (e.g. store behind Meta)
+    # never triggers a 1-minute retry storm that burns Claude tokens.
     last_attempt = st.get("last_attempt_at")
     if last_attempt:
         try:
             age = (now_dt - datetime.fromisoformat(str(last_attempt)[:19])).total_seconds()
-            if 0 <= age < RETRY_COOLDOWN_SEC and st.get("last_status") != "ok":
+            last_err = str(st.get("last_error") or "")
+            cooldown = FATAL_RETRY_COOLDOWN_SEC if (last_err and _FATAL_RECONCILE_ERR_RE.search(last_err)) else RETRY_COOLDOWN_SEC
+            if 0 <= age < cooldown:
                 return False, ""
         except ValueError:
             pass
@@ -322,8 +331,13 @@ def reconcile_brand(root: Path, *, force: bool = False, include_today: bool = Tr
             ok_run = autosync.ok(res)
             fresh_after = _source_freshness(root)
             meta_after = (fresh_after.get("sources") or {}).get("meta", {}).get("latest") or ""
-            st["last_status"] = "ok" if (ok_run and meta_after >= yesterday) else ("partial" if ok_run else "failed")
+            store_after = (fresh_after.get("sources") or {}).get("store", {}).get("latest") or ""
+            pull_err = str((res.get("pull") or {}).get("error") or (res.get("meta_store") or {}).get("message") or "")
+            both_fresh = (meta_after >= yesterday) and (not store_after or store_after >= yesterday)
+            st["last_status"] = "ok" if (ok_run and both_fresh) else ("partial" if ok_run else "failed")
             st["meta_latest"] = meta_after
+            st["store_latest"] = store_after
+            st["last_error"] = "" if st["last_status"] == "ok" else pull_err[:240]
             if st["last_status"] == "ok":
                 st["last_ok_at"] = datetime.now().isoformat(timespec="seconds")
                 st["last_reconciled_for"] = yesterday

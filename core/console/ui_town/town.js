@@ -468,8 +468,18 @@
       const keep = new Set(B.cards.filter((c) => c.stage === "proposed").sort((a, b) => (b.money || 0) - (a.money || 0)).slice(0, 5).map((c) => `board:${c.id}:posted`));
       for (let i = S.length - 1; i >= 0; i--) if (S[i].at == null && /:posted$/.test(S[i].key) && !keep.has(S[i].key)) S.splice(i, 1);
     }
-    const sy = D.sync, st = sy && timeOf(sy.last_refreshed);
-    if (st && st >= t0) S.push({ who: "bram", key: `bram:sync@${sy.last_refreshed}`, at: st, say: `Data pulled at ${hhmm(new Date(st))}.${sy.stale ? " It's stale now." : ""}`, link: "#control-center", linkN: "Sync" });
+    const sy = D.sync;
+    const intra = sy && sy.intraday;
+    const metaSrc = sy && sy.sources && sy.sources.meta;
+    const syncTimes = [sy && sy.last_refreshed, intra && intra.today_as_of, metaSrc && metaSrc.live_status_at, metaSrc && metaSrc.today_live_at]
+      .map((v) => ({ raw: v, ts: timeOf(v) })).filter((x) => x.ts != null);
+    const latestSync = syncTimes.sort((a, b) => b.ts - a.ts)[0] || null;
+    const isStale = !!(sy && sy.stale && (!intra || intra.stale));
+    if (latestSync && latestSync.ts >= t0) {
+      S.push({ who: "bram", key: `bram:sync@${latestSync.raw}`, at: latestSync.ts,
+        say: `Data synced at ${hhmm(new Date(latestSync.ts))}.${isStale ? " Needs refresh." : ""}`,
+        link: "#control-center", linkN: "Sync" });
+    }
     S.sort((a, b) => (a.at == null ? (b.at == null ? 0 : -1) : b.at == null ? 1 : a.at - b.at));
     return S;
   }
@@ -519,10 +529,9 @@
     page.classList.add("tw");
     page.innerHTML = `
       <div class="tw-top">
-        <div class="tw-hud" id="tw-hud"><span class="tw-chip ghost">Reading the town…</span></div>
+        <div class="tw-hud" id="tw-hud"><span class="tw-chip ghost">Loading town…</span></div>
         <div class="tw-ctl">
-          <button class="tw-btn go" type="button" id="tw-play">▶ Replay today's board</button>
-          <button class="tw-btn" type="button" id="tw-speed" aria-label="Speed">1×</button>
+          <a class="tw-btn go" href="#board">Open Board</a>
         </div>
       </div>
       <div class="tw-main">
@@ -646,7 +655,6 @@
     async function playRound(beats) {
       if (running || !D.board) return;
       running = true; stop = false;
-      $("#tw-play").disabled = true; $("#tw-play").textContent = "Playing today's board…";
       if (!Array.isArray(beats)) beats = script(D, heard && heard.stages);
       for (const beat of beats) {
         if (stop || !page.isConnected) break;
@@ -669,14 +677,7 @@
       // everyone heads home along the roads
       await Promise.all(CREW.filter((c) => c.id !== "bram").map((c) => A[c.id].walk(SPOTS[c.id])));
       running = false;
-      if (page.isConnected) { $("#tw-play").disabled = false; $("#tw-play").textContent = "▶ Replay today's board"; }
     }
-    $("#tw-play").addEventListener("click", () => playRound());
-    $("#tw-speed").addEventListener("click", (e) => {
-      town.speed = town.speed === 1 ? 2 : town.speed === 2 ? 4 : 1;
-      e.currentTarget.textContent = town.speed + "×";
-      for (const a of town.actors) a.speed = 70;
-    });
     // walking speed follows the speed button (the loop already scales time)
 
     // idle life between rounds: a few people stroll the roads, without words (every line in this town is a real event)
@@ -711,25 +712,41 @@
     };
     /** remember each card's stage (for cards without history) once its beats are known */
     const noteStages = () => { if (!heard || !D.board) return; for (const c of D.board.cards) heard.stages[c.id] = c.stage; heardSave(heard); };
-    const playNew = (wait) => {
+    const playNew = (wait, { instant = false } = {}) => {
       const fresh = script(D, heard.stages).filter((b) => !isHeard(b));
       noteStages();
-      fresh.forEach((b, i) => { if (i < fresh.length - 12) b.quick = true; });   // a busy day: older moves join the chat at once
+      if (instant) fresh.forEach((b) => { b.quick = true; });
+      else fresh.forEach((b, i) => { if (i < fresh.length - 12) b.quick = true; });
       if (!fresh.length && !heard.lines.length && D.board && D.board.source) {   // a quiet day so far: the board's real state, once
         const n = waitingCards(D.board).length;
-        fresh.push({ who: "atlas", key: `board:quiet@${dayKey()}`, say: n ? `No moves on the board yet today. ${n} card${n === 1 ? "" : "s"} wait for your yes.` : "No moves on the board yet today, and nothing waits for your yes.", link: "#board", linkN: "Board" });
+        fresh.push({ who: "atlas", quick: instant, key: `board:quiet@${dayKey()}`, say: n ? `${n} card${n === 1 ? "" : "s"} waiting for your yes.` : "Board is clear today.", link: "#board", linkN: "Board" });
       }
-      if (fresh.length) setTimeout(() => playRound(fresh), wait);
+      if (fresh.length) {
+        if (instant) {
+          for (const b of fresh) if (!isHeard(b)) logLine(b);
+        } else {
+          setTimeout(() => playRound(fresh), wait);
+        }
+      }
       return fresh.length;
     };
     const [hd, bd] = await Promise.all([loadHud(ctx.api), loadBoard(ctx.api)]);
     if (!page.isConnected) return;
     D = Object.assign({}, hd, { board: bd });
     heard = heardLoad(String((D.brand && (D.brand.id || D.brand.name)) || ""));
+    // Drop superseded Bram stale lines when fresh intraday/live data is present
+    const syNow = D.sync;
+    const freshSyncNow = !!(syNow && (!syNow.stale || (syNow.intraday && !syNow.intraday.stale)));
+    if (freshSyncNow && heard && Array.isArray(heard.lines)) {
+      const beforeN = heard.lines.length;
+      heard.lines = heard.lines.filter((l) => !(l.who === "bram" && /stale now|Needs refresh/i.test(String(l.say || ""))));
+      if (heard.lines.length !== beforeN) heardSave(heard);
+    }
     for (const l of heard.lines) logLine(l, true);   // what was already said today, at once
     for (const l of heard.lines) if (l.say) said[l.who] = l.say;
     show();
-    if (!playNew(reduce ? 0 : 1400)) $("#tw-play").textContent = "▶ Replay today's board";
+    // Already pulled today: load straight into chat immediately, no replay animation
+    playNew(0, { instant: true });
     // while the town is open, new board moves join the chat as they happen: the board (a local file read) once a
     // minute, the HUD numbers every five minutes or right after a sync. Never faster, never a pull.
     let ticks = 0;

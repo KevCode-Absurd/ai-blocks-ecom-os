@@ -161,6 +161,7 @@
     );
     groupIn.value = editTarget ? (editTarget.group || "Custom") : "Custom";
     const tokenIn = h("input", { class: "cn-input", type: "password", placeholder: "Paste API key or Bearer token (stored in .mcp_oauth)" });
+    const clientIdIn = h("input", { class: "cn-input", placeholder: "Optional public OAuth Client ID (e.g. Meta App ID for PKCE)", value: editTarget ? (editTarget.client_id || "") : "" });
     const envIn = h("input", { class: "cn-input", placeholder: "e.g. STRIPE_API_KEY", value: editTarget ? (editTarget.env_key || "") : "" });
     const hdrIn = h("textarea", { class: "cn-textarea cn-textarea-sm", rows: 2, placeholder: "X-API-Key: your-key (one per line)" });
     const scopeSel = h("select", { class: "cn-input" },
@@ -183,6 +184,7 @@
           auth: authIn.value,
           group: groupIn.value,
           env_key: envIn.value.trim() || "",
+          client_id: clientIdIn.value.trim(),
           scope: scopeSel.value,
         };
         if (tokenIn.value.trim()) body.bearer_token = tokenIn.value.trim();
@@ -216,12 +218,15 @@
     }
 
     const showKeyFirst = editTarget && editTarget.auth === "bearer";
+    const showClientIdFirst = editTarget && editTarget.id === "meta";
+    const callbackHint = `${window.location.origin}/oauth/mcp/callback`;
     const advFields = K.disclose({
-      summary: "More options (group, .env variable, custom headers)",
+      summary: "More options (group, OAuth Client ID, .env variable, custom headers)",
       open: false,
       body: h("div", { class: "cn-form-grid" },
         h("label", { class: "cn-field" }, h("span", null, "Server ID"), idIn),
         h("label", { class: "cn-field" }, h("span", null, "Group"), groupIn),
+        ...(showClientIdFirst ? [] : [h("label", { class: "cn-field cn-span-2" }, h("span", null, "OAuth Client ID (optional, for servers without open DCR)"), clientIdIn)]),
         h("label", { class: "cn-field" }, h("span", null, ".env variable name (optional)"), envIn),
         ...(showKeyFirst ? [] : [h("label", { class: "cn-field" }, h("span", null, "API key / Bearer token (optional)"), tokenIn)]),
         h("label", { class: "cn-field cn-span-2" }, h("span", null, "Custom headers (optional)"), hdrIn)
@@ -233,6 +238,9 @@
         h("label", { class: "cn-field" }, h("span", null, "Display name"), labelIn),
         h("label", { class: "cn-field" }, h("span", null, "Sign-in method"), authIn),
         h("label", { class: "cn-field cn-span-2" }, h("span", null, "Remote MCP URL"), urlIn),
+        ...(showClientIdFirst ? [h("label", { class: "cn-field cn-span-2" },
+          h("span", null, `Meta Developer App ID (OAuth Client ID — whitelist ${callbackHint} in Facebook Login)`),
+          clientIdIn)] : []),
         ...(showKeyFirst ? [h("label", { class: "cn-field cn-span-2" }, h("span", null, "API key / Bearer token"), tokenIn)] : [])
       ),
       advFields,
@@ -448,6 +456,79 @@
     return box;
   }
 
+  function buildMetaPastePanel(onDone, onClose) {
+    const box = h("div", { class: "cn-drawer" });
+    const btnClose = h("button", { class: "btn line sm", type: "button", onClick: onClose }, "Close");
+    const promptPre = h("textarea", { class: "cn-textarea cn-textarea-sm", rows: 5, readonly: true, value: "Loading minimal prompt for missing Meta days..." });
+    const copyBtn = h("button", { class: "btn line sm", type: "button" }, "Copy prompt");
+    const pasteIn = h("textarea", {
+      class: "cn-textarea",
+      rows: 5,
+      placeholder: 'Paste Claude\'s raw JSON reply here (e.g. {"account_daily": {...}, "campaign_daily": {...}} or {"ad_entities": [...]})'
+    });
+    const importBtn = h("button", { class: "btn primary sm", type: "button" }, "Import & update spend");
+    const statusLine = h("p", { class: "cn-help-line" }, "Zero Claude CLI tokens: pulls only the missing days (account + campaign KPIs) and updates the warehouse in place.");
+
+    UI.api("/api/desk/mcp/meta/paste_prompt", { fresh: true }).then((res) => {
+      promptPre.value = res.prompt || "";
+      if (res.window && res.window.length === 2) {
+        statusLine.textContent = `Missing window: ${res.window[0]} to ${res.window[1]} (${res.calls || 2} minimal calls — no ad-level bloat).`;
+      }
+    }).catch((e) => {
+      promptPre.value = "";
+      statusLine.textContent = e.message || "Could not build Meta prompt (check meta.account_id in connections.yaml).";
+    });
+
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(promptPre.value || "");
+        copyBtn.textContent = "Copied!";
+        if (K.toast) K.toast("Minimal Meta prompt copied — paste into Claude.");
+        setTimeout(() => { copyBtn.textContent = "Copy prompt"; }, 1800);
+      } catch (_) {
+        promptPre.select();
+        document.execCommand("copy");
+        if (K.toast) K.toast("Prompt selected & copied.");
+      }
+    });
+
+    importBtn.addEventListener("click", async () => {
+      const text = pasteIn.value.trim();
+      if (!text) { if (K.toast) K.toast("Paste Claude's JSON response first.", "bad"); return; }
+      importBtn.disabled = true;
+      importBtn.textContent = "Importing...";
+      try {
+        const res = await UI.api("/api/desk/mcp/meta/paste_ingest", { method: "POST", body: { text } });
+        const days = (res.past_days || []).length;
+        const msg = `Imported ${days} past day(s)${res.today_saved ? " + today live" : ""}${res.meta_latest ? ` (Meta fresh to ${res.meta_latest})` : ""}.`;
+        if (K.toast) K.toast(msg);
+        pasteIn.value = "";
+        onDone();
+      } catch (e) {
+        importBtn.disabled = false;
+        importBtn.textContent = "Import & update spend";
+        if (K.toast) K.toast(e.message || "Could not import pasted Meta JSON.", "bad");
+      }
+    });
+
+    box.replaceChildren(
+      h("div", { class: "cn-drawer-head" },
+        h("div", null,
+          h("b", null, "Fallback: Paste Meta spend from Claude"),
+          statusLine),
+        btnClose),
+      h("label", { class: "cn-field" },
+        h("span", null, "1. Copy this minimal prompt into Claude (only missing days, zero fluff)"),
+        promptPre),
+      h("div", { class: "cn-form-foot" }, h("span"), copyBtn),
+      h("label", { class: "cn-field" },
+        h("span", null, "2. Paste Claude's JSON answer here"),
+        pasteIn),
+      h("div", { class: "cn-form-foot" }, h("span"), importBtn)
+    );
+    return box;
+  }
+
   function renderDirectMcp(el, mcp, catalog, onReload) {
     if (!mcp || !Array.isArray(mcp.servers) || !mcp.servers.length) return { sections: [] };
     const mode = mcp.mode || "direct";
@@ -474,15 +555,17 @@
           ? Boolean(opts.allow_writes)
           : Boolean(srv.id === "meta" && srv.supports_write);
         const scope = opts.scope || "brand";
+        const isLocal = /^(127\.0\.0\.1|localhost|\[?::1\]?)$/i.test(window.location.hostname || "");
+        const openInSystemBrowser = Boolean(window.pywebview) && isLocal;
         const res = await UI.api("/api/desk/mcp/connect", {
           method: "POST",
-          body: { server: srv.id, open_browser: false, allow_writes: allowWrites, scope, origin: window.location.origin }
+          body: { server: srv.id, open_browser: openInSystemBrowser, allow_writes: allowWrites, scope, origin: window.location.origin }
         });
         if (res.error) throw new Error(res.error);
         if (res.authorize_url) {
-          window.open(res.authorize_url, "_blank", "noopener,noreferrer");
+          if (!openInSystemBrowser) window.open(res.authorize_url, "_blank", "noopener,noreferrer");
           btn.textContent = "Waiting for sign-in...";
-          if (K.toast) K.toast(`Finish signing in to ${srv.label} in the browser tab.`);
+          if (K.toast) K.toast(`Finish signing in to ${srv.label} in your browser.`);
           stopPoll();
           onOAuthMsg = (ev) => {
             if (ev && ev.data && ev.data.type === "aib-mcp-oauth-done" && el.isConnected) {
@@ -517,7 +600,9 @@
       } catch (e) {
         btn.disabled = false;
         btn.textContent = origLabel;
-        if (K.toast) K.toast(e.message || `Could not start sign-in for ${srv.label}.`, "bad");
+        const msg = e.message || `Could not start sign-in for ${srv.label}.`;
+        if (K.toast) K.toast(msg, "bad");
+        if (/client id|dynamic registration/i.test(msg)) openEdit(srv);
       }
     };
 
@@ -568,6 +653,10 @@
       drawerSlot.replaceChildren(buildCustomMcpPanel(mcp, catalog, null, onReload, () => drawerSlot.replaceChildren()));
       drawerSlot.scrollIntoView({ behavior: "smooth", block: "nearest" });
     };
+    const openMetaPasteDrawer = () => {
+      drawerSlot.replaceChildren(buildMetaPastePanel(onReload, () => drawerSlot.replaceChildren()));
+      drawerSlot.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
 
     const autoPanel = sessionStorage.getItem("aib_cn_panel");
     if (autoPanel === "agency" && mcp.agency_available) {
@@ -590,6 +679,11 @@
           hint: "Sign in once and auto-create all client brands",
           onClick: openAgencyDrawer,
         } : null,
+        {
+          label: "Fallback: Paste Meta spend from Claude",
+          hint: "Copy minimal prompt for missing days, paste JSON — zero CLI tokens",
+          onClick: openMetaPasteDrawer,
+        },
         {
           label: "Paste custom MCP URL or JSON",
           hint: "Add Stripe, GA4, HubSpot, Notion, or any remote MCP",
@@ -652,7 +746,9 @@
       } else if (s.auth === "oauth2" && s.url) {
         const cBtn = h("button", { class: "btn primary sm", type: "button" }, "Connect");
         cBtn.addEventListener("click", () => startConnect(s, cBtn));
-        actionEl = cBtn;
+        const eBtn = h("button", { class: "btn line sm", type: "button", title: "Configure URL or OAuth Client ID" }, "Edit");
+        eBtn.addEventListener("click", () => openEdit(s));
+        actionEl = h("div", { class: "cn-btn-row" }, cBtn, eBtn);
       } else {
         const eBtn = h("button", { class: "btn line sm", type: "button" }, "Set up");
         eBtn.addEventListener("click", () => openEdit(s));

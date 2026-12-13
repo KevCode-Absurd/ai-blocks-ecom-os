@@ -1020,5 +1020,107 @@ def test_self_hosted_cimd_endpoint_and_zero_external_dependency(
         srv.server_close()
 
 
+def test_mcp_v2_httpx2_client_and_static_client_id_and_iss(tmp_path: Path) -> None:
+    import asyncio
+
+    brand = tmp_path / "clients" / "meta-oauth-brand"
+    brand.mkdir(parents=True)
+
+    # 1. Static OAuth Client ID (Meta Developer App ID) persists in mcp_servers.yaml and bypasses DCR
+    spec = mcp_client.configure_server(brand, "meta", client_id="123456789012345")
+    assert spec["client_id"] == "123456789012345"
+    st = mcp_client.status(brand)
+    meta_st = next(s for s in st["servers"] if s["id"] == "meta")
+    assert meta_st["client_id"] == "123456789012345"
+
+    storage = mcp_client.FileTokenStorage(
+        brand,
+        "meta",
+        static_client_id="123456789012345",
+        redirect_uri="http://127.0.0.1:8767/oauth/mcp/callback",
+    )
+    info = asyncio.run(storage.get_client_info())
+    assert info is not None
+    assert info.client_id == "123456789012345"
+    assert str(info.redirect_uris[0]) == "http://127.0.0.1:8767/oauth/mcp/callback"
+
+    # 2. _build_http_client constructs an httpx2 client compatible with mcp 2.x OAuthClientProvider
+    if mcp_client.sdk_available():
+        client = mcp_client._build_http_client(
+            brand,
+            "meta",
+            spec,
+            timeout=15.0,
+            redirect_uri="http://127.0.0.1:8767/oauth/mcp/callback",
+        )
+        assert client is not None
+        assert "User-Agent" in client.headers
+        asyncio.run(client.aclose())
+
+    # 3. _WebCallback captures RFC 9207 `iss` and _make_callback_result wraps AuthorizationCodeResult
+    cb = mcp_client._WebCallback("http://127.0.0.1:8767/oauth/mcp/callback")
+    cb.start()
+    cb.bind_state("st_iss_1")
+    try:
+        code_status, _, _ = mcp_client.handle_web_oauth_callback(
+            {"code": "c_123", "state": "st_iss_1", "iss": "https://www.facebook.com/ads"}
+        )
+        assert code_status == 200
+        code, state = cb.wait(timeout=1.0)
+        assert (code, state) == ("c_123", "st_iss_1")
+        assert cb.iss == "https://www.facebook.com/ads"
+        res = mcp_client._make_callback_result(code, state, cb.iss)
+        if hasattr(res, "code"):
+            assert res.code == "c_123"
+            assert res.state == "st_iss_1"
+            assert res.iss == "https://www.facebook.com/ads"
+    finally:
+        cb.close()
+
+
+def test_meta_paste_fallback_prompt_and_lean_window_plan(tmp_path: Path) -> None:
+    from datetime import date
+    from core.connect import mcp_capture, meta_api_runner, meta_mcp
+
+    brand = tmp_path / "clients" / "paste-brand"
+    (brand / "meta").mkdir(parents=True)
+    (brand / "connections.yaml").write_text(
+        "meta:\n  route: mcp\n  account_id: act_999888777\nstore:\n  route: csv_drop\n",
+        encoding="utf-8",
+    )
+    (brand / "meta" / "insights_account_daily.csv").write_text(
+        "date_start,date_stop,month,spend\n2026-12-09,2026-12-09,2026-12,1000\n",
+        encoding="utf-8",
+    )
+
+    # 1. Lean Claude quick plan asks ONLY for account_daily + campaign_daily (2 calls, no ad_daily / live_status bloat)
+    lean = meta_mcp.window_plan(
+        brand,
+        "act_999888777",
+        date(2026, 12, 13),
+        ad_rows="none",
+        max_days=2,
+        include_structure=False,
+        include_live_status=False,
+    )
+    assert [it["item"] for it in lean["items"]] == ["account_daily", "campaign_daily"]
+
+    # 2. Paste fallback prompt covers full missing gap (Dec 10 -> Dec 13) in 2 minimal calls
+    prompt_info = mcp_capture.build_paste_prompt(brand, today=date(2026, 12, 13))
+    assert prompt_info["ok"] is True
+    assert prompt_info["calls"] == 2
+    assert prompt_info["window"] == ["2026-12-10", "2026-12-13"]
+    assert "ads_get_ad_entities" in prompt_info["prompt"]
+
+    # 3. fallback_for_brand picks up read-only META_ACCESS_TOKEN even when route is mcp
+    assert meta_api_runner.fallback_for_brand(brand) is None
+    (brand / ".env").write_text("META_ACCESS_TOKEN=dummy_ro_tok\n", encoding="utf-8")
+    runner = meta_api_runner.fallback_for_brand(brand)
+    assert runner is not None
+    assert runner.account_id == "999888777"
+
+
+
+
 
 

@@ -1147,8 +1147,8 @@
   const ORDER = [
     // 1. Command (ungrouped top: the brand, the Board where every proposal waits, Atlas)
     "brand-overview", "board", "chat",
-    // 2. Growth Channels (Meta, Google, Creative, SEO, Landing Pages, Retention, Mix)
-    "today", "google-overview", "creative-static", "seo-geo", "lp-builder", "ret-overview", "mix",
+    // 2. Growth Channels (Meta, Google, Launch Studio, Creative, SEO, Landing Pages, Retention, Mix)
+    "today", "google-overview", "launch", "creative-static", "seo-geo", "lp-builder", "ret-overview", "mix",
     // 3. Intelligence (Profit & Costs, Brand Brain, Simulator, Forecast, Experiments)
     "profit", "brandbrain", "simulator", "oracle", "experiment-log",
     // 4. Agency (Brand Portfolio & CRM)
@@ -1161,7 +1161,7 @@
   const GROUP_ORDER = [null, "Growth Channels", "Intelligence", "Agency", "Workspace"];
   const GROUP_OF = {
     // 2. Growth Channels
-    today: "Growth Channels", "google-overview": "Growth Channels", "creative-static": "Growth Channels",
+    today: "Growth Channels", "google-overview": "Growth Channels", launch: "Growth Channels", "creative-static": "Growth Channels",
     "seo-geo": "Growth Channels", "lp-builder": "Growth Channels", "ret-overview": "Growth Channels", mix: "Growth Channels",
     // 3. Intelligence
     profit: "Intelligence", brandbrain: "Intelligence", simulator: "Intelligence", oracle: "Intelligence", "experiment-log": "Intelligence",
@@ -1177,7 +1177,7 @@
     "brand-overview": "Overall", today: "Meta", brandbrain: "Brain", coherence: "Coherence", "experiment-log": "Tests",
     founder: "Founder", "founder-stock": "Stock", manager: "Ads", board: "Board", analysis: "Analysis", "agency-matrix": "Agency",
     "google-overview": "Google", "google-keywords": "Keywords", "google-audit": "G-Audit",
-    "creative-static": "Creative", "seo-geo": "SEO", "lp-builder": "Pages",
+    launch: "Launch", "creative-static": "Creative", "seo-geo": "SEO", "lp-builder": "Pages",
     "ret-overview": "Retention", "ret-email": "Email", "ret-flows": "Flows", "ret-messages": "SMS",
     guide: "Guide",
   };
@@ -2282,13 +2282,9 @@
       : src.meta && (src.meta.live_status_at || src.meta.today_live_at)
         ? `Synced ${shortTime(src.meta.live_status_at || src.meta.today_live_at)}`
         : `Meta ${metaD} · Store ${storeD}`;
-    const tier2 = (syncInfo && syncInfo.tier2) || null;
-    const tier2Busy = !isRunning && tier2 && tier2.state === "running";
     const freshText = isRunning
       ? (syncInfo && syncInfo.stage ? `Syncing ${syncInfo.stage}…` : "Syncing KPIs…")
-      : tier2Busy
-        ? `${liveT} · background ${tier2.stage || "enrich"}…`
-        : liveT;
+      : liveT;
     const intraTip = !intra ? null
       : intra.on
         ? `Today's numbers refresh on their own every ${intra.every_min} minutes while the app is open${intra.next_at ? `. Next at about ${shortTime(intra.next_at)}` : ""}.`

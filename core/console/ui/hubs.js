@@ -106,6 +106,7 @@
   const ICO_LP = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg>';
   const ICO_EXP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v5.5L5.2 17a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 8.5V3"/><path d="M8 14h8"/></svg>';
   const ICO_BOARD = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="9.5" y="4" width="5" height="11" rx="1.5"/><rect x="16" y="4" width="5" height="7" rx="1.5"/></svg>';
+  const ICO_LAUNCH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19c1.5-4 4-7 9-9l4-4 1 1-4 4c-2 5-5 7.5-9 9z"/><path d="M14 10l-4-4M7 14l-2-2M10 17l2 2"/></svg>';
 
   const HUBS = [
     {
@@ -140,7 +141,7 @@
           defaultChild: "manager",
           children: [
             { id: "manager", label: "Campaigns", dates: true, hint: "Campaigns, ad sets and ads, judged on profit.", keywords: "ads manager campaigns adsets table filter" },
-            { id: "brand-structure", label: "Structure tree", hint: "Brand to campaign to ad, with profit.", keywords: "structure hierarchy funnel tof mof bof campaign adset creative format tree" },
+            { id: "brand-structure", label: "Funnel Spend", hint: "Spend and profit split by funnel stage, campaign, and ad.", keywords: "structure hierarchy funnel spend split tof mof bof campaign adset creative format tree" },
           ],
         },
         {
@@ -150,16 +151,6 @@
           children: [
             { id: "ads", label: "Creatives", dates: true, hint: "Every ad with its hook, hold and return.", keywords: "ad analytics creatives gallery thumbnails hook hold combine library" },
             { id: "analysis", label: "Breakdowns", dates: true, hint: "Winners and leaks by audience and creative.", keywords: "analysis breakdown placements age gender regions funnel" },
-          ],
-        },
-        {
-          id: "launch-group",
-          label: "Launch & Playbooks",
-          defaultChild: "launch",
-          children: [
-            { id: "launch", label: "Launch Studio", hint: "Build paused Meta campaigns safely.", keywords: "launch studio create campaign paused draft meta" },
-            { id: "plan", label: "Plan Next", hint: "The next tests to run, with briefs.", keywords: "plan next creative brief client brief" },
-            { id: "playbooks", label: "Playbooks", hint: "Your reusable Meta playbooks.", keywords: "playbooks rules templates scaling testing" },
           ],
         },
         {
@@ -183,6 +174,19 @@
           ],
         },
         { id: "history", label: "Account History", hint: "The account's whole history as a report.", keywords: "account history pdf report audit lifetime" },
+      ],
+    },
+    {
+      id: "launch",
+      label: "Launch Studio",
+      icon: ICO_LAUNCH,
+      standalone: true,
+      about: "Build and stage paused Meta campaigns, plan next tests, and run your playbooks.",
+      guide: "launch",
+      tabs: [
+        { id: "launch", label: "Launch Studio", hint: "Build paused Meta campaigns safely.", keywords: "launch studio create campaign paused draft meta" },
+        { id: "plan", label: "Plan Next", hint: "Next tests to run, with briefs.", keywords: "plan next creative brief client brief" },
+        { id: "playbooks", label: "Playbooks", hint: "Reusable Meta playbooks.", keywords: "playbooks rules templates scaling testing" },
       ],
     },
     {
@@ -363,6 +367,7 @@
     actions: "board",              // Action Queue folded into the Board (Town links use #actions)
     "agent-command": "agent-os",
     "meta-deep": "analysis",       // old "Deep Dive & Signals" group
+    "launch-group": "launch",      // promoted to top-level Launch Studio hub
     "crm-sales": "crm-today",
     "crm-coach": "crm-calls",
     "crm-onboard": "crm-contracts",

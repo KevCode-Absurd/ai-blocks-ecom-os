@@ -109,7 +109,7 @@ from PyInstaller.utils.hooks import collect_submodules
 SRC = {src!r}
 sys.path.insert(0, SRC)
 hidden = [m for m in collect_submodules("core") if ".test" not in m]
-for _pkg in ("mcp", "httpx_sse", "sse_starlette"):
+for _pkg in ("mcp", "httpx2", "httpx_sse", "sse_starlette"):
     try:
         hidden += collect_submodules(_pkg)
     except Exception:

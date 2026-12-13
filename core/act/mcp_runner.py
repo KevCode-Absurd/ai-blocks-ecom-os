@@ -644,9 +644,10 @@ def pull_argv(claude: str, items: list[dict], model: str | None = DEFAULT_MODEL)
     bad = [t for t in tools if t not in READ_ONLY_PULL]
     if bad:
         raise Refused(f"the pull may use only read-only tools; refused {bad}")
+    max_turns = str(max(6, min(24, len(items) * 2 + 4)))
     return [claude, "-p", pull_prompt(items), "--tools", "ToolSearch", "--allowedTools", *[PREFIX + t for t in tools],
-            "--permission-mode", "dontAsk", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
-            *(["--model", model] if model else [])]
+            "--permission-mode", "dontAsk", "--max-turns", max_turns, "--output-format", "stream-json", "--verbose",
+            "--no-session-persistence", *(["--model", model] if model else [])]
 
 
 def _canon(v):

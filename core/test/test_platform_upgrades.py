@@ -22,7 +22,7 @@ from core.console import serve
 
 def test_encrypted_oauth_vault_roundtrip_and_tamper_rejection():
     payload = {
-        "scope": "gehna",
+        "scope": "acme",
         "servers": {
             "meta": {"access_token": "tok_secret_123"},
             "servers": {"custom": {"url": "https://mcp.example.com"}},
@@ -72,13 +72,13 @@ def test_r2_oauth_vault_push_pull_with_fake_r2(tmp_path, monkeypatch):
     (src / ".mcp_oauth").mkdir(parents=True)
     (src / ".mcp_oauth" / "shopify.json").write_text('{"access_token":"sh_tok"}', encoding="utf-8")
 
-    pushed = r2_sync.push_oauth_vault(src, "gehna", cfg, key)
+    pushed = r2_sync.push_oauth_vault(src, "acme", cfg, key)
     assert pushed is True
-    assert "d2c-os/vault/gehna.enc.json" in store
-    assert b"sh_tok" not in store["d2c-os/vault/gehna.enc.json"]
+    assert "d2c-os/vault/acme.enc.json" in store
+    assert b"sh_tok" not in store["d2c-os/vault/acme.enc.json"]
 
     dst = tmp_path / "dst"
-    count = r2_sync.pull_oauth_vault(dst, "gehna", cfg, key)
+    count = r2_sync.pull_oauth_vault(dst, "acme", cfg, key)
     assert count == 1
     assert json.loads((dst / ".mcp_oauth" / "shopify.json").read_text(encoding="utf-8"))["access_token"] == "sh_tok"
 
@@ -177,26 +177,26 @@ def test_google_ads_and_ga4_direct_mcp_pulls(tmp_path, monkeypatch):
 
 def test_webhook_bridge_slack_and_whatsapp_signature_verification(tmp_path, monkeypatch):
     clients = tmp_path / "clients"
-    brand = clients / "gehna"
+    brand = clients / "acme"
     brand.mkdir(parents=True)
 
     # Path matcher
-    assert webhook_bridge.match_hook_path("/hooks/approvals/gehna/slack") == ("gehna", "slack")
-    assert webhook_bridge.match_hook_path("/hooks/approvals/gehna/whatsapp") == ("gehna", "whatsapp")
+    assert webhook_bridge.match_hook_path("/hooks/approvals/acme/slack") == ("acme", "slack")
+    assert webhook_bridge.match_hook_path("/hooks/approvals/acme/whatsapp") == ("acme", "whatsapp")
     assert webhook_bridge.match_hook_path("/api/health") is None
 
     # WhatsApp GET verify
     monkeypatch.setenv("WHATSAPP_VERIFY_TOKEN", "verify-tok-123")
     st, body, ctype = webhook_bridge.handle_whatsapp_verify(
         clients,
-        "gehna",
+        "acme",
         {"hub.mode": "subscribe", "hub.verify_token": "verify-tok-123", "hub.challenge": "998877"},
     )
     assert st == 200 and ctype.startswith("text/plain") and body == b"998877"
 
     st_bad, _, _ = webhook_bridge.handle_whatsapp_verify(
         clients,
-        "gehna",
+        "acme",
         {"hub.mode": "subscribe", "hub.verify_token": "wrong", "hub.challenge": "1"},
     )
     assert st_bad == 403
@@ -210,7 +210,7 @@ def test_webhook_bridge_slack_and_whatsapp_signature_verification(tmp_path, monk
     sig = "v0=" + hmac.new(secret.encode("utf-8"), f"v0:{ts}:".encode("utf-8") + raw, hashlib.sha256).hexdigest()
 
     st_unauth, _, _ = webhook_bridge.handle_slack_webhook(
-        clients, "gehna", raw, {"X-Slack-Request-Timestamp": ts, "X-Slack-Signature": "v0=bad"}
+        clients, "acme", raw, {"X-Slack-Request-Timestamp": ts, "X-Slack-Signature": "v0=bad"}
     )
     assert st_unauth == 401
 
@@ -220,7 +220,7 @@ def test_webhook_bridge_slack_and_whatsapp_signature_verification(tmp_path, monk
         lambda con, b, h, sec, appr, tix, root=None: {"ok": True, "status": 200, "message": "Approved T-1."},
     )
     st_ok, body_ok, _ = webhook_bridge.handle_slack_webhook(
-        clients, "gehna", raw, {"X-Slack-Request-Timestamp": ts, "X-Slack-Signature": sig}
+        clients, "acme", raw, {"X-Slack-Request-Timestamp": ts, "X-Slack-Signature": sig}
     )
     assert st_ok == 200 and b"Approved T-1" in body_ok
 
@@ -232,7 +232,7 @@ def test_webhook_bridge_slack_and_whatsapp_signature_verification(tmp_path, monk
     }).encode("utf-8")
     wa_sig = "sha256=" + hmac.new(app_secret.encode("utf-8"), wa_body, hashlib.sha256).hexdigest()
 
-    st_wa_bad, _, _ = webhook_bridge.handle_whatsapp_webhook(clients, "gehna", wa_body, {"X-Hub-Signature-256": "sha256=bad"})
+    st_wa_bad, _, _ = webhook_bridge.handle_whatsapp_webhook(clients, "acme", wa_body, {"X-Hub-Signature-256": "sha256=bad"})
     assert st_wa_bad == 401
 
     monkeypatch.setattr(
@@ -240,7 +240,7 @@ def test_webhook_bridge_slack_and_whatsapp_signature_verification(tmp_path, monk
         "handle_whatsapp",
         lambda con, b, h, sec, appr, tix: {"ok": True, "status": 200, "handled": 1},
     )
-    st_wa_ok, body_wa_ok, _ = webhook_bridge.handle_whatsapp_webhook(clients, "gehna", wa_body, {"X-Hub-Signature-256": wa_sig})
+    st_wa_ok, body_wa_ok, _ = webhook_bridge.handle_whatsapp_webhook(clients, "acme", wa_body, {"X-Hub-Signature-256": wa_sig})
     assert st_wa_ok == 200 and json.loads(body_wa_ok.decode("utf-8"))["handled"] == 1
 
 

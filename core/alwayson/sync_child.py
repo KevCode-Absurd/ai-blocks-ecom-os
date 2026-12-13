@@ -190,6 +190,7 @@ def _job_autosync_run(a: dict):
     today = date.fromisoformat(a["today"]) if a.get("today") else None
     return autosync._run(Path(a["root"]), a["mode"], today=today, runner=None,
                          force_yesterday=bool(a.get("force_yesterday")),
+                         include_live_status=bool(a.get("include_live_status", True)),
                          progress=lambda msg, stage=None: emit({"event": "progress", "msg": msg, "stage": stage}))
 
 

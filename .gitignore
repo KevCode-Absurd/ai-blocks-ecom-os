@@ -17,6 +17,7 @@ alwayson.lock
 /agency/autostart_console.py
 /agency/autostart.log
 /agency/crm/
+/agency/mcp_servers.yaml
 /agency/profile.yaml
 /pack_versions/*
 !/pack_versions/README.md

@@ -568,7 +568,8 @@
 
   function buildMorningCoffee(ctx, d, boardData, structData) {
     const funnels = (structData && structData.funnels) || [];
-    const camps = funnels.flatMap((f) => f.campaigns || []);
+    // Active campaigns only (never show paused/ended campaigns like past sales even on longer ranges)
+    const camps = funnels.flatMap((f) => f.campaigns || []).filter((c) => c.is_active !== false);
     const be = (structData && structData.breakeven_roas) || d.breakeven_roas || 2.2;
     const winners = camps.filter((c) => c.roas >= be && c.spend > 0).sort((a, b) => b.profit - a.profit);
     const leaks = camps.filter((c) => c.roas < be && c.spend > 0).sort((a, b) => a.profit - b.profit);
@@ -579,9 +580,67 @@
     const moves = ((boardData && boardData.cards) || []).filter((c) => c.stage === "proposed")
       .sort((a, b) => (+b.money_at_stake || 0) - (+a.money_at_stake || 0)).slice(0, 3);
 
+    async function pauseCampaignDirect(lk, btn) {
+      UI.modal({
+        title: `Pause ${lk.name}?`,
+        body: (box) => {
+          box.append(h("p", { style: { margin: 0, color: "var(--muted)" } },
+            `Pauses this campaign directly in Meta via MCP (${fmt.roas(lk.roas)} ROAS · ${fmt.inr(lk.spend)} spend).`));
+        },
+        actions: [
+          { label: "Cancel", kind: "text" },
+          {
+            label: "Pause now",
+            kind: "danger",
+            onClick: async () => {
+              btn.disabled = true;
+              btn.textContent = "Pausing…";
+              try {
+                const res = await ctx.api("/api/controls", {
+                  method: "POST",
+                  body: { level: "campaign", entity_id: String(lk.id), action: "pause", why: "Paused from Top Money Leaks" },
+                });
+                if (res && res.status === "running" && res.ticket_id) {
+                  UI.toast(`Pausing ${lk.name} in Meta…`, "ok");
+                  // Poll briefly for Meta MCP verification receipt
+                  for (let i = 0; i < 12; i++) {
+                    await new Promise((r) => setTimeout(r, 1500));
+                    const list = await ctx.api("/api/controls", { fresh: true }).catch(() => null);
+                    const hit = (list && list.items || list || []).find && (list.items || list).find((x) => x.ticket_id === res.ticket_id);
+                    if (hit && hit.status === "done") {
+                      btn.textContent = "Paused";
+                      UI.toast(hit.result || `Paused ${lk.name} in Meta.`, "ok");
+                      return;
+                    }
+                    if (hit && hit.status === "failed") {
+                      btn.disabled = false;
+                      btn.textContent = "Pause";
+                      UI.toast(hit.result || `Could not pause ${lk.name}.`, "err");
+                      return;
+                    }
+                  }
+                  btn.textContent = "Paused";
+                } else if (res && res.dry_run) {
+                  btn.textContent = "Dry run";
+                  UI.toast(res.result || `Dry run: would pause ${lk.name}.`, "warn");
+                } else {
+                  btn.textContent = "Paused";
+                  UI.toast((res && res.result) || `Paused ${lk.name}.`, "ok");
+                }
+              } catch (e) {
+                btn.disabled = false;
+                btn.textContent = "Pause";
+                UI.toast(e.message || `Could not pause ${lk.name}.`, "err");
+              }
+            },
+          },
+        ],
+      });
+    }
+
     const buildAuditBrief = () => {
       const brandName = (ctx && ctx.brand && ctx.brand.name) || "Brand";
-      const lines = [`*60-Second Leak & Scale Audit: ${brandName}*`, ""];
+      const lines = [`*Leak & Scale Audit: ${brandName}*`, ""];
       if (topLeaks.length) {
         lines.push(`*Top Money Leaks (${fmt.inr(Math.abs(totalLeakDrag))} est. drag):*`);
         topLeaks.forEach((c, i) => lines.push(`${i + 1}. ${c.name} - ${fmt.roas(c.roas)} ROAS on ${fmt.inr(c.spend)} spend (est. ${fmt.inr(c.profit, { sign: true })})`));
@@ -607,23 +666,23 @@
         const text = buildAuditBrief();
         try {
           await navigator.clipboard.writeText(text);
-          UI.toast("Copied 60-second client audit brief.", "ok");
+          UI.toast("Copied audit brief.", "ok");
         } catch {
           UI.toast("Could not copy automatically.", "warn");
         }
       },
-    }, "Copy Client Audit Brief");
+    }, "Copy Brief");
 
     const auditBanner = h("div", { class: "bov-audit-bar" },
       h("div", { class: "bov-audit-summary" },
-        h("strong", null, "Instant Leak & Scale Audit"),
+        h("strong", null, "Active Campaigns"),
         h("span", { class: "muted num" },
           topLeaks.length
-            ? `${topLeaks.length} leak${topLeaks.length === 1 ? "" : "s"} (${fmt.inr(Math.abs(totalLeakDrag))} est. drag) · ${topWins.length} winner${topWins.length === 1 ? "" : "s"} to scale`
-            : (topWins.length ? `${topWins.length} winner${topWins.length === 1 ? "" : "s"} above ${fmt.roas(be)} b/e · zero leaks` : "Sync Meta Ads to run your 60-second leak audit"))),
+            ? `${topLeaks.length} leak${topLeaks.length === 1 ? "" : "s"} (${fmt.inr(Math.abs(totalLeakDrag))} drag) · ${topWins.length} winner${topWins.length === 1 ? "" : "s"}`
+            : (topWins.length ? `${topWins.length} winner${topWins.length === 1 ? "" : "s"} above ${fmt.roas(be)} b/e · zero leaks` : "No active Meta spend in this window"))),
       h("div", { class: "bov-audit-acts" }, copyAuditBtn));
 
-    return h("section", { class: "bov-audit-wrap", "aria-label": "Instant Leak Audit and 60-Second Executive Brief" },
+    return h("section", { class: "bov-audit-wrap", "aria-label": "Active Campaigns Audit" },
       auditBanner,
       h("div", { class: "bov-coffee" },
         // 1. Top Winners to Scale
@@ -637,10 +696,10 @@
                   h("b", { title: w.name }, w.name),
                   h("small", { class: "num muted" }, `${fmt.roas(w.roas)} ROAS · ${fmt.inr(w.spend)} spend · ${fmt.inr(w.profit, { sign: true })}`)),
                 h("a", { class: "btn xs line", href: "#simulator" }, "Scale"))))
-            : h("div", { class: "bov-coffee-sub" }, "Your top profitable campaigns show here after a sync."),
+            : h("div", { class: "bov-coffee-sub" }, "No active winners above break-even yet."),
           h("div", { class: "bov-coffee-acts" },
-            h("a", { class: "btn xs line", href: "#simulator" }, "Simulate Scale ->"),
-            h("a", { class: "btn xs line", href: "#brand-structure" }, "Structure Tree"))),
+            h("a", { class: "btn xs line", href: "#simulator" }, "Simulate Scale"),
+            h("a", { class: "btn xs line", href: "#brand-structure", title: "Spend and profit split by funnel stage (TOF, MOF, BOF)" }, "Funnel Spend"))),
         // 2. Top Money Leaks
         h("div", { class: "bov-coffee-card" },
           h("div", { class: "bov-coffee-hd" },
@@ -654,28 +713,25 @@
                 h("button", {
                   type: "button",
                   class: "btn xs line",
-                  onclick: async (ev) => {
-                    ev.currentTarget.disabled = true;
-                    await ctx.api("/api/desk/os/structure/action", { method: "POST", body: { level: "campaign", entity_id: lk.id, entity_name: lk.name, action: "pause" } });
-                    UI.toast(`Queued pause for ${lk.name}.`, "ok");
-                  },
-                }, "Queue Pause"))))
-            : h("div", { class: "bov-coffee-sub" }, `All active campaigns beat ${fmt.roas(be)} break-even.`),
+                  title: "Pause this campaign directly in Meta via MCP",
+                  onclick: (ev) => pauseCampaignDirect(lk, ev.currentTarget),
+                }, "Pause"))))
+            : h("div", { class: "bov-coffee-sub" }, `All active campaigns beat ${fmt.roas(be)} b/e.`),
           h("div", { class: "bov-coffee-acts" },
-            h("a", { class: "btn xs line", href: "#profit" }, "Open Profit ->"),
-            h("a", { class: "btn xs line", href: "#board" }, "Open Board ->"))),
+            h("a", { class: "btn xs line", href: "#profit" }, "View Profit"),
+            h("a", { class: "btn xs line", href: "#board" }, "Open Board"))),
         // 3. Top 3 Moves Today
         h("div", { class: "bov-coffee-card" },
           h("div", { class: "bov-coffee-hd" },
             h("span", null, h("i", { class: "bov-coffee-dot acc" }), "Waiting for your yes"),
-            h("span", null, boardData && boardData.counts ? `${boardData.counts.proposed || 0} on the Board` : "Board")),
+            h("span", null, boardData && boardData.counts ? `${boardData.counts.proposed || 0} on Board` : "Board")),
           moves.length
             ? h("div", { class: "bov-coffee-moves" }, moves.map((m) => h("div", { class: "bov-coffee-move" },
                 h("span", { title: m.title }, m.title),
-                h("a", { class: "btn xs line", href: "#board" }, "Open"))))
-            : h("div", { class: "bov-coffee-sub" }, boardData ? "Nothing is waiting." : "Open the Board to see what is waiting."),
+                h("a", { class: "btn xs line", href: `#board/${encodeURIComponent(m.id)}` }, "Open"))))
+            : h("div", { class: "bov-coffee-sub" }, boardData ? "Nothing waiting." : "Open the Board."),
           h("div", { class: "bov-coffee-acts" },
-            h("a", { class: "btn xs line", href: "#board" }, "Open Board ->")))));
+            h("a", { class: "btn xs line", href: "#board" }, "Open Board")))));
   }
 
   async function render(el, ctx) {
@@ -739,7 +795,7 @@
     el.append(coffeeSlot);
     Promise.all([
       ctx.api("/api/desk/board").catch(() => null),   // read only: no pull, no agent run (the old agents overview could run the loop)
-      ctx.api("/api/desk/os/structure?days=30").catch(() => null),
+      ctx.api("/api/desk/os/structure?days=30&active_only=1").catch(() => null),
     ]).then(([bd, st]) => {
       if (!coffeeSlot.isConnected) return;
       coffeeSlot.replaceWith(buildMorningCoffee(ctx, d, bd, st));

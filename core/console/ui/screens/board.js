@@ -78,8 +78,37 @@
   /** which columns a person may move this card to (the server checks again) */
   function allowed(c) {
     if (isMeta(c)) return c.stage === "proposed" ? ["approved", "rejected"] : [];
-    return { proposed: ["approved", "rejected"], approved: ["proposed", "rejected"], executing: ["done", "approved"],
+    return { proposed: ["approved", "rejected"], approved: ["proposed", "rejected"], executing: ["done", "approved", "proposed"],
       done: [], rejected: ["proposed"] }[c.stage] || [];
+  }
+
+  /** primary desk link for a card (Launch Studio first for launch blueprints) */
+  function primaryLink(c) {
+    const ls = Array.isArray(c && c.links) ? c.links.filter((l) => l && l.href) : [];
+    if (c && c.kind === "launch_blueprint") {
+      return ls.find((l) => l.href === "#launch") || { label: "Launch Studio", href: "#launch" };
+    }
+    return ls.find((l) => l.href && l.href !== "#board") || null;
+  }
+
+  /** open a card's linked desk, seeding Launch Studio with the blueprint when applicable */
+  function openDeskLink(c, link) {
+    if (!link || !link.href) return;
+    if (link.href === "#launch" && c) {
+      const p = c.payload || {};
+      const bp = {
+        title: c.title || "Launch blueprint",
+        prompt: [c.title, c.why, p.audience ? `Audience: ${p.audience}` : "", p.placements ? `Placements: ${p.placements}` : "", p.creative_spec ? `Creative: ${p.creative_spec}` : ""].filter(Boolean).join(" · "),
+        campaign: {
+          name: p.campaign_name || c.title || "New campaign",
+          stage: p.funnel_stage || p.stage || (/bof|retarget/i.test(c.title || "") ? "BOF" : /mof|warm/i.test(c.title || "") ? "MOF" : "TOF"),
+          ...(p.daily_budget ? { daily_budget: +p.daily_budget } : {}),
+        },
+        adsets: p.adsets || (p.audience ? [{ name: p.audience, ...(p.daily_budget ? { daily_budget: +p.daily_budget } : {}) }] : []),
+      };
+      try { sessionStorage.setItem("aib-launch-blueprint", JSON.stringify(bp)); } catch (e) { /* private */ }
+    }
+    location.hash = link.href;
   }
 
   async function move(c, to, { note = "", edit = null } = {}) {
@@ -175,10 +204,30 @@
     const m = money(c);
     const p = c.payload || {};
     const busy = S.busy.has(c.id);
+    const can = allowed(c);
+    const viewLink = primaryLink(c);
+    const canCancel = (c.stage === "approved" || c.stage === "executing") && can.includes("proposed");
+    const quickActs = (viewLink || canCancel)
+      ? h("div", { class: "bd-c-acts" },
+          viewLink ? h("button", {
+            type: "button",
+            class: "btn xs line",
+            title: `Open in ${viewLink.label}`,
+            onpointerdown: (e) => e.stopPropagation(),
+            onclick: (e) => { e.stopPropagation(); openDeskLink(c, viewLink); },
+          }, "View") : null,
+          canCancel ? h("button", {
+            type: "button",
+            class: "btn xs line",
+            title: "Move back to Proposed",
+            onpointerdown: (e) => e.stopPropagation(),
+            onclick: (e) => { e.stopPropagation(); move(c, "proposed", { note: "cancelled back to proposed" }); },
+          }, "Cancel") : null)
+      : null;
     const el = h("article", {
       class: ["bd-card", busy && "busy", p.blocked && "blocked", c.error && "err"], tabindex: "0", role: "button",
       "aria-roledescription": "card", "data-id": c.id,
-      "aria-label": `${kindLabel(c)} from ${agentName(c.agent)}: ${c.title}. ${c.stage}.` + (allowed(c).length ? " A approve, R reject, arrows move." : ""),
+      "aria-label": `${kindLabel(c)} from ${agentName(c.agent)}: ${c.title}. ${c.stage}.` + (can.length ? " A approve, R reject, arrows move." : ""),
     },
     h("div", { class: "bd-c-top" },
       h("span", { class: "bd-kind" }, kindLabel(c)),
@@ -194,7 +243,8 @@
       (c.comments || []).length ? h("span", { class: "bd-com", title: "Comments" }, "💬 " + c.comments.length) : null),
     c.stage === "proposed" && c.auto_wait && S.data.level !== "manual" ? tipped(h("p", { class: "bd-wait" }, "Waits for you"), c.auto_wait) : null,
     c.stage !== "proposed" && c.result && c.result.text ? tipped(h("p", { class: ["bd-res", c.error && "err"] }, clip(c.result.text)), c.result.text) : null,
-    c.stage === "rejected" && c.rejection && c.rejection.reason ? tipped(h("p", { class: "bd-res" }, "Why: " + clip(c.rejection.reason, 50)), c.rejection.reason) : null);
+    c.stage === "rejected" && c.rejection && c.rejection.reason ? tipped(h("p", { class: "bd-res" }, "Why: " + clip(c.rejection.reason, 50)), c.rejection.reason) : null,
+    quickActs);
     el.addEventListener("click", (e) => { if (S.drag && S.drag.moved) return; openCard(c.id); e.preventDefault(); });
     el.addEventListener("keydown", (e) => onKey(e, c));
     el.addEventListener("pointerdown", (e) => startDrag(e, c, el));
@@ -304,9 +354,9 @@
       const a = (r.tick && r.tick.level && r.tick.level.approved) || [];
       return a.length ? `${a.length} approved by the orchestrator.` : "Up to date.";
     }));
-    const mode = d.mode ? h("span", { class: "bd-mode", title: "Ads Manager mode: what an approved Meta change does" },
-      d.mode.dry_run ? "Dry run: nothing is sent to Meta" : d.mode.mode === "draft" ? "Draft mode" : "Live: publish") : null;
-    const last = d.last_tick && d.last_tick.at ? h("span", { class: "bd-muted" }, "Orchestrator ran " + when(d.last_tick.at)) : null;
+    const mode = d.mode ? h("span", { class: "bd-mode", title: "Ads Manager mode" },
+      d.mode.dry_run ? "Dry run" : d.mode.mode === "draft" ? "Draft mode" : "Live") : null;
+    const last = d.last_tick && d.last_tick.at ? h("span", { class: "bd-muted" }, "Checked " + when(d.last_tick.at)) : null;
     return h("div", { class: "bd-bar" },
       h("div", { class: "bd-lv" }, h("span", { class: "bd-lbl" }, "Level"), lv.el, h("span", { class: "bd-says" }, says)),
       h("div", { class: "bd-tools" },
@@ -338,8 +388,8 @@
       return K.nextStep({
         kicker: `${waiting.length} waiting for your yes`,
         title: top.title,
-        hint: m ? `Highest impact move on your board (${m.text}). Review the numbers and approve or reject in one click.` : "Review the top agent proposal and approve or reject in one click.",
-        action: { label: "Review top move", onClick: () => openCard(top.id) },
+        hint: m ? `Top move (${m.text}). Review and decide.` : "Top pending proposal.",
+        action: { label: "Review", onClick: () => openCard(top.id) },
       });
     }
     return K.nextStep({
@@ -498,8 +548,17 @@
             rj.status === "done" ? h("p", { class: "bd-muted" }, `Kept as ${rj.scope === "general" ? "a rule for every proposal" : "a note on " + (rj.entity || "this case")}: ${rj.rule} (${rj.via === "keywords" ? "sorted by keywords" : "sorted by Claude Haiku"})`)
               : rj.status === "pending" ? h("p", { class: "bd-muted" }, "Being sorted into the agent's memory…") : null));
         }
-        if ((c.links || []).length) {
-          box.append(sect("Open", h("div", { class: "bd-links" }, c.links.map((l) => h("a", { class: "btn line sm", href: l.href }, l.label)))));
+        const cardLinks = (c.links || []).slice();
+        if (c.kind === "launch_blueprint" && !cardLinks.some((l) => l && l.href === "#launch")) {
+          cardLinks.unshift({ label: "Launch Studio", href: "#launch" });
+        }
+        if (cardLinks.length) {
+          box.append(sect("View", h("div", { class: "bd-links" }, cardLinks.map((l) =>
+            h("button", {
+              type: "button",
+              class: "btn line sm",
+              onclick: () => { document.querySelector(".drawer .dr-x")?.click(); openDeskLink(c, l); },
+            }, l.href === "#launch" ? "View in Launch Studio" : l.label)))));
         }
         box.append(actionsBlock(c));
         box.append(commentsBlock(c));
@@ -542,7 +601,7 @@
       btns.append(b);
     }
     if (can.includes("done")) btns.append(h("button", { type: "button", class: "btn primary sm", onclick: async () => { close(); await move(c, "done", { note: "marked done" }); } }, "Mark done"));
-    if (can.includes("proposed")) btns.append(h("button", { type: "button", class: "btn line sm", onclick: async () => { close(); await move(c, "proposed", { note: "back to proposed" }); } }, "Back to proposed"));
+    if (can.includes("proposed")) btns.append(h("button", { type: "button", class: "btn line sm", onclick: async () => { close(); await move(c, "proposed", { note: "back to proposed" }); } }, c.stage === "rejected" ? "Back to proposed" : "Cancel to proposed"));
     if (can.includes("rejected")) {
       const ta = h("textarea", { class: "bd-ta", rows: 2, maxlength: 1500, placeholder: "Why not? One line: the agent learns from it.", "aria-label": "Reason for rejecting" });
       const rb = h("button", { type: "button", class: "btn danger sm" }, "Reject");

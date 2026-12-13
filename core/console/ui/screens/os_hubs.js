@@ -31,11 +31,42 @@
       draw();
     }
 
-    async function queueAction(level, id, name, action, ev) {
+    async function runAction(level, id, name, action, ev) {
       if (ev) ev.stopPropagation();
+      const btn = ev && ev.currentTarget;
       if (action === "clone") {
         location.hash = "#simulator";
-        toast(`Opened Simulator to clone winning DNA from ${name}.`, "ok");
+        toast(`Opened Simulator for ${name}.`, "ok");
+        return;
+      }
+      if (action === "pause") {
+        UI.modal({
+          title: `Pause ${name}?`,
+          body: (box) => {
+            box.append(h("p", { style: { margin: 0, color: "var(--muted)" } }, `Pauses this ${level} directly in Meta via MCP.`));
+          },
+          actions: [
+            { label: "Cancel", kind: "text" },
+            {
+              label: "Pause now",
+              kind: "danger",
+              onClick: async () => {
+                if (btn) { btn.disabled = true; btn.textContent = "Pausing…"; }
+                try {
+                  const res = await api("/api/controls", {
+                    method: "POST",
+                    body: { level, entity_id: String(id), action: "pause", why: "Paused from Funnel Spend" },
+                  });
+                  if (btn) btn.textContent = res && res.dry_run ? "Dry run" : "Paused";
+                  toast((res && res.result) || `Paused ${name}.`, res && res.dry_run ? "warn" : "ok");
+                } catch (e) {
+                  if (btn) { btn.disabled = false; btn.textContent = "Pause"; }
+                  toast(e.message, "err");
+                }
+              },
+            },
+          ],
+        });
         return;
       }
       try {
@@ -71,7 +102,7 @@
             class: ["btn", "sm", ST.days === n ? "primary" : "line"],
             onclick: () => { ST.days = n; load(); },
           }, `${n}d`)),
-          h("a", { class: "btn sm line", href: "#simulator" }, "Vector DNA →")));
+          h("a", { class: "btn sm line", href: "#simulator" }, "Simulate Scale")));
 
       const kpis = h("div", { class: "osh-kpis" },
         h("div", { class: "osh-kpi" }, h("span", null, "Tracked Ad Spend"), h("b", { class: "num" }, fmt.inr(d.total_spend)), h("small", null, `${d.days}d window`)),
@@ -130,16 +161,18 @@
                   h("span", { class: "osh-chev" }, c.adsets && c.adsets.length ? (cOpen ? "▾" : "▸") : "·"),
                   dot(c.health),
                   h("span", { class: "osh-node-name", title: c.name }, c.name),
-                  h("span", { class: "osh-tag" }, "Campaign")),
+                  h("span", { class: "osh-tag" }, c.is_active === false ? "Paused" : "Active")),
                 h("div", { class: "osh-node-meta num" },
                   bar(c.spend_share, c.health),
                   h("span", null, fmt.inr(c.spend)),
                   h("b", { class: c.roas >= d.breakeven_roas ? "up" : "neg" }, fmt.roas(c.roas)),
                   h("span", { class: c.profit >= 0 ? "up" : "neg" }, fmt.inr(c.profit, { sign: true })),
                   h("div", { class: "osh-acts" },
-                    c.health === "broken"
-                      ? h("button", { type: "button", class: "btn xs line", onclick: (e) => queueAction("campaign", c.id, c.name, "pause", e) }, "Queue Pause")
-                      : h("button", { type: "button", class: "btn xs line", onclick: (e) => queueAction("campaign", c.id, c.name, "scale", e) }, "Scale +20%")))));
+                    c.is_active === false
+                      ? null
+                      : c.health === "broken"
+                        ? h("button", { type: "button", class: "btn xs line", onclick: (e) => runAction("campaign", c.id, c.name, "pause", e) }, "Pause")
+                        : h("button", { type: "button", class: "btn xs line", onclick: (e) => runAction("campaign", c.id, c.name, "scale", e) }, "Scale +20%")))));
 
               if (cOpen && c.adsets) {
                 for (const as of c.adsets) {
@@ -170,9 +203,11 @@
                           h("span", null, fmt.inr(ad.spend)),
                           h("b", { class: ad.roas >= d.breakeven_roas ? "up" : "neg" }, fmt.roas(ad.roas)),
                           h("div", { class: "osh-acts" },
-                            ad.health === "ok"
-                              ? h("button", { type: "button", class: "btn xs line", onclick: (e) => queueAction("ad", ad.id, ad.name, "clone", e) }, "Clone DNA")
-                              : h("button", { type: "button", class: "btn xs line", onclick: (e) => queueAction("ad", ad.id, ad.name, "pause", e) }, "Queue Pause")))));
+                            ad.is_active === false
+                              ? h("span", { class: "osh-tag" }, "Paused")
+                              : ad.health === "ok"
+                                ? h("button", { type: "button", class: "btn xs line", onclick: (e) => runAction("ad", ad.id, ad.name, "clone", e) }, "Clone")
+                                : h("button", { type: "button", class: "btn xs line", onclick: (e) => runAction("ad", ad.id, ad.name, "pause", e) }, "Pause")))));
                     }
                   }
                 }
@@ -185,7 +220,7 @@
 
       const treeCard = h("div", { class: "osh-card" },
         h("div", { class: "osh-card-h" },
-          h("h3", null, "Campaign structure", K.help("Funnel, campaign, ad set and ad. Click a row to open it. Actions wait for your approval."))),
+          h("h3", null, "Funnel spend", K.help("Spend and profit by funnel stage, campaign, ad set, and ad."))),
         tree);
 
       // one main thing: the tree leads; the format breakdown sits behind a button
@@ -586,11 +621,13 @@
         btn.textContent = "Opening...";
         try {
           await ensureSwitched();
+          const isLocal = /^(127\.0\.0\.1|localhost|\[?::1\]?)$/i.test(location.hostname || "");
+          const openInSystemBrowser = Boolean(window.pywebview) && isLocal;
           const res = await api("/api/desk/mcp/connect", {
             method: "POST",
             body: {
               server: srv.id,
-              open_browser: false,
+              open_browser: openInSystemBrowser,
               allow_writes: srv.allow_writes,
               scope: "brand",
               origin: location.origin,
@@ -598,9 +635,9 @@
           });
           if (res.error) throw new Error(res.error);
           if (res.authorize_url) {
-            window.open(res.authorize_url, "_blank", "noopener,noreferrer");
+            if (!openInSystemBrowser) window.open(res.authorize_url, "_blank", "noopener,noreferrer");
             btn.textContent = "Waiting for sign-in...";
-            toast(`Finish signing in to ${srv.label} in the new tab.`);
+            toast(`Finish signing in to ${srv.label} in your browser.`);
             let tries = 0;
             const t = setInterval(async () => {
               tries += 1;

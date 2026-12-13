@@ -68,6 +68,25 @@ def test_reconcile_failure_cooldown(monkeypatch, tmp_path: Path):
     due, phase = sync_desk.reconcile_needed(tmp_path, now=datetime(2026, 12, 1, 8, 35))
     assert (due, phase) == (True, "missing_yesterday")
 
+    # Even if last_status was 'ok' (e.g. Meta fresh while store lags), still respect 30-min cooldown (prevents 1-min storm)
+    sync_desk._save_reconcile_state(tmp_path, {
+        "last_attempt_at": "2026-12-01T08:00:00",
+        "last_status": "ok",
+    })
+    due, _ = sync_desk.reconcile_needed(tmp_path, now=datetime(2026, 12, 1, 8, 5))
+    assert due is False
+
+    # Fatal auth / weekly-limit errors back off for 4 hours (14400s) instead of spamming every 30 min
+    sync_desk._save_reconcile_state(tmp_path, {
+        "last_attempt_at": "2026-12-01T08:00:00",
+        "last_status": "failed",
+        "last_error": "claude reported an error: Failed to authenticate: OAuth session expired and could not be refreshed",
+    })
+    due, _ = sync_desk.reconcile_needed(tmp_path, now=datetime(2026, 12, 1, 10, 0))
+    assert due is False
+    due, phase = sync_desk.reconcile_needed(tmp_path, now=datetime(2026, 12, 1, 12, 5))
+    assert (due, phase) == (True, "missing_yesterday")
+
 
 def test_core_daily_items_excludes_heavy_media_batches():
     assert "account_daily" in controls.CORE_DAILY_ITEMS

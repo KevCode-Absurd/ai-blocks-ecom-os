@@ -159,18 +159,26 @@ _LOGIN_LOCK = threading.Lock()
 
 
 def pull(cfg: dict, keys: dict, start: date, end: date, client=None, root: Path | None = None,
-         workers: int = WORKERS) -> dict:
-    """Run the cards for every day in [start, end], several at once. Returns the same shape --from-json reads."""
+         workers: int = WORKERS, skip_sku_for_day: date | None = None) -> dict:
+    """Run the cards for every day in [start, end], several at once. Returns the same shape --from-json reads.
+    When `skip_sku_for_day` is given (e.g. today during a quick refresh), skips heavy SKU-line and refund cards for
+    that partial day so today's revenue + orders return in ~2 cards instead of 5."""
     c = client or _client(cfg, keys, root)
     if c is None:
         raise PermissionError("no Metabase sign-in in this brand's .env (METABASE_API_KEY, METABASE_SESSION, "
                               "or METABASE_USERNAME + METABASE_PASSWORD)")
     cards, custom = cfg["cards"], cfg.get("custom_label", "Custom Made")
+    skip_day = skip_sku_for_day.isoformat() if skip_sku_for_day else None
     days = [(start + timedelta(days=i)).isoformat() for i in range((end - start).days + 1)]
-    jobs = [(day, role, dc, card) for day in days
-            for role, pairs in (("sales_by_type", [cards["sales_by_type"]]), ("orders_by_payment", [cards["orders_by_payment"]]),
-                                ("refunds", [cards["refunds"]]), ("sku_lines", cards.get("sku_lines", [])))
-            for dc, card in pairs]
+    jobs = []
+    for day in days:
+        role_pairs = [("sales_by_type", [cards["sales_by_type"]]), ("orders_by_payment", [cards["orders_by_payment"]])]
+        if day != skip_day:
+            role_pairs.append(("refunds", [cards["refunds"]]))
+            role_pairs.append(("sku_lines", cards.get("sku_lines", [])))
+        for role, pairs in role_pairs:
+            for dc, card in pairs:
+                jobs.append((day, role, dc, card))
     try:
         with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
             rows = list(ex.map(lambda j: _run(c, cfg, j[2], j[3], j[0]), jobs))
@@ -183,7 +191,8 @@ def pull(cfg: dict, keys: dict, start: date, end: date, client=None, root: Path 
     daily, lines = [], []
     for day in days:
         g = got.get(day, {})
-        st, ref = g["sales_by_type"][0], g["refunds"][0]
+        st = g["sales_by_type"][0]
+        ref = (g.get("refunds") or [[]])[0]
         pay = {r[0]: r[1] for r in g["orders_by_payment"][0]}
         daily.append([day, sum(r[1] or 0 for r in st), sum(pay.values()), sum(r[1] or 0 for r in st if r[0] == custom),
                       (ref[0][0] if ref and ref[0] else 0) or 0, pay, sum(r[3] or 0 for r in st)])

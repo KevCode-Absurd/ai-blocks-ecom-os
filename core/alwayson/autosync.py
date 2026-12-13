@@ -54,7 +54,9 @@ _GUARD = threading.Lock()
 _TIER2_LOCK = threading.Lock()
 _TIER2_STATE: dict[str, dict] = {}
 _FATAL_PULL_RE = re.compile(
-    r"weekly limit|rate limit|credit balance|not logged in|unauthorized|invalid_token|\b401\b|\b403\b|claude_not_found|refused",
+    r"weekly limit|usage limit|limit .{0,20}resets|rate limit|credit balance|not logged in|"
+    r"failed to authenticate|oauth session expired|session expired|unauthorized|invalid_token|"
+    r"\b401\b|\b403\b|claude_not_found|refused",
     re.I,
 )
 
@@ -560,7 +562,7 @@ def _sources(root: Path, mode: str, r: dict, today: date, include_y: bool, meta_
 
 # ------------------------------------------------------------------ the engine
 def run(root: Path, mode: str = "quick", *, progress=None, today: date | None = None, runner=None,
-        force_yesterday: bool = False) -> dict:
+        force_yesterday: bool = False, include_live_status: bool = True) -> dict:
     """One hands-free pull (quick | nightly | resync). Waits for (and returns) a pull of the same brand already running
     in this process; returns at once with state "busy" when another process holds the brand's pull."""
     root = Path(root).resolve()
@@ -585,9 +587,11 @@ def run(root: Path, mode: str = "quick", *, progress=None, today: date | None = 
         try:
             from core.alwayson import sync_child
             if runner is None and sync_child.use_child():
-                r = _run_in_child(root, mode, progress=progress, today=today, force_yesterday=force_yesterday)
+                r = _run_in_child(root, mode, progress=progress, today=today, force_yesterday=force_yesterday,
+                                  include_live_status=include_live_status)
             else:
-                r = _run(root, mode, progress=progress, today=today, runner=runner, force_yesterday=force_yesterday)
+                r = _run(root, mode, progress=progress, today=today, runner=runner, force_yesterday=force_yesterday,
+                         include_live_status=include_live_status)
         finally:
             _drop_lock(root)
         box["result"] = r
@@ -596,7 +600,8 @@ def run(root: Path, mode: str = "quick", *, progress=None, today: date | None = 
         box["done"].set()
 
 
-def _run_in_child(root: Path, mode: str, *, progress, today: date | None, force_yesterday: bool) -> dict:
+def _run_in_child(root: Path, mode: str, *, progress, today: date | None, force_yesterday: bool,
+                  include_live_status: bool = True) -> dict:
     """_run in a short-lived child process (core/alwayson/sync_child.py): the same steps, files and answer, and its
     memory goes back to Windows when it ends. This process keeps the lock, the progress messages, the cache clears
     and the Tier-2 thread."""
@@ -622,20 +627,27 @@ def _run_in_child(root: Path, mode: str, *, progress, today: date | None, force_
             box["tier2"] = schedule_tier2(root, **kw)
 
     r = sync_child.call("autosync_run", {"root": str(root), "mode": mode, "today": today.isoformat() if today else None,
-                                         "force_yesterday": force_yesterday}, on_event=on_event)
+                                         "force_yesterday": force_yesterday, "include_live_status": include_live_status},
+                        on_event=on_event)
     if "tier2" in box:
         r["tier2"] = box["tier2"]
     return r
 
 
-def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_yesterday: bool) -> dict:
+def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_yesterday: bool,
+         include_live_status: bool = True) -> dict:
     from core.act import mcp_runner
     from core.connect import connections, meta_mcp, sync as S
     from core.console import live_today
     today = today or date.today()
     y = today - timedelta(days=1)
-    from core.connect import meta_api_runner
-    api_run = None if runner is not None else meta_api_runner.for_brand(root)
+    from core.connect import mcp_client, meta_api_runner
+    api_run = None
+    if runner is None:
+        api_run = meta_api_runner.for_brand(root)
+        # Zero-cost fallback priority: Direct Meta MCP ($0) -> Read-only Graph API token ($0) -> Claude CLI
+        if api_run is None and not mcp_client.is_ready(root, "meta"):
+            api_run = meta_api_runner.fallback_for_brand(root)
     run_ = runner or api_run or mcp_runner
     T: dict = {}
     t_all = time.perf_counter()
@@ -696,15 +708,21 @@ def _run(root: Path, mode: str, *, progress, today: date | None, runner, force_y
         claude = bool(run_.can_run(root))
     else:
         claude = bool(run_.find_claude()) if hasattr(run_, "find_claude") else True
-    by_api = route in ("api", "token")
-    if by_api and runner is None and api_run is None:
+    by_api = route in ("api", "token") or api_run is not None
+    if route in ("api", "token") and runner is None and api_run is None:
         pull = {"route": "api", "skipped": "no META_ACCESS_TOKEN in this brand's .env (Settings > Sources > Meta ads)"}
     elif acct and (claude or by_api):
         t0 = time.perf_counter()
+        # Token & speed minimization:
+        # - On Claude CLI fallback (`uses_model`), quick pulls stay lean (account + campaign KPIs only).
+        # - On Overview refresh (`include_live_status=False`), even $0 routes skip ad_daily + live_status (~2x faster).
+        lean_quick = is_tier1_quick and ((runner is None and uses_model(run_, root)) or not include_live_status)
+        eff_ad_rows = "none" if lean_quick else ad_rows
         wplan = meta_mcp.window_plan(
             root, acct, today, yesterday=include_y, recheck_days=RECHECK_DAYS if recheck else 0,
-            extras=extras, ad_rows=ad_rows,
+            extras=extras, ad_rows=eff_ad_rows,
             max_days=2 if is_tier1_quick else None, include_structure=not is_tier1_quick,
+            include_live_status=not lean_quick,
         )
         plan_p = root / "outputs" / "sync" / "meta_window_plan.json"
         plan_p.parent.mkdir(parents=True, exist_ok=True)
@@ -919,9 +937,9 @@ def _store_quiet(root: Path, ys: str, store_to: str | None) -> bool:
 
 
 # ------------------------------------------------------------------ the public runs (the worker calls these)
-def quick(root: Path, progress=None, force_yesterday: bool = False) -> dict:
+def quick(root: Path, progress=None, force_yesterday: bool = False, include_live_status: bool = True) -> dict:
     """Today so far, and yesterday while it is not final; written over in place."""
-    return run(root, "quick", progress=progress, force_yesterday=force_yesterday)
+    return run(root, "quick", progress=progress, force_yesterday=force_yesterday, include_live_status=include_live_status)
 
 
 def nightly(root: Path, progress=None) -> dict:
