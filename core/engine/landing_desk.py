@@ -381,6 +381,9 @@ def _scan_html_bloat(html_text: str, shopify_script_tags: list[dict] | None = No
                     "shopify_script_tag_match": True,
                 })
 
+    # Also detect third-party scripts (analytics, pixels, checkout, chat, external CDNs) beyond Shopify apps
+    extra_scripts = shopify_script_tags if False else []  # placeholder kept for clarity
+
     # Images: non-WebP/AVIF & un-lazy below the fold
     non_webp_images: list[dict] = []
     unlazy_images: list[dict] = []
@@ -553,6 +556,370 @@ def _parse_lighthouse_payload(raw_dict: dict, source: str = "lighthouse", target
     }
 
 
+def _lh_metric_score(val: float | None, p10: float, median: float) -> float | None:
+    """Approximate Lighthouse v10 log-normal curve score (0..1) using math.erf."""
+    if val is None or val < 0:
+        return None
+    if val <= 0:
+        return 1.0
+    import math
+    if p10 <= 0 or median <= p10:
+        return 1.0 if val <= p10 else 0.0
+    # Standard Lighthouse log-normal parameter derivation (p10 -> 0.9, median -> 0.5)
+    loc = math.log(median)
+    shape = abs(math.log(p10) - loc) / (math.sqrt(2.0) * 0.9061938024368232)
+    if shape <= 1e-9:
+        return 1.0 if val <= median else 0.0
+    z = (math.log(val) - loc) / (shape * math.sqrt(2.0))
+    return max(0.0, min(1.0, 0.5 * math.erfc(z)))
+
+
+def _find_local_chromium() -> str | None:
+    """Locate an installed Chromium-based browser (Chrome, Edge, Chromium) for local headless Web Vitals measurement."""
+    import shutil
+    candidates = [
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        shutil.which("chrome"),
+        shutil.which("google-chrome"),
+        shutil.which("chromium"),
+        shutil.which("msedge"),
+    ]
+    for p in candidates:
+        if p and os.path.isfile(p):
+            return p
+    return None
+
+
+def _cdp_ws_connect(ws_url: str, timeout: float = 15.0):
+    """Minimal RFC 6455 text WebSocket client over stdlib socket for localhost CDP only."""
+    import socket
+    import struct
+    u = urllib.parse.urlsplit(ws_url)
+    host = u.hostname or "127.0.0.1"
+    port = u.port or 80
+    path = u.path + (f"?{u.query}" if u.query else "")
+    sock = socket.create_connection((host, port), timeout=timeout)
+    sock.settimeout(timeout)
+    key = base64.b64encode(os.urandom(16)).decode("ascii")
+    req = (
+        f"GET {path} HTTP/1.1\r\n"
+        f"Host: {host}:{port}\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        f"Sec-WebSocket-Key: {key}\r\n"
+        "Sec-WebSocket-Version: 13\r\n\r\n"
+    )
+    sock.sendall(req.encode("ascii"))
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        chunk = sock.recv(4096)
+        if not chunk:
+            sock.close()
+            raise RuntimeError("CDP WebSocket handshake closed")
+        buf += chunk
+    head, rest = buf.split(b"\r\n\r\n", 1)
+    if b" 101 " not in head.split(b"\r\n", 1)[0]:
+        sock.close()
+        raise RuntimeError("CDP WebSocket upgrade rejected")
+    state = {"buf": rest}
+
+    def _read_exact(n: int) -> bytes:
+        while len(state["buf"]) < n:
+            chunk = sock.recv(65536)
+            if not chunk:
+                raise EOFError("CDP socket closed")
+            state["buf"] += chunk
+        out = state["buf"][:n]
+        state["buf"] = state["buf"][n:]
+        return out
+
+    def send_text(text: str) -> None:
+        data = text.encode("utf-8")
+        ln = len(data)
+        hdr = bytearray([0x81])
+        if ln < 126:
+            hdr.append(0x80 | ln)
+        elif ln < 65536:
+            hdr.append(0x80 | 126)
+            hdr.extend(struct.pack("!H", ln))
+        else:
+            hdr.append(0x80 | 127)
+            hdr.extend(struct.pack("!Q", ln))
+        mask = os.urandom(4)
+        hdr.extend(mask)
+        masked = bytes(b ^ mask[i & 3] for i, b in enumerate(data))
+        sock.sendall(bytes(hdr) + masked)
+
+    def recv_text() -> str:
+        chunks: list[bytes] = []
+        while True:
+            b1, b2 = _read_exact(2)
+            fin = bool(b1 & 0x80)
+            opcode = b1 & 0x0F
+            ln = b2 & 0x7F
+            if ln == 126:
+                ln = struct.unpack("!H", _read_exact(2))[0]
+            elif ln == 127:
+                ln = struct.unpack("!Q", _read_exact(8))[0]
+            mask = _read_exact(4) if (b2 & 0x80) else None
+            payload = _read_exact(ln)
+            if mask:
+                payload = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+            if opcode == 0x8:
+                raise EOFError("CDP closed")
+            if opcode == 0x9:
+                sock.sendall(bytes([0x8A, 0x80, 0, 0, 0, 0]))
+                continue
+            if opcode in (0x0, 0x1):
+                chunks.append(payload)
+                if fin:
+                    return b"".join(chunks).decode("utf-8", errors="replace")
+
+    return sock, send_text, recv_text
+
+
+def _measure_local_chromium(target_url: str, strategy: str = "mobile", timeout: float = 18.0) -> dict | None:
+    """Measure real Core Web Vitals (TTFB, FCP, LCP, CLS, TBT) and runtime 3rd-party scripts via headless Chrome/Edge."""
+    chrome = _find_local_chromium()
+    if not chrome:
+        return None
+    import shutil
+    import socket
+    import subprocess
+    import tempfile
+    import time
+
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    ud = tempfile.mkdtemp(prefix="aib-speed-")
+    flags = 0x08000000 if os.name == "nt" else 0
+    proc = subprocess.Popen(
+        [
+            chrome, "--headless=new", "--disable-gpu", "--no-sandbox", "--disable-extensions",
+            "--disable-background-networking", f"--remote-debugging-port={port}",
+            f"--user-data-dir={ud}", "about:blank",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=flags,
+    )
+    sock = None
+    try:
+        ws_url = None
+        for _ in range(45):
+            try:
+                tabs = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=1).read())
+                tab = next((x for x in tabs if x.get("type") == "page" and x.get("webSocketDebuggerUrl")), None)
+                if tab:
+                    ws_url = tab["webSocketDebuggerUrl"]
+                    break
+            except Exception:
+                time.sleep(0.15)
+        if not ws_url:
+            return None
+
+        sock, send_text, recv_text = _cdp_ws_connect(ws_url, timeout=timeout)
+        cid = [0]
+
+        def call(method: str, params: dict | None = None, wait_event: str | None = None, wait_timeout: float | None = None):
+            cid[0] += 1
+            my_id = cid[0]
+            send_text(json.dumps({"id": my_id, "method": method, "params": params or {}}))
+            res = None
+            got_ev = wait_event is None
+            lim = wait_timeout if wait_timeout is not None else timeout
+            deadline = time.time() + lim
+            while (res is None or not got_ev) and time.time() < deadline:
+                rem = max(0.2, deadline - time.time())
+                sock.settimeout(rem)
+                try:
+                    msg = json.loads(recv_text())
+                except (TimeoutError, socket.timeout):
+                    if res is not None:
+                        break   # slow 3p pixel/iframe kept loadEventFired pending; proceed with captured vitals
+                    raise
+                if msg.get("id") == my_id:
+                    res = msg.get("result") or {}
+                elif wait_event and msg.get("method") == wait_event:
+                    got_ev = True
+            return res or {}
+
+        call("Page.enable")
+        call("Runtime.enable")
+        if strategy == "mobile":
+            call("Emulation.setDeviceMetricsOverride", {"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": True})
+        else:
+            call("Emulation.setDeviceMetricsOverride", {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False})
+
+        obs_script = (
+            "window.__aibV={lcp:null,cls:0,tbt:0};"
+            "try{new PerformanceObserver(l=>{for(const e of l.getEntries())window.__aibV.lcp=e.startTime;}).observe({type:'largest-contentful-paint',buffered:true});}catch(e){}"
+            "try{new PerformanceObserver(l=>{for(const e of l.getEntries())if(!e.hadRecentInput)window.__aibV.cls+=e.value;}).observe({type:'layout-shift',buffered:true});}catch(e){}"
+            "try{new PerformanceObserver(l=>{for(const e of l.getEntries())if(e.duration>50)window.__aibV.tbt+=(e.duration-50);}).observe({type:'longtask',buffered:true});}catch(e){}"
+        )
+        call("Page.addScriptToEvaluateOnNewDocument", {"source": obs_script})
+        call("Page.navigate", {"url": target_url}, wait_event="Page.loadEventFired", wait_timeout=10.0)
+        time.sleep(1.5)
+
+        eval_expr = """(() => {
+          const nav = performance.getEntriesByType('navigation')[0] || {};
+          const fcpEntry = performance.getEntriesByType('paint').find(e => e.name === 'first-contentful-paint');
+          const res = performance.getEntriesByType('resource') || [];
+          const totalBytes = Math.round((nav.transferSize || 0) + res.reduce((a, r) => a + (r.transferSize || 0), 0));
+          const scripts = res.filter(r => r.initiatorType === 'script' || /\\.js(\\?|$)/i.test(r.name))
+            .map(r => ({ src: r.name, kb: Math.round((r.transferSize || r.encodedBodySize || 0) / 1024) }));
+          const domScripts = [...document.querySelectorAll('script[src]')].map(s => ({ src: s.src, kb: 0 }));
+          const images = res.filter(r => r.initiatorType === 'img' || /\\.(png|jpe?g|webp|avif)(\\?|$)/i.test(r.name))
+            .map(r => ({ src: r.name, kb: Math.round((r.transferSize || r.encodedBodySize || 0) / 1024) }));
+          const v = window.__aibV || {};
+          return {
+            final_url: location.href,
+            ttfb_ms: nav.responseStart && nav.requestStart >= 0 ? Math.round(nav.responseStart - nav.requestStart) : null,
+            fcp_ms: fcpEntry ? Math.round(fcpEntry.startTime) : null,
+            lcp_ms: v.lcp != null ? Math.round(v.lcp) : (fcpEntry ? Math.round(fcpEntry.startTime) : null),
+            cls: Number((v.cls || 0).toFixed(3)),
+            tbt_ms: Math.round(v.tbt || 0),
+            total_byte_weight: totalBytes || null,
+            scripts: [...scripts, ...domScripts].slice(0, 80),
+            images: images.slice(0, 60),
+          };
+        })()"""
+        ev = call("Runtime.evaluate", {"expression": eval_expr, "returnByValue": True})
+        val = ((ev.get("result") or {}).get("value")) or None
+        if not isinstance(val, dict):
+            return None
+
+        # Compute realistic Lighthouse-v10-style score from measured vitals
+        is_mob = strategy == "mobile"
+        scores = [
+            (_lh_metric_score(val.get("fcp_ms"), 1800 if is_mob else 934, 3000 if is_mob else 1600), 0.15),
+            (_lh_metric_score(val.get("lcp_ms"), 2500 if is_mob else 1200, 4000 if is_mob else 2400), 0.30),
+            (_lh_metric_score(val.get("tbt_ms"), 200 if is_mob else 150, 600 if is_mob else 350), 0.30),
+            (_lh_metric_score(val.get("cls"), 0.10, 0.25), 0.25),
+        ]
+        valid = [(sc, wt) for sc, wt in scores if sc is not None]
+        perf_score = round((sum(sc * wt for sc, wt in valid) / sum(wt for _, wt in valid)) * 100, 1) if valid else None
+        return {
+            "source": "local_chromium",
+            "url": str(val.get("final_url") or target_url),
+            "performance_score": perf_score,
+            "lcp_ms": float(val["lcp_ms"]) if val.get("lcp_ms") is not None else None,
+            "inp_ms": None,
+            "cls": float(val["cls"]) if val.get("cls") is not None else None,
+            "fcp_ms": float(val["fcp_ms"]) if val.get("fcp_ms") is not None else None,
+            "ttfb_ms": float(val["ttfb_ms"]) if val.get("ttfb_ms") is not None else None,
+            "tbt_ms": float(val["tbt_ms"]) if val.get("tbt_ms") is not None else None,
+            "speed_index_ms": None,
+            "total_byte_weight": val.get("total_byte_weight"),
+            "opportunities": [],
+            "byte_savings": 0,
+            "_runtime_scripts": val.get("scripts") or [],
+            "_runtime_images": val.get("images") or [],
+        }
+    except Exception:
+        return None
+    finally:
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                pass
+        try:
+            proc.terminate()
+            proc.wait(timeout=3)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        shutil.rmtree(ud, ignore_errors=True)
+
+
+_COMMON_3P_SCRIPTS = [
+    ("gtm", "Google Tag Manager", "analytics", r"googletagmanager\.com", 48),
+    ("ga4", "Google Analytics", "analytics", r"google-analytics\.com", 32),
+    ("meta_pixel", "Meta Pixel", "ads_pixel", r"connect\.facebook\.net", 44),
+    ("clarity", "Microsoft Clarity", "analytics", r"clarity\.ms", 28),
+    ("hotjar", "Hotjar", "analytics", r"hotjar\.com", 42),
+    ("razorpay", "Razorpay Checkout", "payments", r"razorpay\.com", 65),
+    ("gokwik", "GoKwik Checkout", "payments", r"gokwik\.co|kwikpass", 75),
+    ("shiprocket", "Shiprocket", "shipping", r"shiprocket", 35),
+    ("whatsapp_widget", "WhatsApp Chat Widget", "chat", r"interakt|wati\.io|whatsapp|gallabox|biteSpeed", 55),
+    ("live_chat", "Live Chat Widget", "chat", r"tawk\.to|zendesk|freshchat|intercom|crisp\.chat|gorgias", 70),
+    ("sentry", "Sentry Monitoring", "monitoring", r"sentry\.io|sentry-cdn", 32),
+    ("snap_tiktok", "Ad Pixel", "ads_pixel", r"sc-static\.net|analytics\.tiktok\.com|snap\.licdn\.com|googleadservices|doubleclick", 36),
+]
+
+
+def _merge_runtime_scripts(bloat: dict, target_url: str, runtime_scripts: list[dict]) -> dict:
+    """Fold dynamically loaded 3rd-party scripts captured by local Chromium into bloat.third_party_apps."""
+    if not runtime_scripts:
+        return bloat
+    page_host = (urllib.parse.urlsplit(target_url).hostname or "").lower().removeprefix("www.")
+    root_dom = ".".join(page_host.split(".")[-2:]) if "." in page_host else page_host
+    apps = list(bloat.get("third_party_apps") or [])
+    seen_hosts = {urllib.parse.urlsplit(str(a.get("source") or "")).hostname for a in apps if a.get("source")}
+    seen_ids = {a.get("app_id") for a in apps}
+    for sc in runtime_scripts:
+        src = str(sc.get("src") or "").strip()
+        if not src.startswith(("http://", "https://")):
+            continue
+        host = (urllib.parse.urlsplit(src).hostname or "").lower()
+        if not host or (root_dom and (host == root_dom or host.endswith("." + root_dom))):
+            continue
+        matched = None
+        for aid, name, cat, pat, est in _COMMON_3P_SCRIPTS:
+            if re.search(pat, src, re.I):
+                matched = (aid, name, cat, max(int(sc.get("kb") or 0), est))
+                break
+        if matched:
+            aid, name, cat, kb = matched
+            if aid in seen_ids:
+                continue
+            seen_ids.add(aid)
+            seen_hosts.add(host)
+            apps.append({
+                "app_id": aid,
+                "app_name": name,
+                "category": cat,
+                "source": src[:160],
+                "estimated_kb": kb,
+                "likely_leftover": False,
+                "shopify_script_tag_match": False,
+            })
+        elif host not in seen_hosts:
+            seen_hosts.add(host)
+            apps.append({
+                "app_id": f"ext_{host.replace('.', '_')}",
+                "app_name": host,
+                "category": "third_party_script",
+                "source": src[:160],
+                "estimated_kb": max(int(sc.get("kb") or 0), 20),
+                "likely_leftover": False,
+                "shopify_script_tag_match": False,
+            })
+    bloat["third_party_apps"] = apps[:30]
+    bloat["third_party_app_count"] = len(bloat["third_party_apps"])
+    bloat["script_count"] = max(int(bloat.get("script_count") or 0), len(runtime_scripts))
+    bloat["estimated_script_savings_kb"] = sum(int(a.get("estimated_kb") or 0) for a in bloat["third_party_apps"])
+    bloat["estimated_total_savings_kb"] = round(
+        bloat["estimated_script_savings_kb"]
+        + float(bloat.get("estimated_webp_savings_kb") or 0.0)
+        + sum(int(v.get("estimated_saved_kb") or 0) for v in (bloat.get("heavy_videos") or [])),
+        1,
+    )
+    return bloat
+
+
 def run_speed_benchmark(
     root: Path,
     url: str = "",
@@ -648,8 +1015,11 @@ def run_speed_benchmark(
             except ValueError:
                 pass
 
-    # 4. Live Storefront HTML Bloat Scan
+    # 4. Live Storefront HTML Bloat Scan (also captures live TTFB)
+    import time as _time
+    _t0 = _time.perf_counter()
     html_st, html_raw, _, _ = _call_fetcher(fetcher, target_url, method="GET", timeout=15)
+    _live_ttfb_ms = round((_time.perf_counter() - _t0) * 1000, 1) if (200 <= html_st < 300 and html_raw) else None
     if (html_st == 0 or html_st in (403, 429)) and fetcher is None:
         st2, raw2, _ = _firecrawl_scrape_html(root, target_url)
         if st2 == 200 and raw2:
@@ -678,7 +1048,23 @@ def run_speed_benchmark(
         "estimated_total_savings_kb": 0.0,
     }
 
-    base_metrics = psi_metrics or gt_info.get("metrics") or {
+    # 5. Zero-cost local Chromium fallback when Google PageSpeed API fails (e.g. HTTP 429 daily anonymous quota)
+    local_metrics: dict | None = None
+    if psi_metrics is None and gt_info.get("metrics") is None and fetcher is None:
+        local_metrics = _measure_local_chromium(target_url, strategy=strat)
+        if local_metrics:
+            rt_scripts = local_metrics.pop("_runtime_scripts", [])
+            local_metrics.pop("_runtime_images", [])
+            bloat = _merge_runtime_scripts(bloat, target_url, rt_scripts)
+            psi_status = "local_fallback"
+            if psi_st == 429:
+                psi_error = "Google PageSpeed daily free quota reached; measured locally via Chromium. Add a free PageSpeed API key for Google field metrics."
+            else:
+                psi_error = f"PageSpeed API unavailable (HTTP {psi_st}); measured locally via Chromium."
+    elif psi_status == "error" and psi_st == 429:
+        psi_error = "Google PageSpeed daily free quota reached (HTTP 429). Click Set up PageSpeed to add a free API key."
+
+    base_metrics = psi_metrics or gt_info.get("metrics") or local_metrics or {
         "source": "html_scan_only",
         "url": target_url,
         "performance_score": None,
@@ -686,7 +1072,7 @@ def run_speed_benchmark(
         "inp_ms": None,
         "cls": None,
         "fcp_ms": None,
-        "ttfb_ms": None,
+        "ttfb_ms": _live_ttfb_ms if fetcher is None else None,
         "tbt_ms": None,
         "speed_index_ms": None,
         "total_byte_weight": len(html_raw or b"") if html_scan_status == "ok" else None,
@@ -698,7 +1084,7 @@ def run_speed_benchmark(
         "id": _new_id("spd"),
         "url": target_url,
         "strategy": strat,
-        "source": "pagespeed_v5" if psi_metrics else ("gtmetrix" if gt_info.get("metrics") else "html_scan_only"),
+        "source": "pagespeed_v5" if psi_metrics else ("gtmetrix" if gt_info.get("metrics") else ("local_chromium" if local_metrics else "html_scan_only")),
         "psi_status": psi_status,
         "psi_error": psi_error,
         "gtmetrix": gt_info,

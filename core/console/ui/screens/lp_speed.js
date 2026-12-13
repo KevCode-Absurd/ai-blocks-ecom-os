@@ -55,7 +55,7 @@
       await reloadState();
       const b = res.benchmark || {};
       const msg = b.performance_score != null
-        ? `Speed score ${b.performance_score}/100, ${b.bloat?.third_party_app_count || 0} app scripts.`
+        ? `Speed score ${b.performance_score}/100 (${b.source === "local_chromium" ? "local Chromium" : "PageSpeed"}), ${b.bloat?.third_party_app_count || 0} third-party scripts.`
         : `Scan done: ${b.bloat?.third_party_app_count || 0} scripts, ${b.bloat?.non_webp_count || 0} non-WebP images.`;
       K.toast(msg, b.psi_status === "error" ? "warn" : "ok");
     } catch (e) {
@@ -162,12 +162,13 @@
     const b = d.latest_benchmark;
     const bl = (b && b.bloat) || {};
     const score = b && b.performance_score != null ? b.performance_score : null;
+    const srcLabel = b ? ({ pagespeed_v5: "PageSpeed", local_chromium: "Local Chromium", gtmetrix: "GTmetrix", lighthouse_import: "Imported" }[b.source] || b.source || "scan") : "";
     return K.takeaway({
       verdict: score == null ? "neutral" : (score >= 80 ? "good" : (score >= 50 ? "attention" : "bad")),
-      status: b ? `${b.strategy || "mobile"} · ${b.source || "scan"}` : "Ready to benchmark",
+      status: b ? `${b.strategy || "mobile"} · ${srcLabel}` : "Ready to benchmark",
       say: b && b.psi_error ? b.psi_error : "Measure Core Web Vitals, third-party app bloat, and safely optimize local theme code.",
       numbers: [
-        { id: "lps-score", label: "Perf Score", value: score != null ? `${score}/100` : "-", sub: b ? (b.psi_status || "-") : "PageSpeed / Import" },
+        { id: "lps-score", label: "Perf Score", value: score != null ? `${score}/100` : "-", sub: b ? srcLabel : "PageSpeed / Local" },
         { id: "lps-lcp", label: "LCP", value: b && b.lcp_ms != null ? `${(b.lcp_ms / 1000).toFixed(2)}s` : "-", sub: "Target < 2.5s" },
         { id: "lps-apps", label: "App Scripts", num: Number(bl.third_party_app_count || 0), fmt: fmt.num, sub: `${bl.leftover_app_count || 0} likely leftover` },
         { id: "lps-sav", label: "Est. Savings", value: bl.estimated_total_savings_kb ? `${bl.estimated_total_savings_kb} KB` : "-", sub: `${bl.non_webp_count || 0} non-WebP imgs` },
@@ -230,17 +231,21 @@
       id: "lps-bench",
       title: "PageSpeed Insights, GTmetrix & Core Web Vitals",
       span: 12,
-      body: h("div", null,
+      body: h("div", { class: "lps-card-body" },
         h("div", { class: "lps-bar" },
           h("label", { class: "lps-fl" }, h("span", null, "Storefront / LP URL"), urlIn),
-          stratSeg.el,
-          h("label", { style: { display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px", color: "var(--muted)", cursor: "pointer" } },
+          h("div", { class: "lps-bar-acts" },
+            stratSeg.el,
+            h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runBenchmark },
+              S.busy === "bench" ? "Running..." : "Run Speed Benchmark"))),
+        h("div", { class: "lps-opt-row" },
+          h("label", { class: "lps-chk" },
             gtChk, h("span", null, "Include GTmetrix"),
             (d.providers || {}).gtmetrix_key ? null : K.help("GTmetrix is not set up yet. It has no setup steps here yet.")),
-          (d.providers || {}).pagespeed_key ? null : K.setup.button("pagespeed", { label: "Set up PageSpeed", kind: "line", onDone: async () => { await reloadState(); draw(); } }),
-          h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runBenchmark },
-            S.busy === "bench" ? "Running..." : "Run Speed Benchmark")),
-        b && b.psi_error ? h("p", { style: { marginTop: "8px", fontSize: "12px", color: "var(--warn)" } }, "PageSpeed check failed", K.help(noEmDash(b.psi_error).replace(/[A-Z_]+_API_KEY[^.]*\.?/g, "Not set up yet."))) : null,
+          (d.providers || {}).pagespeed_key ? null : K.setup.button("pagespeed", { label: "Set up PageSpeed", kind: "line", onDone: async () => { await reloadState(); draw(); } })),
+        b && b.psi_error ? h("p", { class: ["lps-note", b.psi_status === "local_fallback" ? "muted" : "warn"] },
+          b.psi_status === "local_fallback" ? "Measured locally via Chromium" : "PageSpeed check failed",
+          K.help(noEmDash(b.psi_error).replace(/[A-Z_]+_API_KEY[^.]*\.?/g, "Not set up yet."))) : null,
         vitals,
         impDet),
     });
@@ -264,16 +269,26 @@
       h("td", null, `${im.estimated_orig_kb} KB -> ${im.estimated_webp_kb} KB`),
       h("td", { class: "n num" }, `-${im.estimated_saved_kb} KB`)));
 
+    const unlazyRows = (bl.unlazy_below_fold_images || []).slice(0, 6).map((im) => h("tr", null,
+      h("td", null, noEmDash(im.src)),
+      h("td", null, K.chip("Missing lazy load", "attention")),
+      h("td", null, `loading=${im.loading || "eager"}`),
+      h("td", { class: "n num" }, "Defer offscreen")));
+
+    const emptyMsg = b
+      ? `Scanned ${bl.script_count || 0} scripts and ${bl.image_count || 0} images — no leftover app scripts or non-WebP images detected${bl.missing_dimensions_count ? ` (${bl.missing_dimensions_count} images missing explicit width/height).` : "."}`
+      : "Run a speed check above first.";
+
     return K.card({
       id: "lps-bloat",
       title: `App scripts and image savings (${apps.length} scripts, ${imgs.length} images)`,
       span: 12,
-      body: (apps.length || imgs.length)
+      body: (apps.length || imgs.length || unlazyRows.length)
         ? h("div", { class: "lps-tw" },
           h("table", { class: "t" },
             h("thead", null, h("tr", null, h("th", null, "Detected Asset / Script"), h("th", null, "Status"), h("th", null, "Evidence / Size"), h("th", { class: "n" }, "Est. Savings"))),
-            h("tbody", null, ...appRows, ...imgRows)))
-        : h("p", { class: "muted", style: { fontSize: "12.5px" } }, "Run a speed check above first."),
+            h("tbody", null, ...appRows, ...imgRows, ...unlazyRows)))
+        : h("p", { class: "muted", style: { fontSize: "12.5px" } }, noEmDash(emptyMsg)),
     });
   }
 
@@ -327,19 +342,20 @@
       title: "Local theme optimizer",
       help: "Dry run by default. Each change is tested first, with a backup and one-click rollback.",
       span: 12,
-      body: h("div", null,
+      body: h("div", { class: "lps-card-body" },
         h("div", { class: "lps-bar" },
           h("label", { class: "lps-fl" }, h("span", null, "Local theme folder"), dirIn),
-          h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: runScanCodebase },
-            S.busy === "scan" ? "Scanning..." : "Scan Local Theme"),
-          h("button", { type: "button", class: "btn line sm", disabled: !!S.busy || !patches.length, onclick: () => runOptimize(false) },
-            S.busy === "preview" ? "Testing..." : "Preview Diff & Run Tests"),
-          h("button", {
-            type: "button",
-            class: "btn primary sm",
-            disabled: !!S.busy || !patches.length || (prev && prev.regression && !prev.regression.passed),
-            onclick: () => runOptimize(true),
-          }, S.busy === "apply" ? "Applying..." : "Apply Safe Patches")),
+          h("div", { class: "lps-bar-acts" },
+            h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: runScanCodebase },
+              S.busy === "scan" ? "Scanning..." : "Scan Local Theme"),
+            h("button", { type: "button", class: "btn line sm", disabled: !!S.busy || !patches.length, onclick: () => runOptimize(false) },
+              S.busy === "preview" ? "Testing..." : "Preview Diff"),
+            h("button", {
+              type: "button",
+              class: "btn primary sm",
+              disabled: !!S.busy || !patches.length || (prev && prev.regression && !prev.regression.passed),
+              onclick: () => runOptimize(true),
+            }, S.busy === "apply" ? "Applying..." : "Apply Patches"))),
         patchTbl,
         regBlock,
         runsBlock),
