@@ -67,11 +67,41 @@
 
   /* ---------------------------------------------------------------- data */
   const qs = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== "" && v !== false).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
-  /** The page's date range, when it is long enough to read (7 days or more); else the analysis's own 30 days. */
+  /** Follow the picked date range dynamically (except live single-day Today where daily breakdowns haven't landed yet). */
   function win() {
     const r = S.ctx.range || {};
     const rd = r.live && r.asked ? { from: r.asked.from, to: r.asked.to } : { from: r.from, to: r.to };
-    return rd.from && rd.to && (r.days || 0) >= MIN_DAYS ? { from: rd.from, to: rd.to } : {};
+    const isTodayLive = !!(r.preset === "today" || (r.live && rd.from === rd.to));
+    return rd.from && rd.to && !isTodayLive ? { from: rd.from, to: rd.to } : {};
+  }
+  function launchFromLever(lv, scopeName) {
+    if (!lv) return;
+    const target = String(lv.name || "New Test").trim();
+    const adset = { name: target };
+    const val = lv.value;
+    if (val && typeof val === "object") {
+      if (val.age && /^\d+-\d+$/.test(String(val.age))) {
+        const [mn, mx] = String(val.age).split("-").map(Number);
+        if (mn) adset.age_min = mn;
+        if (mx) adset.age_max = mx;
+      } else if (val.age && /^65\+/.test(String(val.age))) {
+        adset.age_min = 65; adset.age_max = 65;
+      }
+      if (val.gender) {
+        const g = String(val.gender).toLowerCase();
+        if (g === "female" || g === "women") adset.gender = "female";
+        else if (g === "male" || g === "men") adset.gender = "male";
+      }
+    }
+    try {
+      sessionStorage.setItem("aib-launch-blueprint", JSON.stringify({
+        title: `Test: ${target}`,
+        prompt: [lv.why || `Test ${target}`, scopeName && scopeName !== "Whole account" ? `From ${scopeName}` : ""].filter(Boolean).join(". "),
+        campaign: { name: `Test - ${target}`.slice(0, 80) },
+        adsets: [adset],
+      }));
+    } catch (e) { /* storage unavailable */ }
+    location.hash = "#launch";
   }
   addEventListener("aib:live-synced", () => { S.data.clear(); S.campaigns = null; });
   function analysisUrl(scope, early) {
@@ -154,9 +184,10 @@
     const t = a.totals || {}, m = a.metric;
     const metricNum = m === "poas" ? { id: "poas", label: K.term("poas"), value: x2(t.poas) }
       : m === "cpa" ? { id: "cpa", label: K.term("cpa"), value: fmt.inr(t.cpa) } : { id: "roas", label: K.term("roas"), value: x2(t.roas) };
+    const isTodayLive = !!(S.ctx.range && (S.ctx.range.preset === "today" || (S.ctx.range.live && S.ctx.range.from === S.ctx.range.to)));
     const nums = [
       { id: "spend", label: K.term("spend"), value: fmt.inr(t.spend), sub: a.window ? fmt.range(a.window.from, a.window.to) : null,
-        help: (S.ctx.range && S.ctx.range.days < MIN_DAYS) ? "A day is too short to read, so this shows 30 days." : null },
+        help: isTodayLive ? "Breakdowns need completed days, so this shows the last 30 days." : null },
       { id: "revenue", label: K.term("meta"), value: fmt.inr(t.revenue) },
       metricNum,
       m !== "roas" ? { id: "roas", label: K.term("roas"), value: x2(t.roas) } : (ok(t.poas) ? { id: "poas", label: K.term("poas"), value: x2(t.poas) } : null),
@@ -167,18 +198,19 @@
     const summary = h("div", { class: "an-summary", hidden: true });
     aiBtn.addEventListener("click", () => explain(aiBtn, summary, { scope: a.scope, kind: a.scope === "account" ? "account" : "brief" }));
     K.tip(aiBtn, "Claude puts these numbers into plain sentences. It may not add a number. [[explain-ai]]");
-    const hdText = a.scope === "account" ? "Account breakdown" : (a.scope_name || "Campaign breakdown");
+    const hdText = a.scope === "account" ? "Account insights" : (a.scope_name || "Campaign breakdown");
     const headTools = [aiBtn];
-    if (S.ctx.range && (S.ctx.range.days || 0) < MIN_DAYS) {
-      const hintChip = h("span", { class: "pill hold", style: { cursor: "pointer" }, title: "Needs at least 7 days. Click for the last 7 days.", onclick: () => window.UI.setRange && window.UI.setRange("7d") },
-        "Showing 30d (needs ≥7d) · Switch to 7d →");
+    if (isTodayLive) {
+      const hintChip = h("span", { class: "pill hold", style: { cursor: "pointer" }, title: "Breakdowns use completed days. Click to switch range to Last 30 days.", onclick: () => window.UI.setRange && window.UI.setRange("30d") },
+        "Showing 30d · Switch to 30d");
       headTools.unshift(hintChip);
     }
     const head = K.takeaway({ headline: hdText, verdict: "neutral", status: goalLabel ? goalLabel + " first" : a.scope_name, say: [a.scope_name, a.goal && a.goal.mode_line].filter(Boolean).join(" · "),
       numbers: nums, tools: headTools });
+    const summaryCard = buildSummaryTable(a);
     const main = h("div", { class: "an-main" });
     const side = h("section", { class: "an-side", "aria-label": "Levers" });   // the levers' rows need the full width
-    body.replaceChildren(head, summary, main);
+    body.replaceChildren(...[head, summary, summaryCard, main].filter(Boolean));
     const cards = (a.sections || []).map((s) => section(s, a));
     main.append(...cards);
     if (a.scope !== "account") { main.append(side); drawLevers(side, a); }
@@ -186,6 +218,52 @@
     if (cre && cre.findings && cre.findings.length) {
       S.ctx.api(examplesUrl(a.scope, S.early)).then((d) => { if (my === S.token) thumbs(d && d.items); }).catch(() => { /* thumbnails are extra */ });
     }
+  }
+
+  function buildSummaryTable(a) {
+    const rows = (a.summary || []).filter((r) => r.best || r.takeaway);
+    if (!rows.length) return null;
+    const fmtVal = (item) => {
+      if (!item || !ok(item.value)) return "—";
+      const f = mfmt(item.metric || a.metric);
+      return `${f(item.value)}${ok(item.share_spend) ? ` · ${fmt.pct(item.share_spend)}` : ""}`;
+    };
+    const jump = (id) => {
+      const target = S.el && S.el.querySelector(`.an-card[data-section="${CSS.escape(id)}"]`);
+      if (target) { target.scrollIntoView({ behavior: "smooth", block: "start" }); target.classList.add("an-pulse"); setTimeout(() => target.classList.remove("an-pulse"), 1100); }
+    };
+    const tbl = h("div", { class: "an-sum-tw" }, h("table", { class: "t an-sum-tbl" },
+      h("thead", null, h("tr", null,
+        h("th", null, "Dimension"),
+        h("th", null, "What's working"),
+        h("th", null, "What's lagging"),
+        h("th", null, "Key insight"),
+        h("th", { class: "n" }, "Action"))),
+      h("tbody", null, rows.map((r) => {
+        const bestCell = r.best
+          ? h("div", { class: "an-sum-pill good" }, h("b", null, r.best.label), h("span", { class: "num" }, fmtVal(r.best)))
+          : h("span", { class: "an-muted" }, "—");
+        const worstCell = r.worst
+          ? h("div", { class: "an-sum-pill bad" }, h("b", null, r.worst.label), h("span", { class: "num" }, fmtVal(r.worst)))
+          : h("span", { class: "an-muted" }, "—");
+        const actBtn = r.launch_lever
+          ? h("button", { type: "button", class: "btn line sm an-sum-go", onclick: () => launchFromLever(r.launch_lever, a.scope_name) }, "Launch test")
+          : h("button", { type: "button", class: "btn text sm", onclick: () => jump(r.id) }, "View chart");
+        return h("tr", null,
+          h("td", null, h("button", { type: "button", class: "an-dim-btn", onclick: () => jump(r.id) }, r.dimension)),
+          h("td", null, bestCell),
+          h("td", null, worstCell),
+          h("td", { class: "an-sum-take" }, r.takeaway || "—"),
+          h("td", { class: "n" }, actBtn));
+      }))));
+    return K.card({
+      id: "an-summary-table",
+      title: a.scope === "account" ? "What's working across the account" : "What's working in this campaign",
+      sub: a.window ? fmt.range(a.window.from, a.window.to) : null,
+      help: "Dynamic summary of winners and leaks across placements, demographics, audiences, CBO/ABO structure, and creatives for the selected date range.",
+      cls: "an-sum-card",
+      body: tbl,
+    });
   }
 
   /* ---------------------------------------------------------------- one section */
@@ -200,7 +278,11 @@
     const detail = h("div", { class: "an-detail", hidden: true });
     const draw = () => {
       const sp = view !== "all" && s.sale_split ? s.sale_split[view] : null;
-      bars(chartBox, sp ? sp.items : (s.chart && s.chart.items) || [], sp ? sp.baseline : s.chart && s.chart.baseline, metric, a, s);
+      if (!sp && s.sub_groups && s.sub_groups.length) {
+        groupedBars(chartBox, s.sub_groups, s.chart && s.chart.baseline, metric, a, s);
+      } else {
+        bars(chartBox, sp ? sp.items : (s.chart && s.chart.items) || [], sp ? sp.baseline : s.chart && s.chart.baseline, metric, a, s);
+      }
       take.textContent = sp ? sp.takeaway : s.takeaway;
     };
     const tools = [];
@@ -234,8 +316,14 @@
   function extras(box, s, metric) {
     const f = mfmt(metric);
     if (s.genders && s.genders.length) {
-      box.append(h("div", { class: "an-chips" }, s.genders.filter((g) => g.share_spend >= 0.02).map((g) =>
-        h("span", { class: "an-chip" }, h("b", null, g.label), " ", f(g.value), h("small", null, " · " + fmt.pct(g.share_spend) + " of spend")))));
+      const gs = s.genders.filter((g) => g.share_spend >= 0.02);
+      if (gs.length) {
+        const bar = h("div", { class: "an-gsplit-bar" }, gs.map((g, idx) =>
+          h("i", { class: ["an-gs", "g" + (idx % 3)], style: { width: Math.max(4, g.share_spend * 100).toFixed(1) + "%" }, title: `${g.label}: ${fmt.pct(g.share_spend)} of spend · ${f(g.value)}` })));
+        const leg = h("div", { class: "an-chips" }, gs.map((g, idx) =>
+          h("span", { class: "an-chip" }, h("i", { class: ["an-gdot", "g" + (idx % 3)] }), h("b", null, g.label), " ", f(g.value), h("small", null, " · " + fmt.pct(g.share_spend) + " spend"))));
+        box.append(h("div", { class: "an-gsplit" }, bar, leg));
+      }
     }
     if (s.regions && s.regions.length) {
       box.append(h("div", { class: "an-chips" }, h("span", { class: "an-chl" }, "Spend by region"),
@@ -253,8 +341,27 @@
     if (s.note && !s.regions) box.append(h("p", { class: "an-note" }, "Note", K.help(s.note)));
   }
 
+  /* ---------------------------------------------------------------- grouped structure bars (CBO/ABO, ad sets, ads) */
+  function groupedBars(el, groups, baseline, metric, a, s) {
+    el.replaceChildren();
+    const wrap = h("div", { class: "an-groups" });
+    for (const g of groups) {
+      const subBox = h("div", { class: "an-grp" }, h("div", { class: "an-grp-h" }, g.label));
+      const inner = h("div");
+      bars(inner, g.items, baseline, metric, a, s, { hideLegend: true });
+      subBox.append(inner);
+      wrap.append(subBox);
+    }
+    const f = mfmt(metric);
+    const legend = h("div", { class: "an-legend" },
+      ok(baseline) ? h("span", null, h("i", { class: "an-lk base", "aria-hidden": "true" }), `Account average ${f(baseline)}`) : null,
+      h("span", null, h("i", { class: "an-lk thick", "aria-hidden": "true" }), "Thicker bar: more of the spend"),
+      h("span", null, h("i", { class: "an-lk hi", "aria-hidden": "true" }), metric === "cpa" ? "Cheaper than average" : "Above average"));
+    el.append(wrap, legend);
+  }
+
   /* ---------------------------------------------------------------- the chart: one axis, baseline line, thickness = spend */
-  function bars(el, items, baseline, metric, a, s) {
+  function bars(el, items, baseline, metric, a, s, opts = {}) {
     const f = mfmt(metric);
     const R = (items || []).filter((r) => ok(r.value));
     el.replaceChildren();
@@ -279,11 +386,11 @@
         ok(baseline) ? { value: f(baseline), name: metric === "held_share" ? "even" : `${basis} average`, rule: true, color: "var(--text-2)" } : null].filter(Boolean)));
       list.append(row);
     }
-    const legend = h("div", { class: "an-legend" },
+    const legend = opts.hideLegend ? null : h("div", { class: "an-legend" },
       ok(baseline) ? h("span", null, h("i", { class: "an-lk base", "aria-hidden": "true" }), metric === "held_share" ? "Even (50%)" : `${basis === "account" ? "Account" : "Campaign"} average ${f(baseline)}`) : null,
       R.some((r) => ok(r.share_spend)) ? h("span", null, h("i", { class: "an-lk thick", "aria-hidden": "true" }), "Thicker bar: more of the spend") : null,
       h("span", null, h("i", { class: "an-lk hi", "aria-hidden": "true" }), metric === "cpa" ? "Cheaper than average" : "Above average"));
-    el.append(list, legend);
+    el.append(...[list, legend].filter(Boolean));
   }
 
   /* ---------------------------------------------------------------- findings */
@@ -300,11 +407,15 @@
       K.tip(conf, `${CONF[f.confidence] || ""}: ${confLine(f)} [[confidence]]`);
       const eff = ok(f.effect_week_inr) && f.effect_week_inr ? h("span", { class: "an-eff num" }, "≈ " + fmt.inr(Math.abs(f.effect_week_inr)) + " a week") : null;
       if (eff) K.tip(eff, `An estimate of the ${a.effect_unit || "money"} a week this is worth, not a forecast. [[effect-per-week]]`);
+      const launchBtn = f.lever && f.lever.kind === "test"
+        ? h("button", { type: "button", class: "btn line sm an-launch-btn", onclick: () => launchFromLever(f.lever, a.scope_name) }, "Launch test")
+        : null;
       ul.append(h("li", { class: ["an-f", f.direction], dataset: { id: f.id } },
         h("span", { class: "an-g", "aria-label": f.direction === "good" ? "Working" : "Not working" }, f.direction === "good" ? "▲" : "▼"),
         h("div", { class: "an-ft" }, h("p", null, f.text), h("div", { class: "an-fm" }, conf, eff,
           ok(f.spend) ? h("span", { class: "an-muted num" }, fmt.inr(f.spend) + " spent") : null,
-          ok(f.purchases) ? h("span", { class: "an-muted num" }, fmt.num(f.purchases) + " purchases") : null),
+          ok(f.purchases) ? h("span", { class: "an-muted num" }, fmt.num(f.purchases) + " purchases") : null,
+          launchBtn),
         h("div", { class: "an-thumbs", hidden: true }))));
     }
   }

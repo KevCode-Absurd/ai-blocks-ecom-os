@@ -16,6 +16,8 @@
 .lv-verb { font-weight:500; color:var(--text); white-space:nowrap; }
 .lv-target { color:var(--muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .lv-change { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.lv-launch { height:24px; padding:0 9px; font-size:11.5px; color:var(--violet); border-color:color-mix(in srgb, var(--violet) 38%, var(--line-2)); }
+.lv-launch:hover { color:var(--text); border-color:var(--violet); }
 .lv-cur { color:var(--muted); }
 .lv-arrow { color:var(--faint); }
 .lv-new { color:var(--text); font-weight:500; }

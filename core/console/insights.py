@@ -482,7 +482,9 @@ def _context(root: Path, con, scope: str, frm, to, goal, money: bool) -> _Ctx:
     c.frm = str(frm)[:10] if frm else _day(c.to, -(WINDOW_DAYS - 1))
     if c.frm > c.to:
         raise ValueError("from must be on or before to")
-    c.long_frm = min(c.frm, _day(c.to, -(LONG_DAYS - 1)))
+    # When the caller picks an explicit date window (e.g. Last 30 days / Last 7 days / Last 90 days),
+    # every section (audiences, structure, creatives, copy) dynamically reflects that exact range.
+    c.long_frm = c.frm if frm else min(c.frm, _day(c.to, -(LONG_DAYS - 1)))
     c.days = _ndays(c.frm, c.to)
     c.scope = scope
     c.cid = None if scope == "account" else scope
@@ -973,20 +975,29 @@ def _sec_structure(con, c: _Ctx, st: dict, include_early: bool) -> dict:
         if s["share"] < MIN_SHARE or not s["direction"]:
             continue
         lever = None
-        if c.cid and this and s["direction"] == "good" and s["confidence"] != "early":
-            if s["key"] not in own:
+        if s["direction"] == "good" and s["confidence"] != "early":
+            if c.cid and this and s["key"] not in own:
                 lever = {"kind": "test", "level": "campaign", "id": c.cid, "name": s["label"], "value": s["key"],
+                         "why": f"{s['label']} earn {_mtxt(s['value'], c.metric)} across the account"}
+            elif not c.cid:
+                lever = {"kind": "test", "level": "account", "id": None, "name": s["label"], "value": s["key"],
                          "why": f"{s['label']} earn {_mtxt(s['value'], c.metric)} across the account"}
         cands.append(_finding("structure", s, c, text=_text(s, c, "for the account"), lever=lever))
     take = _takeaway(sl_b, c, "structure") if len(sl_b) > 1 else (
         (f"All spend went to {sl_b[0]['label'].replace(' campaigns', '')} campaigns, so there is no CBO and ABO comparison. "
-         if sl_b else "") + _takeaway(sl_a, c, "structure"))
+         if sl_b else "") + _takeaway(sl_s if len(sl_s) > 1 else sl_a, c, "structure"))
     if this:
         take = (f"This campaign is {this['budget_level'] or 'unknown budget level'} with {this['adsets']} ad set"
                 f"{'s' if this['adsets'] != 1 else ''}. " + take)
-    tbl = _table(sl_b + sl_s + sl_a, c, "Structure")
-    return _section("structure", title, w, take, _chart(sl_b, c, base, kind="compare"), _rank(cands, include_early), tbl,
-                    this_campaign=this, basis="account")
+    chart_slices = sl_b + sl_s + sl_a
+    tbl = _table(chart_slices, c, "Structure")
+    sub_groups = [
+        {"label": "Budget type (CBO vs ABO)", "items": _chart(sl_b, c, base, kind="compare")["items"]},
+        {"label": "Ad sets per campaign", "items": _chart(sl_s, c, base, kind="compare")["items"]},
+        {"label": "Ads per ad set", "items": _chart(sl_a, c, base, kind="compare")["items"]},
+    ]
+    return _section("structure", title, w, take, _chart(chart_slices, c, base, kind="compare"), _rank(cands, include_early), tbl,
+                    this_campaign=this, basis="account", sub_groups=[g for g in sub_groups if g["items"]])
 
 
 def _bucket(n: int, edges: list[tuple], last: str) -> str:
@@ -1349,10 +1360,63 @@ def _analyse(root: Path, scope: str, frm, to, goal, include_early: bool, money: 
     order = {"placements": 0, "age_gender": 1, "region_device": 2, "audiences": 3, "structure": 4, "budget": 5, "creatives": 6, "copy": 7}
     weight = lambda s: 0 if (c.cid and s["id"] == "structure") else sum(abs(f.get("effect_week_inr") or 0) for f in s["findings"])
     secs.sort(key=lambda s: (-weight(s), order[s["id"]]))
+    summary = _build_account_summary(secs, c.metric)
     return {"scope": scope, "scope_name": name, "window": {"from": c.frm, "to": c.to}, "goal": c.goal, "as_of": c.last,
             "metric": c.metric, "effect_unit": c.unit, "totals": totals, "confidence_rule": CONFIDENCE_RULE,
-            "status_source": st["source"], "status_as_of": st["as_of"], "sections": secs,
+            "status_source": st["source"], "status_as_of": st["as_of"], "sections": secs, "summary": summary,
             "ms": round((time.perf_counter() - t0) * 1000), "ms_by_section": timings}
+
+
+_DIM_LABELS = {
+    "placements": "Placements",
+    "age_gender": "Age & Gender",
+    "audiences": "Audiences",
+    "structure": "Structure (CBO / ABO)",
+    "creatives": "Creatives",
+    "copy": "Ad Copy",
+    "region_device": "Devices & Regions",
+    "budget": "Budget & Pacing",
+}
+
+
+def _build_account_summary(secs: list[dict], metric: str) -> list[dict]:
+    """One concise row per breakdown dimension: what's working, what's hurting, takeaway, and direct launch lever."""
+    rows = []
+    conf_rank = {"strong": 3, "likely": 2, "early": 1}
+    for s in secs:
+        ch = s.get("chart") or {}
+        sec_metric = ch.get("metric") or metric
+        items = [it for it in (ch.get("items") or []) if it.get("value") is not None]
+        eligible = [it for it in items if (it.get("share_spend") or 0) >= MIN_SHARE] or items
+        best = worst = None
+        if eligible:
+            low_is_better = sec_metric == "cpa"
+            ordered = sorted(eligible, key=lambda it: float(it["value"]), reverse=not low_is_better)
+            best_it = ordered[0]
+            best = {"label": best_it["label"], "value": best_it["value"], "metric": sec_metric,
+                    "share_spend": best_it.get("share_spend")}
+            if len(ordered) > 1 and ordered[-1]["label"] != best_it["label"]:
+                worst_it = ordered[-1]
+                worst = {"label": worst_it["label"], "value": worst_it["value"], "metric": sec_metric,
+                         "share_spend": worst_it.get("share_spend")}
+        finds = s.get("findings") or []
+        top_conf = max((f.get("confidence") for f in finds), key=lambda x: conf_rank.get(x, 0), default=None)
+        eff = sum(abs(f.get("effect_week_inr") or 0) for f in finds)
+        launch_lv = next((f["lever"] for f in finds if (f.get("lever") or {}).get("kind") == "test"), None)
+        rows.append({
+            "id": s["id"],
+            "dimension": _DIM_LABELS.get(s["id"], s["title"]),
+            "best": best,
+            "worst": worst,
+            "baseline": ch.get("baseline"),
+            "metric": sec_metric,
+            "takeaway": s.get("takeaway") or "",
+            "confidence": top_conf,
+            "effect_week_inr": round(eff) if eff else 0,
+            "launch_lever": launch_lv,
+            "needs": s.get("needs"),
+        })
+    return rows
 
 
 def _rec_lever(rec: dict, cid: str, name: str) -> dict | None:

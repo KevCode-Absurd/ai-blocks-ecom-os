@@ -113,6 +113,21 @@
 .ov-x-tools .btn svg, .ov-more svg { width:14px; height:14px; }
 
 /* on but not delivering, not sales */
+.ov-acct-slot[hidden] { display:none; }
+.ov-ai-grid { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:10px; }
+.ov-ai-cell { display:grid; gap:6px; align-content:start; padding:11px 12px; border-radius:var(--r-md); border:1px solid var(--line); background:var(--panel-2); text-decoration:none; color:inherit; transition:border-color var(--d-fast), background var(--d-fast); }
+.ov-ai-cell:hover { border-color:var(--violet); background:var(--raise); }
+.ov-ai-head b { font:600 12px/1.2 var(--sans); color:var(--muted); text-transform:uppercase; letter-spacing:.03em; }
+.ov-ai-kv { display:grid; gap:3px; font:500 12px/1.35 var(--sans); }
+.ov-ai-win { color:var(--up); }
+.ov-ai-win strong, .ov-ai-lose strong { color:var(--text); font-weight:600; }
+.ov-ai-win small { color:var(--up); font-weight:500; }
+.ov-ai-lose { color:var(--neg-ink); }
+.ov-ai-lose small { color:var(--neg-ink); font-weight:500; }
+.ov-ai-note { margin:0; font:400 12px/1.4 var(--sans); color:var(--muted); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+@media (max-width:1100px) { .ov-ai-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+@media (max-width:640px) { .ov-ai-grid { grid-template-columns:minmax(0, 1fr); } }
+
 .ov-small .k-body { padding-top:0; }
 .ov-rows { list-style:none; margin:0 calc(-1 * var(--sp-4)); padding:0; }
 .ov-rows li { display:flex; align-items:center; gap:12px; padding:10px var(--sp-4); border-top:1px solid var(--line); }

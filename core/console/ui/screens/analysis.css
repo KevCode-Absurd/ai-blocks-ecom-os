@@ -13,8 +13,44 @@
 
 .an-summary { margin:var(--sp-3) 0; }
 .an-summary:not([hidden]) { padding:var(--sp-4); border-radius:var(--r-lg, 8px); background:var(--panel); box-shadow:var(--sh-inset); }
-.an-main { display:grid; gap:var(--sp-3); min-width:0; margin-top:var(--sp-3); }
-.an-side { min-width:0; }
+.an-main { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:var(--sp-3); min-width:0; margin-top:var(--sp-3); align-items:start; }
+.an-side { min-width:0; grid-column:1 / -1; }
+@media (max-width:1120px) { .an-main { grid-template-columns:minmax(0, 1fr); } }
+
+/* Account Insights Summary Table */
+.an-sum-card { margin-top:var(--sp-3); }
+.an-sum-tw { overflow-x:auto; margin:0 calc(-1 * var(--sp-4)); padding:0 var(--sp-4); }
+.an-sum-tbl { width:100%; border-collapse:collapse; }
+.an-sum-tbl th { font:500 11.5px var(--sans); color:var(--muted); text-transform:uppercase; letter-spacing:.03em; padding:8px 10px; border-bottom:1px solid var(--line); white-space:nowrap; }
+.an-sum-tbl td { padding:10px; border-top:1px solid var(--line); vertical-align:middle; font:400 12.5px/1.45 var(--sans); color:var(--text-2); }
+.an-sum-tbl tbody tr:first-child td { border-top:0; }
+.an-sum-tbl tbody tr:hover td { background:color-mix(in srgb, var(--raise) 45%, transparent); }
+.an-dim-btn { padding:0; border:0; background:none; color:var(--text); font:600 13px var(--sans); cursor:pointer; text-align:left; white-space:nowrap; }
+.an-dim-btn:hover { color:var(--violet); text-decoration:underline; text-underline-offset:2px; }
+.an-sum-pill { display:inline-flex; flex-direction:column; gap:1px; padding:4px 9px; border-radius:var(--r-sm); border:1px solid var(--line); background:var(--panel-2); min-width:128px; }
+.an-sum-pill b { font:600 12px/1.25 var(--sans); color:var(--text); }
+.an-sum-pill span { font:500 11px/1.2 var(--sans); color:var(--muted); }
+.an-sum-pill.good { border-color:color-mix(in srgb, var(--up) 35%, var(--line)); background:color-mix(in srgb, var(--up) 8%, var(--panel-2)); }
+.an-sum-pill.good span { color:var(--up); }
+.an-sum-pill.bad { border-color:color-mix(in srgb, var(--down) 32%, var(--line)); background:color-mix(in srgb, var(--down) 7%, var(--panel-2)); }
+.an-sum-pill.bad span { color:var(--neg-ink); }
+.an-sum-take { max-width:340px; }
+.an-sum-go, .an-launch-btn { height:24px; padding:0 9px; font-size:11.5px; color:var(--violet); border-color:color-mix(in srgb, var(--violet) 38%, var(--line-2)); }
+.an-sum-go:hover, .an-launch-btn:hover { color:var(--text); border-color:var(--violet); }
+.an-card.an-pulse { box-shadow:0 0 0 2px var(--violet); transition:box-shadow 300ms var(--ease); }
+
+/* Visual gender split + grouped structure sub-charts */
+.an-gsplit { display:grid; gap:8px; margin-top:var(--sp-3); }
+.an-gsplit-bar { display:flex; gap:2px; height:8px; border-radius:4px; overflow:hidden; background:var(--raise); }
+.an-gs { display:block; height:100%; }
+.an-gs.g0, .an-gdot.g0 { background:var(--violet); }
+.an-gs.g1, .an-gdot.g1 { background:var(--c2, #4fd08b); }
+.an-gs.g2, .an-gdot.g2 { background:var(--s4, #8e9bba); }
+.an-gdot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:5px; flex:none; align-self:center; }
+.an-groups { display:grid; gap:14px; }
+.an-grp { display:grid; gap:5px; }
+.an-grp + .an-grp { padding-top:10px; border-top:1px solid var(--line); }
+.an-grp-h { font:600 11.5px/1.2 var(--sans); color:var(--muted); text-transform:uppercase; letter-spacing:.03em; }
 
 .an-card .card-h { flex-wrap:wrap; row-gap:6px; }
 .an-ai-btn svg { width:14px; height:14px; fill:none; stroke:var(--violet); stroke-width:1.8; stroke-linejoin:round; }

@@ -791,9 +791,13 @@
       ctx.api(`/api/desk/overview?${qs(r)}`).catch((e) => ({ error: e.message })),
       liveMode ? ctx.api("/api/today/live").catch(() => null) : null,
     ]);
-    // Secondary non-blocking reads (simulator impact & value rules count)
+    // Secondary non-blocking reads (simulator impact, value rules count, and account-level insights summary)
     const impP = (ctx.impact ? ctx.impact() : ctx.api("/api/impact")).catch(() => null);
     const vrP = ctx.api("/api/desk/value-rules").catch(() => null);
+    const acctInsUrl = !liveMode && r.from && r.to
+      ? `/api/desk/analysis?scope=account&from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}`
+      : "/api/desk/analysis?scope=account";
+    const acctInsP = ctx.api(acctInsUrl).catch(() => null);
     el.replaceChildren();
     el.classList.add("td2");
     K.pageInfo({ body: "Am I making money, and what do I do to each live campaign? Every metric follows the date range.", more: "overview" });
@@ -861,7 +865,38 @@
       return;
     }
     const lc = liveCard(ov, ctx, redraw);
+    const acctSlot = h("div", { class: "ov-acct-slot", hidden: true });
+    el.append(acctSlot);
     K.layout(el, "overview", [lc, ndCard(ov, ctx, redraw), nsCard(ov, ctx, redraw)].filter(Boolean));
+    acctInsP.then((a) => {
+      if (tok !== el._ovTok || !acctSlot.isConnected || !a || !Array.isArray(a.summary)) return;
+      const wanted = ["placements", "age_gender", "audiences", "structure"];
+      const byId = new Map(a.summary.map((x) => [x.id, x]));
+      const pick = wanted.map((id) => byId.get(id)).filter((x) => x && (x.best || x.takeaway));
+      if (!pick.length) return;
+      const fVal = (it) => {
+        if (!it || !ok(it.value)) return "—";
+        const m = it.metric || a.metric;
+        const v = m === "cpa" ? fmt.inr(it.value) : (+it.value).toFixed(2) + "×";
+        return ok(it.share_spend) ? `${v} · ${fmt.pct(it.share_spend)}` : v;
+      };
+      const rows = h("div", { class: "ov-ai-grid" }, pick.map((row) => h("a", { class: "ov-ai-cell", href: "#analysis" },
+        h("div", { class: "ov-ai-head" }, h("b", null, row.dimension)),
+        h("div", { class: "ov-ai-kv" },
+          row.best ? h("span", { class: "ov-ai-win" }, "▲ ", h("strong", null, row.best.label), " ", h("small", { class: "num" }, fVal(row.best))) : null,
+          row.worst ? h("span", { class: "ov-ai-lose" }, "▼ ", h("strong", null, row.worst.label), " ", h("small", { class: "num" }, fVal(row.worst))) : null),
+        h("p", { class: "ov-ai-note" }, row.takeaway))));
+      acctSlot.replaceChildren(K.card({
+        id: "ov-acct-insights",
+        title: "Account insights",
+        sub: a.window ? fmt.range(a.window.from, a.window.to) : null,
+        span: 12,
+        help: "What's working across the whole Meta account before drilling campaign by campaign.",
+        tools: [h("a", { class: "btn line sm", href: "#analysis" }, "Full insights")],
+        body: rows,
+      }));
+      acctSlot.hidden = false;
+    });
 
     let curImp = null, curVr = 0;
     let more = moreLine(ov, null, 0);

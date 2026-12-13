@@ -134,6 +134,15 @@
       guide: "overview",
       tabs: [
         { id: "today", label: "Overview", dates: true, hint: "Today's Meta return, profit and live campaigns.", keywords: "meta overview today live campaigns roas poas setup check" },
+        {
+          id: "ad-analytics",
+          label: "Account Insights",
+          defaultChild: "analysis",
+          children: [
+            { id: "analysis", label: "Account Insights", dates: true, hint: "What's working across placements, age & gender, audiences, CBO/ABO structure, and creatives.", keywords: "analysis insights breakdown placements age gender demographics regions funnel cbo abo structure" },
+            { id: "ads", label: "Creatives", dates: true, hint: "Every ad with its hook, hold and return.", keywords: "ad analytics creatives gallery thumbnails hook hold combine library" },
+          ],
+        },
         { id: "weekly-moves", label: "This week's moves", hint: "This week's budget, ad and test moves.", keywords: "weekly moves budget profit poas reallocate fatigue refresh date creative tired briefs winning hooks elements purchase check signal duplicate events holdout lift test plan" },
         {
           id: "manager-group",
@@ -142,15 +151,6 @@
           children: [
             { id: "manager", label: "Campaigns", dates: true, hint: "Campaigns, ad sets and ads, judged on profit.", keywords: "ads manager campaigns adsets table filter" },
             { id: "brand-structure", label: "Funnel Spend", hint: "Spend and profit split by funnel stage, campaign, and ad.", keywords: "structure hierarchy funnel spend split tof mof bof campaign adset creative format tree" },
-          ],
-        },
-        {
-          id: "ad-analytics",
-          label: "Ad Analytics",
-          defaultChild: "ads",
-          children: [
-            { id: "ads", label: "Creatives", dates: true, hint: "Every ad with its hook, hold and return.", keywords: "ad analytics creatives gallery thumbnails hook hold combine library" },
-            { id: "analysis", label: "Breakdowns", dates: true, hint: "Winners and leaks by audience and creative.", keywords: "analysis breakdown placements age gender regions funnel" },
           ],
         },
         {

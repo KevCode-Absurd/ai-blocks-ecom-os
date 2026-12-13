@@ -21,8 +21,10 @@
 .k-art.k-still svg * { animation:none !important; stroke-dashoffset:0; }
 
 /* ------------------------------------------------------------------ (i) help and tooltipped words */
-.k-help, .info { display:inline-grid; place-items:center; width:15px; height:15px; padding:0; flex:none; border:1px solid var(--line-2); border-radius:50%; background:transparent; color:var(--faint);
-  font:600 9.5px/1 var(--sans); font-style:normal; cursor:help; vertical-align:middle; transition:border-color var(--d-fast), color var(--d-fast); }
+.k-help, .info { display:inline-grid; place-items:center; width:15px; height:15px; padding:0; flex:none; margin-left:6px; border:1px solid var(--line-2); border-radius:50%; background:transparent; color:var(--faint);
+  font:600 9.5px/1 var(--sans); font-style:normal; cursor:help; vertical-align:-1px; transition:border-color var(--d-fast), color var(--d-fast); }
+/* Flex/grid parents that already space children via gap don't need extra inline margin */
+:is(.card-h, .k-label, .k-tl, .k-status, .k-stats dt, .hx-ft, .lv-why, .lv-sheet-mode, .ov-x-h, .ov-goal, .ov-c-top, .hub-hint-head, .an-fm, .k-mtitle, .gh-card-head) > :is(.k-help, .info) { margin-left:0; }
 .k-help, .info { position:relative; }
 .k-help::after, .info::after { content:""; position:absolute; inset:-5px; }
 .k-help:hover, .k-help:focus-visible, .info:hover, .info:focus-visible { background:transparent; border-color:var(--accent); color:var(--accent); }

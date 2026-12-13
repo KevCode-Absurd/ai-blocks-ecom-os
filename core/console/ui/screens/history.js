@@ -106,7 +106,7 @@
       help: "The report's front page, from the brand's own data.",
       body: h("ol", { class: "hx-list" }, (d.day_one || []).map((p, i) => h("li", null,
         h("span", { class: "hx-k" }, String(i + 1)),
-        h("div", null, h("b", null, p.title), p.text ? K.help(p.text) : null)))) });
+        h("div", { class: "hx-ft" }, h("b", null, p.title), p.text ? K.help(p.text) : null)))) });
   }
 
   function findingsCard(d) {

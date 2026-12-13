@@ -441,7 +441,9 @@ def _from_findings(b: _B) -> list[dict]:
     out, seen = [], set()
     for a, early in ((b.a, False), (b.a_early, True)):
         for sec in a["sections"]:
-            if sec["id"] == "structure" and early:
+            # Account-wide structure comparisons (e.g. "Campaigns with 1 ad set", CBO vs ABO) are account-level
+            # insights, not levers inside an individual running campaign.
+            if sec["id"] == "structure" or sec.get("basis") == "account":
                 continue
             for f in sec["findings"]:
                 lv = f.get("lever")

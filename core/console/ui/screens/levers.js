@@ -44,6 +44,40 @@
   const anchor = (kind) => (GUIDE[kind] || { more: "levers" }).more;
   const money = (v) => fmt.inrFull(v);
 
+  function buildLaunchBlueprint(lv, camp) {
+    const target = String(lv.target_name || "New Test").trim();
+    const why = String(lv.why || "").trim();
+    const val = lv.value;
+    const adset = { name: target };
+    if (val && typeof val === "object") {
+      if (val.age && /^\d+-\d+$/.test(String(val.age))) {
+        const [mn, mx] = String(val.age).split("-").map(Number);
+        if (mn) adset.age_min = mn;
+        if (mx) adset.age_max = mx;
+      } else if (val.age && /^65\+/.test(String(val.age))) {
+        adset.age_min = 65; adset.age_max = 65;
+      }
+      if (val.gender) {
+        const g = String(val.gender).toLowerCase();
+        if (g === "female" || g === "women") adset.gender = "female";
+        else if (g === "male" || g === "men") adset.gender = "male";
+      }
+    }
+    return {
+      title: `Test: ${target}`,
+      prompt: [why || `Test ${target}`, camp ? `Based on ${camp}` : ""].filter(Boolean).join(". "),
+      campaign: { name: `Test - ${target}`.slice(0, 80) },
+      adsets: [adset],
+    };
+  }
+
+  function openInLaunchStudio(lv, camp) {
+    try {
+      sessionStorage.setItem("aib-launch-blueprint", JSON.stringify(buildLaunchBlueprint(lv, camp)));
+    } catch (e) { /* storage unavailable */ }
+    location.hash = "#launch";
+  }
+
   function verb(lv) {
     if (lv.verb) return lv.verb;
     if (lv.kind === "budget") return +lv.proposed > +lv.current ? "Raise budget" : "Cut budget";
@@ -112,9 +146,19 @@
   }
 
   /* current -> proposed, with the editor for budgets */
-  function changeEl(lv, state) {
+  function changeEl(lv, state, camp) {
     const ed = lv.editable || { type: "none" };
     const box = h("span", { class: "lv-change" });
+    if (lv.kind === "test") {
+      const go = h("button", {
+        type: "button",
+        class: "btn line sm lv-launch",
+        title: "Open Launch Studio pre-filled with this test so you can review and publish",
+        onclick: (e) => { e.stopPropagation(); openInLaunchStudio(lv, camp); },
+      }, "Launch test");
+      box.append(go);
+      return box;
+    }
     if (lv.kind === "budget" || lv.kind === "shift_budget") {
       if (lv.kind === "budget") box.append(h("span", { class: "lv-cur" }, money(lv.current)), h("span", { class: "lv-arrow", "aria-hidden": "true" }, "→"));
       if (ed.type === "money") {
@@ -246,7 +290,7 @@
           tabindex: "0", dataset: { id: lv.id, kind: lv.kind } },
           h("span", { class: "lv-c" }, box),
           h("span", { class: "lv-what" }, h("span", { class: "lv-verb" }, verb(lv)), h("span", { class: "lv-target", title: lv.target_name }, lv.target_name)),
-          changeEl(lv, st),
+          changeEl(lv, st, camp),
           isCat(lv) ? spendEl(lv) : effectEl(lv.effect_week_inr, unit, lv.profit_week_inr),
           h("span", { class: "lv-cf" }, confEl(lv.confidence)),
           h("span", { class: "lv-why" }, h("span", { class: "lv-why-t", title: lv.blocked || lv.why },
@@ -341,7 +385,7 @@
                 foot.querySelectorAll("button").forEach((x) => { x.disabled = false; });
                 throw e;
               }
-              showResults(r, rows);
+              showResults(r, rows, picks, camp, close);
               foot.replaceChildren(h("button", { type: "button", class: "btn primary", onclick: () => close() }, "Done"));
               foot.querySelector("button").focus();
               follow(r, rows);
@@ -361,12 +405,24 @@
       res.replaceChildren(h("span", { class: "lv-s-i", html: UI.icons[icon] }), h("span", null, message || status || ""));
     }
 
-    function showResults(r, rows) {
+    function showResults(r, rows, picks, camp, close) {
+      const byId = new Map((picks || []).map((lv) => [lv.id, lv]));
       for (const x of r.results || []) {
         const li = rows.get(x.id);
         if (!li) continue;
         const wait = x.ok && x.status === "running";
         resLine(li, wait ? null : x.ok, x.status, x.message || (x.ok ? "Done" : "Not made"));
+        const lv = byId.get(x.id);
+        if (x.ok && lv && lv.kind === "test") {
+          const res = li.querySelector(".lv-s-res");
+          if (res) {
+            res.append(h("button", {
+              type: "button",
+              class: "btn line sm lv-launch",
+              onclick: () => { close && close(); openInLaunchStudio(lv, camp); },
+            }, "Open in Launch Studio"));
+          }
+        }
       }
     }
 
