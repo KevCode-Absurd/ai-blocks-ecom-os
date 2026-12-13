@@ -41,6 +41,10 @@
     newPromptType: "best",
     newPromptWords: "category",
     newPromptText: "",
+    editPromptId: "",
+    editPromptType: "best",
+    editPromptWords: "category",
+    editPromptText: "",
     planCount: 24,
     ncwText: null,
     telPeriod: new Date().toISOString().slice(0, 7),
@@ -827,6 +831,61 @@
         (r) => ((r.prompts || []).slice(-1)[0] || {}).kind === "branded" ? "Added. It names your brand, so it only checks facts." : "Added.");
       if (res) { S.newPromptText = ""; draw(); }
     };
+    qIn.addEventListener("keydown", (e) => { if (e.key === "Enter") addPrompt(); });
+
+    const startEdit = (p) => {
+      S.editPromptId = p.id;
+      S.editPromptType = p.type || "best";
+      S.editPromptWords = p.words || "category";
+      S.editPromptText = p.query || "";
+      draw();
+    };
+    const cancelEdit = () => { S.editPromptId = ""; draw(); };
+    const saveEdit = async (p) => {
+      const q = noEmDash(String(S.editPromptText || "").trim());
+      if (!q) { K.toast("Question text cannot be empty.", "warn"); return; }
+      const res = await post("/api/desk/seo/geo/plan_queries",
+        { action: "edit", prompt_id: p.id, type: S.editPromptType, words: S.editPromptWords, query: q },
+        (r) => {
+          const updated = (r.prompts || []).find((x) => x.id === p.id);
+          return updated && updated.kind === "branded" ? "Saved. It names your brand, so it only checks facts." : "Question updated.";
+        });
+      if (res) { S.editPromptId = ""; draw(); }
+    };
+
+    const renderPromptRow = (p) => {
+      if (S.editPromptId === p.id) {
+        const eType = h("select", { class: "field sm", "aria-label": "Question type" },
+          (d.question_types || []).map((t) => h("option", { value: t.id, selected: S.editPromptType === t.id || null }, t.label)));
+        eType.addEventListener("change", () => { S.editPromptType = eType.value; });
+        const eWords = h("select", { class: "field sm", "aria-label": "Word style" },
+          [["category", "Category words"], ["buyer", "Buyer words"]].map(([v, l]) => h("option", { value: v, selected: S.editPromptWords === v || null }, l)));
+        eWords.addEventListener("change", () => { S.editPromptWords = eWords.value; });
+        const eText = h("input", { class: "field sm", type: "text", value: S.editPromptText, "aria-label": "Question text" });
+        eText.addEventListener("input", () => { S.editPromptText = eText.value; });
+        eText.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") saveEdit(p);
+          if (e.key === "Escape") cancelEdit();
+        });
+        setTimeout(() => { eText.focus(); eText.select(); }, 0);
+        return h("div", { class: ["sg-prompt-row", "editing", p.enabled === false && "off"] },
+          h("div", { style: { display: "grid", gridTemplateColumns: "150px 140px 1fr auto auto", gap: "8px", alignItems: "center", width: "100%" } },
+            eType, eWords, eText,
+            h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: () => saveEdit(p) }, "Save"),
+            h("button", { type: "button", class: "btn text sm", onclick: cancelEdit }, "Cancel")));
+      }
+      return h("div", { class: ["sg-prompt-row", p.enabled === false && "off"] },
+        h("div", { style: { display: "flex", alignItems: "center", gap: "8px", flex: "1", minWidth: "220px", cursor: "pointer" }, title: "Double-click to edit", ondblclick: () => startEdit(p) },
+          h("span", { class: "sg-stage-badge" }, TYPE_SHORT[p.type] || p.type),
+          p.words ? h("span", { class: "sg-sub" }, `${p.words} words`) : null,
+          h("span", { style: { fontSize: "12.5px" } }, noEmDash(p.query))),
+        h("div", { style: { display: "flex", gap: "6px" } },
+          h("button", { type: "button", class: "btn line sm", onclick: () => startEdit(p) }, "Edit"),
+          h("button", { type: "button", class: "btn line sm", onclick: () => post("/api/desk/seo/geo/plan_queries", { action: "toggle", prompt_id: p.id, enabled: p.enabled === false }) },
+            p.enabled === false ? "Turn on" : "Turn off"),
+          h("button", { type: "button", class: "btn text sm", onclick: () => post("/api/desk/seo/geo/plan_queries", { action: "delete", prompt_id: p.id }) }, "Delete")));
+    };
+
     const neutral = prompts.filter((p) => p.kind !== "branded").length;
     const promptCard = K.card({
       id: "sg-prompts-card",
@@ -841,15 +900,7 @@
       body: h("div", { style: { display: "grid", gap: "12px" } },
         h("div", { style: { display: "grid", gridTemplateColumns: "170px 150px 1fr auto", gap: "8px", alignItems: "center" } }, typeSel, wordsSel, qIn,
           h("button", { type: "button", class: "btn primary sm", onclick: addPrompt }, "Add")),
-        h("div", { class: "sg-prompt-list" }, prompts.map((p) => h("div", { class: ["sg-prompt-row", p.enabled === false && "off"] },
-          h("div", { style: { display: "flex", alignItems: "center", gap: "8px", flex: "1", minWidth: "220px" } },
-            h("span", { class: "sg-stage-badge" }, TYPE_SHORT[p.type] || p.type),
-            p.words ? h("span", { class: "sg-sub" }, `${p.words} words`) : null,
-            h("span", { style: { fontSize: "12.5px" } }, noEmDash(p.query))),
-          h("div", { style: { display: "flex", gap: "6px" } },
-            h("button", { type: "button", class: "btn line sm", onclick: () => post("/api/desk/seo/geo/plan_queries", { action: "toggle", prompt_id: p.id, enabled: p.enabled === false }) },
-              p.enabled === false ? "Turn on" : "Turn off"),
-            h("button", { type: "button", class: "btn text sm", onclick: () => post("/api/desk/seo/geo/plan_queries", { action: "delete", prompt_id: p.id }) }, "Delete")))))),
+        h("div", { class: "sg-prompt-list" }, prompts.map(renderPromptRow))),
     });
 
     // Same-name companies

@@ -193,7 +193,7 @@ def post_geo_plan_queries(root: Path, body: dict, ctx: dict) -> dict:
             words=str(body.get("words") or "").strip(),
             stage=str(body.get("stage") or "").strip(),
             query=str(body.get("query") or ""),
-            enabled=body.get("enabled") if "enabled" in body else (None if action == "toggle" else True),
+            enabled=body.get("enabled") if "enabled" in body else (None if action in ("toggle", "edit") else True),
         )
     preserve_custom = bool(body.get("preserve_custom", True))
     if body.get("count_per_stage") not in (None, "") and body.get("count") in (None, ""):
