@@ -617,7 +617,7 @@
           h("div", { class: "hub-hint-head" },
             h("h2", { class: "hub-hint-title" }, leafTab.label),
             h("nav", { class: "hub-hint-links", "aria-label": `${leafTab.label} help` },
-              h("a", { class: "hub-guide-link", href: "/guide#" + guideAt(leafTab, hub), target: "_blank", rel: "noopener" }, "Learn more"))),
+              h("a", { class: "hub-guide-link", href: "/guide#" + guideAt(leafTab, hub), target: "aib-guide" }, "Learn more"))),
           h("p", { class: "hub-hint-text" }, leafTab.hint))
       : null;
 

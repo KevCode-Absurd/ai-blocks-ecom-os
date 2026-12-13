@@ -2833,6 +2833,26 @@
       else _onReturn();
     });
     window.addEventListener("aib:window-focus", _onReturn);
+    // Keep /guide ("Learn more") to a single reusable window/tab even on repeated clicks.
+    document.addEventListener("click", (e) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+      if (!a || a.hasAttribute("download")) return;
+      let u;
+      try { u = new URL(a.getAttribute("href"), location.href); } catch { return; }
+      if (u.origin !== location.origin || u.pathname.replace(/\/+$/, "") !== "/guide") return;
+      if (!a.target || a.target === "_self") return;
+      if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.open_window === "function") {
+        e.preventDefault();
+        window.pywebview.api.open_window(u.href);
+        return;
+      }
+      const w = window.open(u.href, "aib-guide");
+      if (w) {
+        e.preventDefault();
+        try { w.focus(); } catch {}
+      }
+    });
   }
   // lib.js is the first deferred script: while it runs, readyState is already "interactive" but the screen files after
   // it have not run yet. DOMContentLoaded fires only after every deferred script, so wait for it unless the page is done.

@@ -238,7 +238,7 @@
     return { c, more: more || null };
   }
   const guideLink = (id) => h("div", { style: { marginTop: "6px" } },
-    h("a", { href: "/guide#" + id, target: "_blank", rel: "noopener", class: "k-learn", style: { color: "var(--violet)", font: "500 12px var(--sans)", textDecoration: "none" } }, "Learn more"));
+    h("a", { href: "/guide#" + id, target: "aib-guide", class: "k-learn", style: { color: "var(--violet)", font: "500 12px var(--sans)", textDecoration: "none" } }, "Learn more"));
   const withMore = (c, more) => (more ? [content(c), guideLink(more)] : content(c));
   const flat = (x) => [].concat(x).flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false)
     .map((n) => (n instanceof Node ? n : document.createTextNode(String(n))));

@@ -282,7 +282,7 @@
             onclick: () => { S.tab = id; S.cat = "All"; S.q = ""; draw(); },
           }, lbl))),
         h("div", { class: "gh-search-row" },
-          h("a", { class: "btn line sm", href: "/guide", target: "_blank", rel: "noopener" }, "Open Full Reference Guide")));
+          h("a", { class: "btn line sm", href: "/guide", target: "aib-guide" }, "Open Full Reference Guide")));
 
       const body = h("div", { class: "gh-shell" }, top);
 
@@ -341,7 +341,7 @@
               stepsEl,
               h("div", { class: "gh-card-foot" },
                 h("a", { class: "btn primary sm", href: wf.target }, `${wf.cta} ->`),
-                h("a", { class: "hub-guide-link", href: `/guide#${wf.guideAnchor}`, target: "_blank", rel: "noopener" }, "Deep docs")));
+                h("a", { class: "hub-guide-link", href: `/guide#${wf.guideAnchor}`, target: "aib-guide" }, "Deep docs")));
           }));
         }
 
@@ -373,7 +373,7 @@
             h("div", { class: "gh-term-formula" }, g.formula),
             h("div", { class: "gh-card-foot" },
               h("a", { class: "btn line xs", href: g.link }, "Open screen ->"),
-              h("a", { class: "hub-guide-link", href: `/guide#${g.anchor}`, target: "_blank", rel: "noopener" }, "Learn more")))));
+              h("a", { class: "hub-guide-link", href: `/guide#${g.anchor}`, target: "aib-guide" }, "Learn more")))));
         }
 
         renderGloss();

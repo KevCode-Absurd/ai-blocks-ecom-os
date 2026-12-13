@@ -436,14 +436,14 @@ def error_page(msg: str) -> str:
     return PAGE.format(title=_esc(APP_NAME), body=body, script=script)
 
 
-# Links: another site opens in the normal browser; a console page meant for a new tab (the guide) opens in a second
-# window. Downloads (attachment answers, blob: links) stay with the window engine, which asks where to save.
+# Links: another site opens in the normal browser; a console page meant for a new tab (the guide) opens in a single
+# reusable secondary window. Downloads (attachment answers, blob: links) stay with the window engine, which asks where to save.
 LINKS_JS = r"""(function(){if(window.__aibDesk)return;window.__aibDesk=1;
 document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;
 if(!a||a.hasAttribute('download'))return;var u;try{u=new URL(a.getAttribute('href'),location.href)}catch(x){return}
 var web=u.protocol==='http:'||u.protocol==='https:';
 if((web&&u.origin!==location.origin)||u.protocol==='mailto:'){e.preventDefault();window.pywebview.api.open_external(u.href);return}
-if(web&&a.target==='_blank'){e.preventDefault();window.pywebview.api.open_window(u.href)}},true);})();"""
+if(web&&a.target&&a.target!=='_self'&&a.target!=='_top'&&a.target!=='_parent'){e.preventDefault();window.pywebview.api.open_window(u.href)}},true);})();"""
 
 SHORTCUT_JS = r"""(function(){if(document.getElementById('aib-sc'))return;var b=document.createElement('div');b.id='aib-sc';
 b.setAttribute('role','status');b.style.cssText='position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:99999;'+
@@ -496,11 +496,70 @@ class Api:
     def open_window(self, url: str) -> bool:
         if not state.is_own(url, self._app.server.url):
             return self.open_external(url)
+        import urllib.parse
         import webview
-        w = webview.create_window(f"{APP_NAME} · Guide" if "/guide" in str(url) else APP_NAME, str(url),
-                                  width=1100, height=820, js_api=self, background_color=self._app.bg)
-        w.events.loaded += lambda: w.run_js(LINKS_JS)
-        return True
+
+        target_url = str(url)
+        parsed = urllib.parse.urlsplit(target_url)
+        is_guide = parsed.path.rstrip("/") == "/guide"
+        key = "guide" if is_guide else (parsed.path.rstrip("/") or "secondary")
+        title = f"{APP_NAME} · Guide" if is_guide else APP_NAME
+
+        with self._app._child_lock:
+            existing = self._app._child_windows.get(key)
+            if existing is not None and existing not in getattr(webview, "windows", ()):
+                self._app._child_windows.pop(key, None)
+                existing = None
+
+            if existing is not None:
+                try:
+                    cur = existing.get_current_url() or ""
+                except Exception:
+                    cur = ""
+                cur_p = urllib.parse.urlsplit(cur)
+                same_doc = (
+                    cur_p.scheme == parsed.scheme
+                    and cur_p.netloc == parsed.netloc
+                    and cur_p.path.rstrip("/") == parsed.path.rstrip("/")
+                )
+                navigated = False
+                if same_doc and parsed.fragment:
+                    try:
+                        frag_js = json.dumps("#" + parsed.fragment)
+                        existing.run_js(
+                            f"if(location.hash==={frag_js}){{window.dispatchEvent(new HashChangeEvent('hashchange'))}}"
+                            f"else{{location.hash={frag_js}}}"
+                        )
+                        navigated = True
+                    except Exception:
+                        navigated = False
+                if not navigated:
+                    try:
+                        existing.load_url(target_url)
+                    except Exception:
+                        self._app._child_windows.pop(key, None)
+                        existing = None
+                if existing is not None:
+                    self._app._focus_child_window(existing)
+                    return True
+
+            w = webview.create_window(
+                title, target_url,
+                width=1100, height=820, js_api=self, background_color=self._app.bg,
+                text_select=True, zoomable=True,
+            )
+            if w is None:
+                return False
+            self._app._child_windows[key] = w
+
+            def _on_child_closed():
+                with self._app._child_lock:
+                    if self._app._child_windows.get(key) is w:
+                        self._app._child_windows.pop(key, None)
+
+            w.events.closed += _on_child_closed
+            w.events.loaded += lambda: w.run_js(LINKS_JS)
+            return True
 
     def pick_brand(self):
         import webview
@@ -683,6 +742,8 @@ class App:
         self.brand: Path | None = None
         self.window = None
         self._closed = False
+        self._child_windows: dict[str, object] = {}
+        self._child_lock = threading.Lock()
         self.place: dict = {}
         self.bg = "#FFFFFF"
         self.icon: str | None = None
@@ -765,6 +826,37 @@ class App:
     def on_resized(self, width, height) -> None:
         if not self.place.get("maximized"):
             self.place.update(width=int(width), height=int(height))
+
+    def _focus_child_window(self, w) -> None:
+        """Bring an existing secondary window (e.g. Guide) back to the foreground."""
+        if w is None:
+            return
+        try:
+            w.restore()
+            w.show()
+            w.on_top = True
+            w.on_top = False
+        except Exception:
+            pass
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                u32 = ctypes.windll.user32
+                hwnd = 0
+                native_handle = getattr(getattr(w, "gui", None), "Handle", None)
+                if native_handle is not None:
+                    try:
+                        hwnd = int(native_handle.ToInt64())
+                    except Exception:
+                        hwnd = int(native_handle)
+                if not hwnd and getattr(w, "title", None):
+                    hwnd = int(u32.FindWindowW(None, str(w.title)) or 0)
+                if hwnd:
+                    if u32.IsIconic(hwnd):
+                        u32.ShowWindow(hwnd, 9)   # SW_RESTORE
+                    u32.SetForegroundWindow(hwnd)
+            except Exception:
+                pass
 
     def focus(self) -> bool:
         w = self.window
@@ -880,6 +972,14 @@ class App:
             server.stop() (5s max) time to finish cleanly before hard-exiting."""
             self._closed = True
             self.window = None
+            with self._child_lock:
+                children = list(self._child_windows.values())
+                self._child_windows.clear()
+            for cw in children:
+                try:
+                    cw.destroy()
+                except Exception:
+                    pass
             try:
                 root = self.server.brand_root() or self.brand
                 self.settings.update(window=self.place, port=self.server.port)

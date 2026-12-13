@@ -431,6 +431,86 @@ def test_pages_escape_the_brand_name():
     assert "<b>" not in loading_page("<b>Evil</b>") and "&lt;b&gt;Evil" in loading_page("<b>Evil</b>")
 
 
+def test_open_window_reuses_single_guide_window(monkeypatch):
+    import types
+    from core.desktop import app as desktop_app
+
+    class _Event:
+        def __init__(self):
+            self.fns = []
+
+        def __iadd__(self, fn):
+            self.fns.append(fn)
+            return self
+
+        def fire(self):
+            for fn in list(self.fns):
+                fn()
+
+    class _FakeWin:
+        def __init__(self, title, url):
+            self.title = title
+            self.url = url
+            self.events = types.SimpleNamespace(loaded=_Event(), closed=_Event())
+            self.js_calls = []
+            self.loaded_urls = []
+            self.focused = 0
+            self.on_top = False
+
+        def get_current_url(self):
+            return self.url
+
+        def run_js(self, code):
+            self.js_calls.append(code)
+
+        def load_url(self, url):
+            self.url = url
+            self.loaded_urls.append(url)
+
+        def restore(self):
+            self.focused += 1
+
+        def show(self):
+            pass
+
+    created = []
+    fake_webview = types.SimpleNamespace(windows=[])
+
+    def _create_window(title, url, **kwargs):
+        w = _FakeWin(title, url)
+        created.append(w)
+        fake_webview.windows.append(w)
+        return w
+
+    fake_webview.create_window = _create_window
+    monkeypatch.setitem(sys.modules, "webview", fake_webview)
+
+    args = types.SimpleNamespace(timing=None, port=None, cloud_url=None, brand_folder=None, debug=False)
+    a = desktop_app.App(args)
+    a.server = types.SimpleNamespace(url="http://127.0.0.1:61234")
+    api = desktop_app.Api(a)
+
+    # First click opens one Guide window
+    assert api.open_window("http://127.0.0.1:61234/guide#overview") is True
+    assert len(created) == 1
+
+    # Second click (same or different section) reuses the exact same Guide window
+    assert api.open_window("http://127.0.0.1:61234/guide#poas") is True
+    assert len(created) == 1
+    assert created[0].focused >= 1
+    assert any("#poas" in js for js in created[0].js_calls)
+
+    # Third click (same anchor again) still keeps a single Guide window
+    assert api.open_window("http://127.0.0.1:61234/guide#poas") is True
+    assert len(created) == 1
+
+    # After user closes the Guide window, the next click opens a fresh single window
+    fake_webview.windows.remove(created[0])
+    created[0].events.closed.fire()
+    assert api.open_window("http://127.0.0.1:61234/guide#tiles") is True
+    assert len(created) == 2
+
+
 # ------------------------------------------------------------------ end to end (a real window; opt in)
 
 def test_end_to_end_app(tmp_path):
