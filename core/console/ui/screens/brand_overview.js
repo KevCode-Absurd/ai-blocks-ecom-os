@@ -247,9 +247,6 @@
       ],
       max: 8,
       editLabel: "Edit metrics",
-      tools: [
-        h("a", { class: "btn line sm", href: "#today" }, "Meta Overview ->"),
-      ],
     });
   }
 

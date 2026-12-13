@@ -368,10 +368,6 @@
         : "Google Ads not connected. No numbers are made up.",
       max: 6,
       numbers,
-      tools: [
-        h("button", { type: "button", class: "btn line sm", onclick: () => window.MetaGuard && window.MetaGuard.openDiagnose({ api: window.UI.api }) }, "Diagnose Drop"),
-        h("a", { class: "btn line sm", href: "#mix" }, "Channels Mix ->"),
-      ],
     });
   }
 

@@ -466,6 +466,7 @@ input[type="file"].field::file-selector-button:hover { background:var(--panel); 
 
 /* buttons */
 .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:32px; padding:0 13px; border:0; border-radius:var(--r-md); font:500 13px var(--sans); cursor:pointer; text-decoration:none; white-space:nowrap; transition:transform var(--d-fast), box-shadow var(--d-fast), background var(--d-fast), border-color var(--d-fast), opacity var(--d-fast); }
+.btn[hidden] { display:none !important; }
 .btn.sm { height:28px; padding:0 10px; font-size:12px; }
 .btn.primary { background:var(--btn); color:var(--btn-text); box-shadow:0 1px 2px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.16); }
 .btn.primary:hover { opacity:.92; box-shadow:0 3px 10px -2px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.22); }

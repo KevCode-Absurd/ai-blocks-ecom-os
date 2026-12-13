@@ -95,8 +95,8 @@
 :root[data-look="town"] .btn.primary { background:var(--btn); color:var(--btn-text); box-shadow:0 3px 0 var(--go-d); }
 :root[data-look="town"] .btn.primary:hover { opacity:1; filter:brightness(1.07); box-shadow:0 3px 0 var(--go-d); }
 :root[data-look="town"] .btn.primary:active { transform:translateY(2px); box-shadow:0 1px 0 var(--go-d); }
-:root[data-look="town"] .btn.line { background:var(--panel); border:1.5px solid var(--line-2); box-shadow:0 1px 0 var(--line-2); }
-:root[data-look="town"] .btn.line:hover { background:var(--raise); border-color:color-mix(in srgb, var(--text) 32%, transparent); box-shadow:0 1px 0 var(--line-2); }
+:root[data-look="town"] .btn.line { background:var(--panel); border:1px solid var(--line-2); box-shadow:none; }
+:root[data-look="town"] .btn.line:hover { background:var(--raise); border-color:color-mix(in srgb, var(--text) 30%, transparent); box-shadow:none; }
 :root[data-look="town"] .btn.line:active { transform:translateY(1px); box-shadow:none; }
 :root[data-look="town"] .field { border:2px solid var(--line-2); border-radius:var(--r-md); }
 

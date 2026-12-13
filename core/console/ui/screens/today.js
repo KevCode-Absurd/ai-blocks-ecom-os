@@ -810,34 +810,25 @@
     }
 
     // Unified top headline & customizable KPI tiles - ALWAYS reflecting the selected date range
-    const sweepBtn = window.MetaGuard ? window.MetaGuard.sweepButton(ctx) : null;
-    const creativeReadBtn = h("button", { type: "button", class: "btn line sm", onclick: () => window.MetaGuard && window.MetaGuard.openCreativeRead(ctx), title: "Weekly Creative Read with 72h new-ad protection" }, "Creative Read");
     let revMode = getRevMode();
-    const brandHubLink = h("a", {
-      class: "btn line sm",
-      href: "#brand-overview",
-      hidden: revMode !== "overall",
-      title: "Open Overall Brand Executive Hub",
-    }, "Overall Brand ->");
     let headerNode = null;
     const revSeg = K.seg(
       [
-        { value: "platform", label: "Meta attributed" },
-        { value: "overall", label: "Overall store" },
+        { value: "platform", label: "Meta" },
+        { value: "overall", label: "Store" },
       ],
       revMode,
       (next) => {
         revMode = setRevMode(next);
-        brandHubLink.hidden = revMode !== "overall";
         if (headerNode && headerNode.isConnected && t && t.series && t.series.length) {
           const updated = header(t, liveTools, ov, liveMode, revMode);
           headerNode.replaceWith(updated);
           headerNode = updated;
         }
       },
-      { small: true, label: "Revenue attribution mode" }
+      { small: true, label: "Revenue view: Meta attributed vs Overall store" }
     );
-    const liveTools = [revSeg.el, sweepBtn, creativeReadBtn, brandHubLink].filter(Boolean);
+    const liveTools = [revSeg.el];
 
     if (t && t.series && t.series.length) {
       headerNode = header(t, liveTools, ov, liveMode, revMode);
