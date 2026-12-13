@@ -798,7 +798,7 @@
       }
       if (res.mode === "open_launch") {
         act.state = "executed";
-        act.result = "Opened in Launch";
+        act.result = "Opened in Launch Studio";
         const seed = res.draft_seed || {
           title: act.title || act.entity_name || "Atlas AI Launch Draft",
           prompt: act.note || act.why || act.title || "",
@@ -811,21 +811,19 @@
           },
           adsets: [],
         };
+        const bp = seed.campaign ? seed : {
+          title: seed.title || act.title || "Atlas AI Draft",
+          prompt: seed.prompt || seed.note || act.note || act.why || "",
+          campaign: { name: seed.name || seed.title || act.title || "Atlas AI Launch" },
+          adsets: seed.adsets || [],
+        };
         try {
           sessionStorage.setItem("aib-copilot-launch", JSON.stringify(seed));
-          // Also populate Launch's standard blueprint handoff key so #launch loads it automatically
-          const bp = seed.campaign ? seed : {
-            title: seed.title || act.title || "Atlas AI Draft",
-            prompt: seed.prompt || seed.note || act.note || act.why || "",
-            campaign: { name: seed.name || seed.title || act.title || "Atlas AI Launch" },
-            adsets: seed.adsets || [],
-          };
           sessionStorage.setItem("aib-launch-blueprint", JSON.stringify(bp));
         } catch (e) { /* private mode */ }
         if (S.dockOpen) closeDock();
-        if (window.MetaGuard) window.MetaGuard.openDraftBuilder({ api: window.UI.api }, { offer: (bp && bp.title) || "AtlasDraft" });
-        else location.hash = "#manager";
-        if (!silentToast) toast("Opened launch draft in Launch Builder", "ok");
+        location.hash = "#launch";
+        if (!silentToast) toast("Opened launch draft in Launch Studio", "ok");
       } else if (res.mode === "navigate") {
         act.state = "executed";
         const target = String(res.screen || act.screen || "today").replace(/^#/, "");
@@ -849,13 +847,41 @@
         refreshSchedulesOnly();
         if (!silentToast) toast("Scheduled action cancelled", "ok");
       } else {
-        act.state = "executed";
-        act.ticket_id = (res.ticket && res.ticket.id) || res.ticket_id || act.ticket_id || null;
-        act.result = (res.ticket && res.ticket.result) || res.result || null;
-        refreshSchedulesOnly();
-        if (!silentToast) {
-          toast(isLiveMode() ? "Executed via Claude Meta MCP" : "Recorded in dry-run mode", "ok");
+        const tk = res.ticket || {};
+        const tid = tk.ticket_id || tk.id || res.ticket_id || act.ticket_id || null;
+        act.ticket_id = tid;
+        act.result = tk.result || res.result || null;
+        if (tk.status === "running" && tid) {
+          act.state = "executed";
+          syncAllViews({ keepComposer: true });
+          if (!silentToast) toast(act.result || "Executing in Meta via Direct MCP…", "ok");
+          // Poll /api/controls briefly so the card shows the real verified Meta MCP receipt
+          let finalHit = null;
+          for (let i = 0; i < 16; i++) {
+            await new Promise((r) => setTimeout(r, 1500));
+            const ctlRes = await UI.api("/api/controls", { fresh: true }).catch(() => null);
+            const rows = Array.isArray(ctlRes) ? ctlRes : ((ctlRes && ctlRes.items) || []);
+            const hit = rows.find((x) => x && x.ticket_id === tid);
+            if (hit && (hit.status === "done" || hit.status === "failed")) {
+              finalHit = hit;
+              break;
+            }
+          }
+          if (finalHit) {
+            act.result = finalHit.result || act.result;
+            act.state = finalHit.status === "failed" ? "failed" : "executed";
+            if (!silentToast) {
+              toast(finalHit.result || (finalHit.status === "done" ? "Verified in Meta" : "Meta action failed"), finalHit.status === "failed" ? "err" : "ok");
+            }
+            if (finalHit.status === "done") window.dispatchEvent(new CustomEvent("aib:live-synced"));
+          }
+        } else {
+          act.state = tk.status === "failed" ? "failed" : "executed";
+          if (!silentToast) {
+            toast(act.result || (isLiveMode() ? "Executed via Direct Meta MCP" : "Recorded in dry-run mode"), tk.status === "failed" ? "err" : "ok");
+          }
         }
+        refreshSchedulesOnly();
       }
       return true;
     } catch (e) {
@@ -911,93 +937,32 @@
     }
   }
 
-  /* ------------------------------------------------------------------ Voice Input (MediaRecorder + Gemini Transcribe) */
+  /* ------------------------------------------------------------------ Voice Input (Unified UI.voice: MediaRecorder + Multi-provider Transcribe + Browser Speech Fallback) */
+  let _chatVoice = null;
   async function toggleVoice() {
-    if (S.voice.recording && _rec) {
-      try { _rec.stop(); } catch (e) { /* ignore */ }
+    if (!UI.voice) {
+      toast("Microphone capture is unavailable in this browser — type your message instead.", "err");
       return;
     }
-    if (S.voice.transcribing) return;
-
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
-      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) {
-        toast("Microphone capture is unavailable in this browser — type your message instead.", "err");
-        return;
-      }
-      const sr = new SR();
-      sr.lang = "en-IN";
-      sr.interimResults = false;
-      S.voice.recording = true;
-      S.voice.recSec = 0;
-      updateMicButtons();
-      sr.onresult = (ev) => {
-        const spoken = Array.from(ev.results).map((r) => r[0].transcript).join(" ").trim();
-        if (spoken) appendVoiceText(spoken);
-      };
-      sr.onerror = () => toast("Voice input stopped. Check mic permission.", "err");
-      sr.onend = () => { S.voice.recording = false; updateMicButtons(); };
-      sr.start();
-      return;
-    }
-
-    try {
-      _recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch (e) {
-      toast("Allow microphone access to speak to Atlas AI.", "err");
-      return;
-    }
-
-    const mime =
-      ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find(
-        (m) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)
-      ) || "";
-    _recChunks = [];
-    _rec = mime ? new MediaRecorder(_recStream, { mimeType: mime }) : new MediaRecorder(_recStream);
-    _rec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) _recChunks.push(ev.data); };
-    _rec.onstop = async () => {
-      clearInterval(_recTick);
-      if (_recStream) { _recStream.getTracks().forEach((tr) => tr.stop()); _recStream = null; }
-      S.voice.recording = false;
-      const blob = new Blob(_recChunks, { type: (_rec && _rec.mimeType) || "audio/webm" });
-      _rec = null;
-      _recChunks = [];
-      if (blob.size < 200) { updateMicButtons(); return; }
-      S.voice.transcribing = true;
-      updateMicButtons();
-      try {
-        const b64 = await new Promise((resolve, reject) => {
-          const fr = new FileReader();
-          fr.onload = () => resolve(String(fr.result || ""));
-          fr.onerror = () => reject(new Error("Could not read audio recording"));
-          fr.readAsDataURL(blob);
-        });
-        const res = await UI.api("/api/desk/launch/transcribe", {
-          method: "POST",
-          body: { audio_base64: b64, mime_type: blob.type || "audio/webm" },
-        });
-        if (res && res.text) {
-          appendVoiceText(res.text.trim());
+    if (!_chatVoice) {
+      _chatVoice = UI.voice.create({
+        api: UI.api,
+        onState: ({ recording, transcribing, sec }) => {
+          S.voice.recording = recording;
+          S.voice.transcribing = transcribing;
+          S.voice.recSec = sec;
+          updateMicButtons();
+        },
+        onResult: (text) => {
+          appendVoiceText(text);
           toast("Voice note transcribed", "ok");
-        } else {
-          toast("No speech detected — try speaking again.", "warn");
-        }
-      } catch (err) {
-        toast(err.message || "Could not transcribe audio", "err");
-      }
-      S.voice.transcribing = false;
-      updateMicButtons();
-    };
-
-    S.voice.recording = true;
-    S.voice.recSec = 0;
-    _rec.start();
-    _recTick = setInterval(() => {
-      S.voice.recSec += 1;
-      updateMicButtons();
-      if (S.voice.recSec >= 75 && _rec && _rec.state === "recording") _rec.stop();
-    }, 1000);
-    updateMicButtons();
+        },
+        onError: (err) => {
+          toast((err && err.message) || "Could not transcribe audio", "err");
+        },
+      });
+    }
+    await _chatVoice.toggle();
   }
 
   function appendVoiceText(spoken) {

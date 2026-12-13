@@ -558,33 +558,32 @@
     card.append(headRow);
     if (st.collapsed) { host.replaceChildren(card); return; }
 
-    // 1. Voice + Natural prompt bar
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    let rec = null;
+    // 1. Voice + Natural prompt bar (unified MediaRecorder + backend transcribe + SpeechRecognition fallback)
     const promptInp = h("input", { class: "field la-st-prompt", type: "text",
       placeholder: "Say or type the campaign, e.g. 'videos for women 25-54'",
       value: st.prompt || "" });
     promptInp.addEventListener("input", () => { st.prompt = promptInp.value; });
     const micBtn = h("button", { type: "button", class: ["btn", "line", "sm", "la-mic", st.listening && "on"],
-      title: SpeechRec ? "Speak your campaign brief" : "Voice input works in Chrome/Edge desktop",
-      onclick: () => {
-        if (!SpeechRec) { K.toast("Voice needs Chrome or Edge. Type your brief instead.", "err"); return; }
-        if (st.listening && rec) { rec.stop(); return; }
-        rec = new SpeechRec();
-        rec.lang = "en-IN";
-        rec.interimResults = false;
-        st.listening = true; micBtn.classList.add("on"); micBtn.textContent = "Listening…";
-        rec.onresult = (ev) => {
-          const spoken = ev.results?.[0]?.[0]?.transcript || "";
-          if (spoken) {
-            st.prompt = (st.prompt ? st.prompt + " " : "") + spoken;
-            promptInp.value = st.prompt;
-          }
-        };
-        rec.onerror = () => { K.toast("Could not capture audio. Check mic permission.", "err"); };
-        rec.onend = () => { st.listening = false; micBtn.classList.remove("on"); micBtn.textContent = "Speak"; };
-        rec.start();
-      } }, st.listening ? "Listening…" : "Speak");
+      title: "Speak your campaign brief" }, st.listening ? "Listening…" : "Speak");
+    const studioVoice = UI.voice && UI.voice.create({
+      api: CTX.api,
+      onState: ({ recording, transcribing, sec }) => {
+        st.listening = recording;
+        micBtn.disabled = transcribing;
+        micBtn.classList.toggle("on", recording);
+        micBtn.textContent = recording ? `0:${String(sec).padStart(2, "0")} · Stop` : (transcribing ? "Transcribing…" : "Speak");
+      },
+      onResult: (spoken) => {
+        st.prompt = (st.prompt ? st.prompt.trim() + " " : "") + spoken;
+        promptInp.value = st.prompt;
+        K.toast("Voice brief transcribed.", "ok");
+      },
+      onError: (err) => errToast(err, "Could not transcribe voice note.", "gemini"),
+    });
+    micBtn.addEventListener("click", () => {
+      if (studioVoice) studioVoice.toggle();
+      else K.toast("Microphone unavailable here. Type your brief instead.", "err");
+    });
 
     // 2. Multi-creative dropzone + Google Drive link importer
     const fileInput = h("input", { type: "file", multiple: true, accept: MEDIA_ACCEPT, hidden: true });
@@ -1066,87 +1065,41 @@
     autoHost.replaceChildren(...nodes.filter(Boolean));
   }
 
-  let _autoRec = null, _autoStream = null, _autoChunks = [], _autoTick = 0;
+  let _autoVoice = null;
 
   async function toggleAutoVoice(autoHost, manualWrap) {
     const A = S.auto;
-    // Stop active recording -> transcribe via Gemini Flash Audio
-    if (A.recording && _autoRec) {
-      try { _autoRec.stop(); } catch (e) { /* ignore */ }
+    if (!UI.voice) {
+      K.toast("Microphone unavailable here. Type your brief instead.", "err");
       return;
     }
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
-      // Fallback to browser SpeechRecognition when MediaRecorder is unavailable
-      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { K.toast("No microphone here. Type your brief instead.", "err"); return; }
-      const rec = new SR();
-      rec.lang = "en-IN";
-      rec.interimResults = false;
-      A.recording = true;
-      A.recSec = 0;
-      renderAutoView(autoHost, manualWrap);
-      rec.onresult = (e) => {
-        const t = Array.from(e.results).map((r) => r[0].transcript).join(" ").trim();
-        if (t) { A.note = (A.note ? A.note.trim() + " " : "") + t; K.toast("Voice brief added.", "ok"); }
-      };
-      rec.onerror = () => K.toast("Voice input stopped. Check mic permissions or type your note.", "err");
-      rec.onend = () => { A.recording = false; renderAutoView(autoHost, manualWrap); };
-      rec.start();
-      return;
-    }
-
-    try {
-      _autoStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch (e) {
-      K.toast("Allow microphone access to speak your campaign brief.", "err");
-      return;
-    }
-    const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find((m) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || "";
-    _autoChunks = [];
-    _autoRec = mime ? new MediaRecorder(_autoStream, { mimeType: mime }) : new MediaRecorder(_autoStream);
-    _autoRec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) _autoChunks.push(ev.data); };
-    _autoRec.onstop = async () => {
-      clearInterval(_autoTick);
-      if (_autoStream) { _autoStream.getTracks().forEach((tr) => tr.stop()); _autoStream = null; }
-      A.recording = false;
-      const blob = new Blob(_autoChunks, { type: (_autoRec && _autoRec.mimeType) || "audio/webm" });
-      _autoRec = null;
-      _autoChunks = [];
-      if (blob.size < 200) { renderAutoView(autoHost, manualWrap); return; }
-      A.transcribing = true;
-      renderAutoView(autoHost, manualWrap);
-      try {
-        const b64 = await new Promise((resolve, reject) => {
-          const fr = new FileReader();
-          fr.onload = () => resolve(String(fr.result || ""));
-          fr.onerror = () => reject(new Error("Could not read recording"));
-          fr.readAsDataURL(blob);
-        });
-        const res = await CTX.api("/api/desk/launch/transcribe", {
-          method: "POST",
-          body: { audio_base64: b64, mime_type: blob.type || "audio/webm" },
-        });
-        if (res && res.text) {
-          A.note = (A.note ? A.note.trim() + " " : "") + res.text.trim();
+    if (!_autoVoice) {
+      _autoVoice = UI.voice.create({
+        api: CTX.api,
+        onState: ({ recording, transcribing, sec }) => {
+          const changedMode = A.recording !== recording || A.transcribing !== transcribing;
+          A.recording = recording;
+          A.transcribing = transcribing;
+          A.recSec = sec;
+          if (changedMode) {
+            renderAutoView(autoHost, manualWrap);
+          } else if (recording) {
+            const btn = ROOT && ROOT.querySelector(".la-mic-btn span");
+            if (btn) btn.textContent = `Listening 0:${String(sec).padStart(2, "0")} · Stop`;
+          }
+        },
+        onResult: (text) => {
+          A.note = (A.note ? A.note.trim() + " " : "") + text;
           K.toast("Voice brief transcribed and added.", "ok");
-        }
-      } catch (err) {
-        errToast(err, "Could not transcribe voice note.", "gemini");
-      }
-      A.transcribing = false;
-      renderAutoView(autoHost, manualWrap);
-    };
-
-    A.recording = true;
-    A.recSec = 0;
-    _autoRec.start();
-    _autoTick = setInterval(() => {
-      A.recSec = (A.recSec || 0) + 1;
-      const btn = ROOT && ROOT.querySelector(".la-mic-btn");
-      if (btn) btn.querySelector("span").textContent = `Listening 0:${String(A.recSec).padStart(2, "0")} · Stop`;
-      if (A.recSec >= 75 && _autoRec && _autoRec.state === "recording") _autoRec.stop();
-    }, 1000);
-    renderAutoView(autoHost, manualWrap);
+          renderAutoView(autoHost, manualWrap);
+        },
+        onError: (err) => {
+          errToast(err, "Could not transcribe voice note.", "gemini");
+          renderAutoView(autoHost, manualWrap);
+        },
+      });
+    }
+    await _autoVoice.toggle();
   }
 
   function moveItem(arr, from, to) {

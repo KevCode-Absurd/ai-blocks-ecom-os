@@ -17,7 +17,8 @@ COPY agents ./agents
 COPY knowledge ./knowledge
 COPY clients/example-brand ./clients/example-brand
 
-RUN pip install --no-cache-dir -e . "mcp>=1.9"
+RUN pip install --no-cache-dir -e . "mcp>=1.9" "faster-whisper>=1.1" && \
+    python -c "from faster_whisper import WhisperModel; WhisperModel('base.en', device='cpu', compute_type='int8')"
 
 EXPOSE 8767
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

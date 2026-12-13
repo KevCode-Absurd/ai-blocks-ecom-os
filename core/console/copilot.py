@@ -1309,11 +1309,12 @@ def _extract_ads_context(root: Path, user_msg: str) -> tuple[list[dict], list[di
     try:
         ads_data = controls.ads(root) or {}
     except Exception:
-        return [], [], entity_index
+        return [], [], [], entity_index
 
     rows = ads_data.get("rows") or []
     camps_all: list[dict] = []
     adsets_all: list[dict] = []
+    ads_all: list[dict] = []
 
     for r in rows:
         if not isinstance(r, dict):
@@ -1327,6 +1328,7 @@ def _extract_ads_context(root: Path, user_msg: str) -> tuple[list[dict], list[di
             "level": lv,
             "name": str(r.get("name") or eid),
             "campaign_id": str(r.get("campaign_id") or (eid if lv == "campaign" else "")),
+            "adset_id": str(r.get("parent") or "") if lv == "ad" else "",
             "status": r.get("status") or r.get("effective") or "UNKNOWN",
             "effective": r.get("effective") or r.get("status") or "UNKNOWN",
             "budget": _num(r.get("budget"), 0),
@@ -1347,6 +1349,8 @@ def _extract_ads_context(root: Path, user_msg: str) -> tuple[list[dict], list[di
             camps_all.append(rec)
         elif lv == "adset":
             adsets_all.append(rec)
+        elif lv == "ad":
+            ads_all.append(rec)
 
     def _is_active(item: dict) -> bool:
         return str(item.get("status") or "").upper() == "ACTIVE" or str(item.get("effective") or "").upper() == "ACTIVE"
@@ -1417,7 +1421,23 @@ def _extract_ads_context(root: Path, user_msg: str) -> tuple[list[dict], list[di
         }
         for a in adsets_sorted
     ]
-    return camp_out, adset_out, entity_index
+    ads_sorted = sorted(
+        [a for a in ads_all if _is_active(a) or (a.get("spend") or 0) > 0],
+        key=lambda x: (0 if _is_active(x) else 1, -(x.get("spend") or 0), x["name"]),
+    )[:15]
+    ads_out = [
+        {
+            "id": a["id"],
+            "name": a["name"],
+            "adset_id": a.get("adset_id") or "",
+            "campaign_id": a["campaign_id"],
+            "status": a["status"],
+            "spend": a["spend"],
+            "roas": a["roas"],
+        }
+        for a in ads_sorted
+    ]
+    return camp_out, adset_out, ads_out, entity_index
 
 
 def _build_stack_context(
@@ -1536,12 +1556,13 @@ def _build_stack_context(
     ctx["performance_30d"] = perf_30d
     ctx["performance_7d"] = perf_7d
 
-    # 5. Live & Paused Campaigns (+ Top Ad Sets)
-    camps, adsets, entity_index = _extract_ads_context(root, user_msg)
+    # 5. Live & Paused Campaigns (+ Top Ad Sets & Top Ads)
+    camps, adsets, top_ads, entity_index = _extract_ads_context(root, user_msg)
     ls_meta = controls.live_status_data(root) or {}
     ctx["live_status_as_of"] = ls_meta.get("as_of")
     ctx["campaigns"] = camps
     ctx["top_adsets"] = adsets
+    ctx["top_ads"] = top_ads
 
     # 6. Pending Actions / Recommendations & Recent Controls
     try:
@@ -1730,7 +1751,7 @@ def _build_system_prompt(ctx: dict) -> str:
     mode_note = (
         "The account is currently in READ (dry-run) mode: confirming an action will record a safe dry-run plan and NOT touch Meta live until the owner switches Ads Manager mode to Publish."
         if dry_run else
-        f"The account is currently in {mode.upper()} live mode: confirming an action executes through the audited Meta controls pipeline."
+        f"The account is currently in {mode.upper()} live mode: confirming an immediate action executes directly in Meta via Direct Meta MCP (zero LLM cost)."
     )
 
     return f"""You are Atlas AI, a sharp, calm, senior D2C Meta media buyer embedded inside the brand's live Ads & Analytics console.
@@ -1776,9 +1797,11 @@ Whenever the user asks to pause, turn on/restart, change budget, schedule a time
 ```
 
 ACTION CARD RULES:
-- For immediate execution ("pause now", "cut budget now"), set `"run_at": null`.
+- For immediate execution ("pause now", "turn off now", "cut budget now"), set `"run_at": null`.
 - For scheduled execution ("at midnight tonight", "tomorrow 6 AM"), set `"run_at"` to the exact local `YYYY-MM-DDTHH:MM:SS` timestamp.
-- For multi-campaign requests (e.g. "turn off all sale campaigns at midnight"), emit ONE action object per matching real campaign so each Meta `entity_id` is verified and schedulable cleanly.
+- Only emit `pause` cards for entities whose `status`/`effective` is currently `ACTIVE` (never emit `pause` for already `PAUSED`/`ARCHIVED` items; mention they are already off in prose). Only emit `restart` cards for currently `PAUSED` entities.
+- You can act on `campaign`, `adset` (from `top_adsets`), or `ad` (from `top_ads`) using their exact numeric `id`.
+- For multi-campaign requests (e.g. "turn off all active campaigns" or "turn off all sale campaigns at midnight"), emit ONE action object per matching real campaign so each Meta `entity_id` is verified and executable cleanly.
 - For `budget`, set `"value"` to the new numeric daily budget (positive number; a raise is at most 20% above the current budget in any 48 hours, and only when tracking passes: the spend rules refuse more).
 - For `cancel_schedule`, set `"schedule_id"` to the exact `id` from `scheduled_actions`.
 - For `launch_draft`, fill `"title"`, `"note"` (concrete launch brief), `"optimize_for"` (`"roas"` or `"poas"`), `"destination_url"` (from context if available), and `"value"` (optional daily budget).

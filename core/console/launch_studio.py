@@ -57,14 +57,39 @@ GDOC_RE = re.compile(r"docs\.google\.com/document/d/([A-Za-z0-9_-]{10,})")
 
 # ------------------------------------------------------------------ Gemini key & lightweight REST helper
 
-def _gemini_key(root: Path) -> str | None:
+def _env_key(root: Path, name: str) -> str | None:
+    """Resolve an API key from brand .env, repo .env, parent workspace .env, or process environment."""
     try:
         from core.connect import connections
-        k = connections.env(root).get("GEMINI_API_KEY")
+        k = connections.env(root).get(name)
         if k:
-            return k
+            return str(k).strip()
     except Exception:
         pass
+    repo = Path(__file__).resolve().parents[2]
+    for env_path in (Path(root) / ".env", repo / ".env", repo.parent / ".env"):
+        try:
+            if not env_path.exists():
+                continue
+            for raw_line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                if k.strip() == name:
+                    val = v.strip().strip('"').strip("'")
+                    if val:
+                        return val
+        except OSError:
+            continue
+    val = os.environ.get(name)
+    return val.strip() if val and val.strip() else None
+
+
+def _gemini_key(root: Path) -> str | None:
+    k = _env_key(root, "GEMINI_API_KEY")
+    if k:
+        return k
     try:
         from core.knowledge.embed import api_key
         k = api_key(root)
@@ -72,7 +97,7 @@ def _gemini_key(root: Path) -> str | None:
             return k
     except Exception:
         pass
-    return os.environ.get("GEMINI_API_KEY") or None
+    return None
 
 
 def _gemini_json(
@@ -156,8 +181,195 @@ def _gemini_text(
     return None
 
 
+_AUDIO_EXT_BY_MIME = {
+    "audio/webm": ".webm",
+    "audio/ogg": ".ogg",
+    "audio/mp4": ".m4a",
+    "audio/mpeg": ".mp3",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/aac": ".aac",
+}
+
+_TRANSCRIBE_PROMPT = (
+    "Transcribe this media buyer's voice brief verbatim into clean, concise English. "
+    "Preserve performance-marketing terms accurately: BFCM, Black Friday, Cyber Monday, ROAS, POAS, "
+    "Gross Profit per Order, ABO, CBO, TOF, MOF, BOF, Reels, Stories, Feeds, Broad, Lookalike, Retargeting, "
+    "Advantage+, Meta, Google Ads, Shopify, age ranges (e.g. 18-24, 25-54), and budgets in INR/rupees. "
+    "Return ONLY the clean transcript text with no preamble or quotes."
+)
+
+
+def _whisper_multipart(url: str, key: str, model: str, audio_bytes: bytes, mime: str, prompt: str, timeout: int = 35) -> tuple[str | None, str | None]:
+    """Send audio bytes to an OpenAI-compatible /audio/transcriptions endpoint using stdlib urllib."""
+    ext = _AUDIO_EXT_BY_MIME.get(mime, ".webm")
+    boundary = f"----AIBAudio{secrets.token_hex(8)}"
+    parts: list[bytes] = []
+    for field, value in (("model", model), ("language", "en"), ("prompt", prompt[:800])):
+        parts.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n{value}\r\n".encode("utf-8")
+        )
+    parts.append(
+        (
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice{ext}\"\r\n"
+            f"Content-Type: {mime}\r\n\r\n"
+        ).encode("utf-8")
+        + audio_bytes
+        + b"\r\n"
+    )
+    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+    body_bytes = b"".join(parts)
+    req = urllib.request.Request(
+        url,
+        data=body_bytes,
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = json.loads(resp.read().decode("utf-8", "replace"))
+        txt = str(raw.get("text") or "").strip()
+        return (txt or None), None
+    except urllib.error.HTTPError as e:
+        err_body = ""
+        try:
+            err_body = e.read().decode("utf-8", "replace")[:200]
+        except Exception:
+            pass
+        return None, f"HTTP {e.code}: {err_body}"
+    except Exception as e:
+        return None, f"{type(e).__name__}: {str(e)[:160]}"
+
+
+def _transcribe_gemini(key: str, b64: str, mime: str, prompt: str, timeout: int = 35) -> tuple[str | None, str | None]:
+    """Transcribe audio via Gemini Flash multimodal REST API, stopping fast on auth/billing errors."""
+    payload = json.dumps({
+        "contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": mime, "data": b64}}]}],
+        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 600},
+    }).encode("utf-8")
+    last_err = None
+    for model in GEMINI_MODELS:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json", "x-goog-api-key": key}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                raw = json.loads(r.read().decode("utf-8", "replace"))
+            cands = raw.get("candidates") or []
+            if not cands:
+                continue
+            cparts = (cands[0].get("content") or {}).get("parts") or []
+            non_thought = [p.get("text", "") for p in cparts if not p.get("thought")]
+            txt = "".join(non_thought or [p.get("text", "") for p in cparts]).strip()
+            if txt:
+                return txt, None
+        except urllib.error.HTTPError as e:
+            err_body = ""
+            try:
+                err_body = e.read().decode("utf-8", "replace")[:220]
+            except Exception:
+                pass
+            last_err = f"HTTP {e.code}: {err_body}"
+            if e.code in (401, 402, 403):
+                break
+        except Exception as e:
+            last_err = f"{type(e).__name__}: {str(e)[:160]}"
+    return None, last_err
+
+
+_WHISPER_MODEL: object | None = None
+_WHISPER_LOCK = __import__("threading").Lock()
+_STT_BACKOFF: dict[str, float] = {}  # provider -> monotonic expiry when quota/billing failed
+
+
+def _transcribe_local_whisper(audio_bytes: bytes, mime: str) -> tuple[str | None, str | None]:
+    """Zero-cost local Whisper via faster-whisper (base.en, int8 CPU). Decodes webm/ogg/mp4/wav natively via PyAV."""
+    global _WHISPER_MODEL
+    try:
+        from faster_whisper import WhisperModel
+    except Exception:
+        return None, "faster-whisper not installed"
+    import tempfile
+    ext = _AUDIO_EXT_BY_MIME.get(mime, ".webm")
+    with _WHISPER_LOCK:
+        if _WHISPER_MODEL is None:
+            model_name = os.environ.get("AIB_WHISPER_MODEL", "base.en").strip() or "base.en"
+            _WHISPER_MODEL = WhisperModel(model_name, device="cpu", compute_type="int8")
+        model = _WHISPER_MODEL
+    with tempfile.TemporaryDirectory(prefix="aib_fw_") as td:
+        src = Path(td) / f"in{ext}"
+        src.write_bytes(audio_bytes)
+        try:
+            segs, _info = model.transcribe(
+                str(src),
+                language="en",
+                beam_size=1,
+                vad_filter=True,
+                initial_prompt="Meta Ads, Google Ads, ROAS, POAS, BFCM, CBO, ABO, TOF, MOF, BOF, Shopify, Klaviyo, Launch Studio, Atlas AI.",
+            )
+            txt = " ".join(s.text.strip() for s in segs if getattr(s, "text", "").strip()).strip()
+            if txt:
+                return txt, None
+            return None, "no speech detected"
+        except Exception as e:
+            return None, f"{type(e).__name__}: {str(e)[:160]}"
+
+
+def _transcribe_local_windows(audio_bytes: bytes, mime: str) -> tuple[str | None, str | None]:
+    """Fallback Windows System.Speech when faster-whisper is not installed."""
+    if os.name != "nt":
+        return None, "local Windows speech only available on Windows"
+    import tempfile
+    ext = _AUDIO_EXT_BY_MIME.get(mime, ".webm")
+    with tempfile.TemporaryDirectory(prefix="aib_stt_") as td:
+        src = Path(td) / f"in{ext}"
+        wav = Path(td) / "in.wav"
+        src.write_bytes(audio_bytes)
+        if ext == ".wav":
+            wav = src
+        else:
+            ff = shutil.which("ffmpeg")
+            if not ff:
+                return None, "ffmpeg not found for local fallback"
+            try:
+                conv = subprocess.run(
+                    [ff, "-y", "-i", str(src), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav)],
+                    capture_output=True, text=True, timeout=12,
+                )
+            except subprocess.TimeoutExpired:
+                return None, "ffmpeg timed out"
+            if conv.returncode != 0 or not wav.exists():
+                return None, "ffmpeg audio conversion failed"
+        ps = (
+            "Add-Type -AssemblyName System.Speech; "
+            "$rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine; "
+            "$rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar)); "
+            f"$rec.SetInputToWaveFile('{str(wav).replace(chr(39), chr(39)*2)}'); "
+            "$r = $rec.Recognize([TimeSpan]::FromSeconds(8)); "
+            "$rec.Dispose(); "
+            "if ($r) { Write-Output $r.Text }"
+        )
+        try:
+            p = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=15)
+        except subprocess.TimeoutExpired:
+            return None, "Windows Speech timed out"
+        txt = (p.stdout or "").strip()
+        if p.returncode == 0 and txt:
+            return txt, None
+        return None, (p.stderr or "no speech detected locally").strip()[:160]
+
+
 def transcribe_audio(root: Path, body: dict) -> dict:
-    """Transcribe a spoken media-buyer brief (base64 webm/ogg/mp4/wav) via Gemini Flash multimodal audio."""
+    """Transcribe spoken audio (base64 webm/ogg/mp4/wav) using an automatic multi-provider fallback chain:
+    1. Local faster-whisper ($0, offline, fast, accurate — no API credits needed)
+    2. OpenAI Whisper (OPENAI_API_KEY)
+    3. Gemini Flash Audio (GEMINI_API_KEY)
+    4. Groq Whisper (GROQ_API_KEY)
+    5. Windows System.Speech fallback
+    """
+    import time as _t
     root = Path(root)
     b64 = str((body or {}).get("audio_base64") or "").strip()
     if "," in b64 and b64.startswith("data:"):
@@ -166,23 +378,79 @@ def transcribe_audio(root: Path, body: dict) -> dict:
         raise ValueError("No audio was captured. Check your microphone and try speaking again.")
     if len(b64) > 14 * 1024 * 1024:
         raise ValueError("Voice note is too long (keep under ~90 seconds).")
+    try:
+        audio_bytes = base64.b64decode(b64, validate=False)
+    except Exception:
+        raise ValueError("Invalid audio recording payload.") from None
+    if len(audio_bytes) < 44:
+        raise ValueError("Audio clip was too short. Hold and speak for at least a second.")
     mime = str((body or {}).get("mime_type") or "audio/webm").split(";")[0].strip().lower()
-    if mime not in ("audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav", "audio/x-wav", "audio/aac"):
+    if mime not in _AUDIO_EXT_BY_MIME:
         mime = "audio/webm"
-    key = _gemini_key(root)
-    if not key:
-        raise ValueError("GEMINI_API_KEY is required for voice transcription. Add it in .env or type your note directly.")
-    prompt = (
-        "Transcribe this media buyer's voice brief verbatim into clean, concise English. "
-        "Preserve performance-marketing terms accurately: BFCM, Black Friday, Cyber Monday, ROAS, POAS, "
-        "Gross Profit per Order, ABO, CBO, TOF, MOF, BOF, Reels, Stories, Feeds, Broad, Lookalike, Retargeting, "
-        "Advantage+, age ranges (e.g. 18-24, 25-54), and budgets in INR/rupees. "
-        "Return ONLY the clean transcript text with no preamble or quotes."
-    )
-    txt = _gemini_text(key, [{"text": prompt}, {"inline_data": {"mime_type": mime, "data": b64}}], timeout=40)
-    if not txt:
-        raise ValueError("Could not transcribe audio right now. Please try speaking again or type your note.")
-    return {"ok": True, "text": txt.strip()}
+
+    errors: list[str] = []
+    now = _t.monotonic()
+
+    # 1. Local faster-whisper first when installed ($0 forever, ~0.8s warm, works offline & in cloud container)
+    txt, err = _transcribe_local_whisper(audio_bytes, mime)
+    if txt:
+        return {"ok": True, "text": txt, "provider": "local:faster-whisper"}
+    if err and "not installed" not in err:
+        errors.append(f"Local Whisper: {err}")
+
+    # 2. OpenAI Whisper / GPT-4o-mini-transcribe
+    openai_key = _env_key(root, "OPENAI_API_KEY")
+    if openai_key and _STT_BACKOFF.get("openai", 0.0) <= now:
+        for model in ("gpt-4o-mini-transcribe", "whisper-1"):
+            txt, err = _whisper_multipart(
+                "https://api.openai.com/v1/audio/transcriptions",
+                openai_key, model, audio_bytes, mime, _TRANSCRIBE_PROMPT,
+            )
+            if txt:
+                return {"ok": True, "text": txt, "provider": f"openai:{model}"}
+            if err:
+                errors.append(f"OpenAI ({model}): {err}")
+                if "HTTP 401" in err or "HTTP 402" in err or "HTTP 429" in err:
+                    _STT_BACKOFF["openai"] = now + 1800.0
+                    break
+
+    # 3. Gemini Flash multimodal audio
+    gemini_key = _gemini_key(root)
+    if gemini_key and _STT_BACKOFF.get("gemini", 0.0) <= now:
+        txt, err = _transcribe_gemini(gemini_key, b64, mime, _TRANSCRIBE_PROMPT)
+        if txt:
+            return {"ok": True, "text": txt, "provider": "gemini"}
+        if err:
+            errors.append(f"Gemini: {err}")
+            if "HTTP 401" in err or "HTTP 402" in err or "HTTP 403" in err:
+                _STT_BACKOFF["gemini"] = now + 1800.0
+
+    # 4. Groq Whisper
+    groq_key = _env_key(root, "GROQ_API_KEY")
+    if groq_key and _STT_BACKOFF.get("groq", 0.0) <= now:
+        txt, err = _whisper_multipart(
+            "https://api.groq.com/openai/v1/audio/transcriptions",
+            groq_key, "whisper-large-v3-turbo", audio_bytes, mime, _TRANSCRIBE_PROMPT,
+        )
+        if txt:
+            return {"ok": True, "text": txt, "provider": "groq:whisper"}
+        if err:
+            errors.append(f"Groq: {err}")
+            if "HTTP 401" in err or "HTTP 402" in err or "HTTP 429" in err:
+                _STT_BACKOFF["groq"] = now + 1800.0
+
+    # 5. Windows System.Speech backup
+    if os.name == "nt":
+        txt, err = _transcribe_local_windows(audio_bytes, mime)
+        if txt:
+            return {"ok": True, "text": txt, "provider": "local:windows_speech"}
+        if err:
+            errors.append(f"Windows speech: {err}")
+
+    summary = "; ".join(errors[:2])
+    if "402" in summary or "429" in summary or "depleted" in summary.lower():
+        raise ValueError("Voice transcription API credits are depleted. Install faster-whisper for $0 local speech or top up API keys.")
+    raise ValueError(f"Could not transcribe audio right now ({summary or 'no speech detected'}). Try speaking closer to the mic or type your note.")
 
 
 # ------------------------------------------------------------------ pure-Python dimension & aspect ratio inspector
@@ -2934,7 +3202,7 @@ def _r_copy_variants(root, body, ctx):
     return generate_copy_from_sample(root, body)
 
 
-@route_post("desk/launch/transcribe", role="owner")
+@route_post("desk/launch/transcribe", role="editor")
 def _r_transcribe(root, body, ctx):
     return transcribe_audio(root, body)
 

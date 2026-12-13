@@ -1116,9 +1116,161 @@
     return { get: () => input.checked, set(v) { input.checked = !!v; }, input };
   }
 
+  /* ------------------------------------------------------------------ Unified Voice Recorder (MediaRecorder + /api/desk/launch/transcribe + SpeechRecognition fallback) */
+  const voice = {
+    create(opts = {}) {
+      let rec = null, stream = null, chunks = [], tick = 0, sec = 0, sr = null, shadowText = "";
+      let recording = false, transcribing = false;
+      const maxSec = opts.maxSec || 75;
+      const callApi = opts.api || api;
+      const emitState = () => { if (opts.onState) opts.onState({ recording, transcribing, sec }); };
+
+      function stopShadow() {
+        if (sr) { try { sr.stop(); } catch (e) { /* noop */ } sr = null; }
+      }
+
+      async function toggle() {
+        if (recording) {
+          stopShadow();
+          if (rec && rec.state === "recording") { try { rec.stop(); } catch (e) { /* noop */ } }
+          return;
+        }
+        if (transcribing) return;
+
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        const canRec = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && typeof MediaRecorder !== "undefined");
+
+        if (!canRec) {
+          if (!SR) {
+            if (opts.onError) opts.onError(new Error("Microphone is unavailable in this browser."));
+            return;
+          }
+          sr = new SR();
+          sr.lang = opts.lang || "en-IN";
+          sr.interimResults = false;
+          sr.continuous = true;
+          shadowText = "";
+          recording = true; sec = 0; emitState();
+          tick = setInterval(() => { sec += 1; emitState(); if (sec >= maxSec) stopShadow(); }, 1000);
+          sr.onresult = (e) => {
+            const spoken = Array.from(e.results).map((r) => r[0] && r[0].transcript).filter(Boolean).join(" ").trim();
+            if (spoken) shadowText = spoken;
+          };
+          sr.onerror = (e) => {
+            clearInterval(tick); recording = false; sr = null; emitState();
+            if (opts.onError) opts.onError(new Error(e && e.error === "not-allowed" ? "Allow microphone permission to speak." : "Voice input stopped. Check mic permission."));
+          };
+          sr.onend = () => {
+            clearInterval(tick); recording = false; sr = null; emitState();
+            if (shadowText && opts.onResult) opts.onResult(shadowText, "browser");
+          };
+          sr.start();
+          return;
+        }
+
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } catch (e) {
+          const msg = e && (e.name === "NotAllowedError" || e.name === "PermissionDeniedError")
+            ? "Allow microphone access in your browser/app settings to use voice input."
+            : (e && e.name === "NotFoundError" ? "No microphone detected on this device." : "Could not access microphone.");
+          if (opts.onError) opts.onError(new Error(msg));
+          return;
+        }
+
+        const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find(
+          (m) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)
+        ) || "";
+        chunks = [];
+        shadowText = "";
+        try {
+          rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+        } catch (e) {
+          rec = new MediaRecorder(stream);
+        }
+        rec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
+        rec.onstop = async () => {
+          clearInterval(tick);
+          stopShadow();
+          if (stream) { stream.getTracks().forEach((tr) => tr.stop()); stream = null; }
+          recording = false;
+          const blobType = (rec && rec.mimeType) || mime || "audio/webm";
+          const blob = new Blob(chunks, { type: blobType });
+          rec = null; chunks = [];
+          if (blob.size < 160) {
+            if (shadowText && opts.onResult) opts.onResult(shadowText, "browser");
+            emitState();
+            return;
+          }
+          transcribing = true;
+          emitState();
+          try {
+            const b64 = await new Promise((resolve, reject) => {
+              const fr = new FileReader();
+              fr.onload = () => resolve(String(fr.result || ""));
+              fr.onerror = () => reject(new Error("Could not read recording"));
+              fr.readAsDataURL(blob);
+            });
+            const res = await callApi("/api/desk/launch/transcribe", {
+              method: "POST",
+              body: { audio_base64: b64, mime_type: blobType },
+            });
+            if (res && res.text && opts.onResult) {
+              opts.onResult(String(res.text).trim(), res.provider || "server");
+            } else if (shadowText && opts.onResult) {
+              opts.onResult(shadowText, "browser");
+            } else if (opts.onError) {
+              opts.onError(new Error("No speech detected. Try speaking closer to the mic."));
+            }
+          } catch (err) {
+            if (shadowText && opts.onResult) {
+              opts.onResult(shadowText, "browser");
+            } else if (opts.onError) {
+              opts.onError(err);
+            }
+          }
+          transcribing = false;
+          emitState();
+        };
+
+        // Run silent browser SpeechRecognition in parallel as an instant zero-cost safety net
+        if (SR) {
+          try {
+            sr = new SR();
+            sr.lang = opts.lang || "en-IN";
+            sr.interimResults = false;
+            sr.continuous = true;
+            sr.onresult = (e) => {
+              const spoken = Array.from(e.results).map((r) => r[0] && r[0].transcript).filter(Boolean).join(" ").trim();
+              if (spoken) shadowText = spoken;
+            };
+            sr.onerror = () => { /* ignore shadow errors; MediaRecorder backend handles it */ };
+            sr.start();
+          } catch (e) { sr = null; }
+        }
+
+        recording = true;
+        sec = 0;
+        rec.start(250);
+        tick = setInterval(() => {
+          sec += 1;
+          emitState();
+          if (sec >= maxSec && rec && rec.state === "recording") rec.stop();
+        }, 1000);
+        emitState();
+      }
+
+      return {
+        toggle,
+        stop: () => { if (recording) toggle(); },
+        get state() { return { recording, transcribing, sec }; },
+      };
+    },
+  };
+
   const charts = { spark, line, columns, bars, funnel, gauge, ring, heat, slider, segmented, toggle, redraw: redrawAll, ticks };
 
-  window.UI = { api, fmt, h, s, toast, modal, drawer, info, why, skeleton, empty, charts, colors, campaignColor, icons, dates, tip, hover, esc, store,
+  window.UI = { api, fmt, h, s, toast, modal, drawer, info, why, skeleton, empty, charts, colors, campaignColor, icons, dates, tip, hover, esc, store, voice,
     scrollTop: () => scrollTop(), refreshTape: () => { buildTape(); buildStatus(); },
     syncLiveMeta: (opts) => startLiveTodaySync(opts),
     refreshLive: ({ full = false, scope = null, force = false } = {}) => {

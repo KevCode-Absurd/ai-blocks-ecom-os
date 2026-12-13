@@ -105,17 +105,27 @@ def version_file(path: Path, version: str) -> Path:
 
 SPEC = """# Made by core/desktop/build.py; rebuilt on every build.
 import sys
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 SRC = {src!r}
 sys.path.insert(0, SRC)
 hidden = [m for m in collect_submodules("core") if ".test" not in m]
+extra_datas = [({core!r}, "core"), ({agents!r}, "agents")]
+extra_bins = []
 for _pkg in ("mcp", "httpx2", "httpx_sse", "sse_starlette"):
     try:
         hidden += collect_submodules(_pkg)
     except Exception:
         pass
+for _stt_pkg in ("faster_whisper", "ctranslate2", "av", "onnxruntime", "tokenizers", "huggingface_hub"):
+    try:
+        _d, _b, _h = collect_all(_stt_pkg)
+        extra_datas += _d
+        extra_bins += _b
+        hidden += _h
+    except Exception:
+        pass
 a = Analysis([{entry!r}], pathex=[SRC], hiddenimports=hidden + ["webview.platforms.winforms", "webview.platforms.edgechromium", "openpyxl", "et_xmlfile", "pydantic", "anyio"],
-             excludes={excludes!r}, datas=[({core!r}, "core"), ({agents!r}, "agents")], noarchive=False)
+             excludes={excludes!r}, datas=extra_datas, binaries=extra_bins, noarchive=False)
 # core/ ships as source files beside the exe (datas above), not in its archive: entry.py can then prefer the pack's copy
 a.pure = [x for x in a.pure if not (x[0] == "core" or x[0].startswith("core."))]
 pyz = PYZ(a.pure)

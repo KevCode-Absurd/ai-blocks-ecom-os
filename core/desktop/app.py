@@ -909,10 +909,42 @@ class App:
         w.events.restored += lambda: self.place.update(maximized=False)
         inst.listen(self.focus, self.quit, console_port=self.server.port, brand=str(self.brand or ""), why=why)
 
+        def _enable_local_mic_permission():
+            """Auto-allow microphone in Edge WebView2 for local loopback origins so voice input works seamlessly."""
+            if sys.platform != "win32":
+                return
+            try:
+                from Microsoft.Web.WebView2.Core import CoreWebView2PermissionKind, CoreWebView2PermissionState
+                gui_win = getattr(w, "gui", None)
+                browser = getattr(gui_win, "browser", None) if gui_win else None
+                wv = getattr(browser, "webview", None) if browser else None
+                core_wv = getattr(wv, "CoreWebView2", None) if wv else None
+                if core_wv is None or getattr(self, "_mic_hooked", False):
+                    return
+
+                def _on_perm(_sender, args):
+                    try:
+                        uri = str(getattr(args, "Uri", "") or "").lower()
+                        kind = getattr(args, "PermissionKind", None)
+                        if kind == CoreWebView2PermissionKind.Microphone and (
+                            uri.startswith("http://127.0.0.1") or uri.startswith("http://localhost") or uri.startswith("https://")
+                        ):
+                            args.State = CoreWebView2PermissionState.Allow
+                    except Exception:
+                        pass
+
+                core_wv.PermissionRequested += _on_perm
+                self._mic_hooked = True
+            except Exception:
+                pass
+
         def started():
+            _enable_local_mic_permission()
             if self.brand is not None or is_remote:
                 threading.Thread(target=self._go, name="desktop-go", daemon=True).start()
             inst.update(console_port=self.server.port)
+
+        w.events.loaded += _enable_local_mic_permission
 
         self.home.mkdir(parents=True, exist_ok=True)
         webview.start(started, gui="edgechromium" if sys.platform == "win32" else None, debug=bool(self.args.debug),
