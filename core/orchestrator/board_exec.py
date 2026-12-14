@@ -118,13 +118,56 @@ def execute(root, card: dict, *, by: str = ORCH) -> dict:
 # ------------------------------------------------------------------ executors
 
 def meta_action(root, card: dict) -> dict:
-    """The approval is already in the decision ledger. The deployer does the rest (validators, dry run, read-back)."""
+    """Execute an approved Meta card immediately via controls.create when live & connected,
+    or record the dry-run/queued status when dry_run is on."""
+    root_p = Path(root)
     try:
-        from core.console import controls
-        cfg = controls.config(Path(root))
+        from core.act import mcp_runner
+        from core.console import api, controls
+        cfg = controls.config(root_p)
         dry, mode = bool(cfg["dry_run"]), cfg["mode"]
+        can_live = not dry and mcp_runner.can_run(root_p)
     except Exception:
-        dry, mode = True, "read"
+        dry, mode, can_live = True, "read", False
+
+    if can_live:
+        p = card.get("payload") or {}
+        tid = str(card.get("ticket_id") or "")
+        tk = (api._tickets(root_p) or {}).get(tid) or {}
+        raw_act = str(tk.get("action") or p.get("action") or "").strip().lower()
+        eid = str(tk.get("entity_id") or p.get("entity_id") or "").strip()
+        lvl = str(tk.get("level") or p.get("level") or "campaign").strip().lower()
+        if lvl == "ad_set":
+            lvl = "adset"
+        ctrl_act = "budget" if raw_act in BUDGET_ACTIONS else ("pause" if raw_act == "pause" else ("restart" if raw_act in ("restart", "activate", "unpause") else ""))
+        if ctrl_act and eid and eid.isdigit():
+            body: dict = {
+                "level": lvl if lvl in ("campaign", "adset", "ad") else "campaign",
+                "entity_id": eid,
+                "action": ctrl_act,
+                "why": str(card.get("why") or card.get("title") or "Approved on Board")[:240],
+            }
+            if ctrl_act == "budget":
+                val = p.get("proposed_daily_budget") or p.get("budget_after") or tk.get("proposed_daily_budget")
+                if val is not None:
+                    body["value"] = float(val)
+            if ctrl_act != "budget" or "value" in body:
+                try:
+                    t = controls.create(root_p, body, by=str(card.get("approved_by") or "owner"))
+                    st = str(t.get("status") or "")
+                    res_txt = str(t.get("result") or st)
+                    if st == "blocked":
+                        return {"ok": False, "result": res_txt, "links": [{"label": "Ads Manager", "href": "#manager"}]}
+                    return {
+                        "ok": True,
+                        "stage": "done" if st == "done" else "executing",
+                        "result": res_txt,
+                        "payload": {**p, "control_ticket": t.get("ticket_id"), "control_status": st},
+                        "links": [{"label": "Ads Manager", "href": "#manager"}],
+                    }
+                except Exception as exc:
+                    return {"ok": False, "result": f"Meta action failed: {exc}", "links": [{"label": "Ads Manager", "href": "#manager"}]}
+
     txt = ("Approved in the decision ledger. The always-on agent's deployer makes this change at its next check "
            "(every 5 minutes), after the safety rules run again. ")
     if dry:

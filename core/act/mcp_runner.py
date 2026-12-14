@@ -410,14 +410,33 @@ def run_call(tool: str, args: dict, *, cwd: str | Path | None = None, claude_bin
     from core.connect import mcp_client
 
     if run is None and cwd and mcp_client.is_ready(cwd, "meta"):
+        from core.act import meta_graph_exec
+
         with trace.meter("tool", f"direct_mcp: {tool}", root=cwd, standalone_kind="direct_mcp",
                          via="direct_mcp", tool=tool, args=args) as m:
-            r = mcp_client.call_tool(cwd, "meta", tool, args, timeout=float(timeout),
-                                     allow_writes=tool not in READ_TOOLS)
-            r["tries"] = 1
+            if meta_graph_exec.mcp_circuit_open() and meta_graph_exec.get_oauth_token(cwd):
+                r = meta_graph_exec.call_tool(cwd, tool, args, timeout=min(float(timeout), 45.0))
+                r["tries"] = 1
+            else:
+                r = mcp_client.call_tool(cwd, "meta", tool, args, timeout=min(float(timeout), 12.0),
+                                         allow_writes=tool not in READ_TOOLS)
+                r["tries"] = 1
+                # If Meta's remote MCP edge proxy returns a transient 5xx/timeout before answering,
+                # open a short circuit breaker and execute the exact same whitelisted call via Graph API ($0 LLM).
+                can_fallback = (
+                    not r.get("ok")
+                    and r.get("response") is None
+                    and meta_graph_exec.is_transient_mcp_error(r.get("error"))
+                )
+                if can_fallback:
+                    meta_graph_exec.mark_mcp_unhealthy()
+                    gf = meta_graph_exec.call_tool(cwd, tool, args, timeout=min(float(timeout), 45.0))
+                    if gf.get("ok") or gf.get("error"):
+                        r = {**gf, "tries": 2, "mcp_error": r.get("error")}
+            via = r.get("via") or "direct_mcp"
             m.set(usd=0.0, ok=bool(r["ok"]), error=r.get("error"),
-                  result={"ok": r["ok"], "seconds": r.get("seconds"), "via": "direct_mcp"})
-            m.sub_call(f"meta_mcp: {tool}", ok=bool(r["ok"]))
+                  result={"ok": r["ok"], "seconds": r.get("seconds"), "via": via})
+            m.sub_call(f"meta_{via}: {tool}", ok=bool(r["ok"]))
         return r
 
     gate = trace.budget_gate(cwd, f"the Claude call {tool}") if cwd else None
