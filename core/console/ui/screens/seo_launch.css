@@ -16,10 +16,10 @@
 .sl-empty { display:grid; gap:6px; place-items:center; padding:40px; border:1px dashed var(--line-2); border-radius:var(--r-lg); text-align:center; }
 
 .sl-list { display:grid; gap:8px; }
-.sl-check { display:grid; gap:6px; padding:10px 12px; border:1px solid var(--line); border-left-width:3px; border-radius:var(--r-md); background:var(--panel); }
-.sl-check.fail { border-left-color:var(--down); }
-.sl-check.warn { border-left-color:var(--warn, #c98a1a); }
-.sl-check.pass { border-left-color:var(--up); }
+.sl-check { display:grid; gap:6px; padding:10px 12px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--panel); }
+.sl-check.fail { border-color:color-mix(in srgb, var(--down) 28%, var(--line)); background:color-mix(in srgb, var(--down) 3%, var(--panel)); }
+.sl-check.warn { border-color:color-mix(in srgb, var(--warn, #c98a1a) 30%, var(--line)); background:color-mix(in srgb, var(--warn, #c98a1a) 3%, var(--panel)); }
+.sl-check.pass { border-color:color-mix(in srgb, var(--up) 26%, var(--line)); background:color-mix(in srgb, var(--up) 3%, var(--panel)); }
 .sl-check-h { display:flex; align-items:flex-start; gap:10px; border:0; background:transparent; padding:0; text-align:left; cursor:pointer; color:var(--text); width:100%; }
 .sl-check-t { display:grid; gap:2px; flex:1; }
 .sl-check-t b { font:600 13px var(--sans); }

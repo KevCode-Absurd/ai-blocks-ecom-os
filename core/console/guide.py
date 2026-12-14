@@ -350,7 +350,7 @@ a { color:inherit; }
 .g-toc > details > ul > li > a { color:var(--text); font:600 12.5px/1.35 var(--disp); letter-spacing:-.005em; }
 .g-toc li li a { padding:4px 10px 4px 18px; color:var(--muted); font-size:12.5px; position:relative; }
 .g-toc a:hover { background:var(--raise); color:var(--text); }
-.g-toc a.on { background:var(--violet-soft); color:var(--violet); font-weight:600; box-shadow:inset 2.5px 0 0 var(--violet); }
+.g-toc a.on { background:var(--violet-soft); color:var(--violet); font-weight:600; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--violet) 26%, transparent); }
 
 /* Main column */
 .g-main { min-width:0; padding:32px clamp(20px,4.5vw,56px) 120px; max-width:900px; }
@@ -417,12 +417,15 @@ h4.g-h { font:600 14px/1.35 var(--disp); color:var(--text); }
 .g-sec strong { color:var(--text); font-weight:600; }
 
 /* Structured callouts for "How we work it out." / "How to use it." / "Why it matters." */
-.g-callout { padding:10px 14px; border-radius:var(--r-md); background:var(--panel-2); border:1px solid var(--line);
-  border-left:3px solid var(--violet); margin:10px 0 !important; font-size:13.5px; line-height:1.6; }
-.g-callout.use { border-left-color:var(--up); background:color-mix(in srgb, var(--up) 5%, var(--panel-2)); }
-.g-callout.warn { border-left-color:#d9941e; background:color-mix(in srgb, #d9941e 6%, var(--panel-2)); }
-.g-callout > strong:first-child { display:inline-block; margin-right:6px; font:600 12.5px/1.2 var(--disp);
+.g-callout { padding:12px 15px; border-radius:var(--r-md); background:color-mix(in srgb, var(--violet) 4%, var(--panel-2));
+  border:1px solid color-mix(in srgb, var(--violet) 22%, var(--line)); margin:10px 0 !important; font-size:13.5px; line-height:1.6; }
+.g-callout.use { border-color:color-mix(in srgb, var(--up) 26%, var(--line)); background:color-mix(in srgb, var(--up) 5%, var(--panel-2)); }
+.g-callout.warn { border-color:color-mix(in srgb, #d9941e 32%, var(--line)); background:color-mix(in srgb, #d9941e 6%, var(--panel-2)); }
+.g-callout > strong:first-child { display:inline-flex; align-items:center; gap:7px; margin-right:6px; font:600 12.5px/1.2 var(--disp);
   letter-spacing:.01em; color:var(--text); }
+.g-callout > strong:first-child::before { content:""; width:6px; height:6px; border-radius:50%; background:var(--violet); flex:none; }
+.g-callout.use > strong:first-child::before { background:var(--up); }
+.g-callout.warn > strong:first-child::before { background:#d9941e; }
 
 .g-sec ul, .g-sec ol { margin:6px 0 10px; padding-left:20px; color:var(--text-2); }
 .g-sec li { margin:4px 0; }

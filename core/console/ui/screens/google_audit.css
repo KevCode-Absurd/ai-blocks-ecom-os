@@ -38,7 +38,7 @@ table.gaud-tbl { width:100%; border-collapse:collapse; }
 table.gaud-tbl th:first-child, table.gaud-tbl td:first-child { padding-left:var(--sp-4); }
 table.gaud-tbl th:last-child, table.gaud-tbl td:last-child { padding-right:var(--sp-4); }
 table.gaud-tbl td { white-space:normal; vertical-align:top; }
-.gaud-zone70 { font-weight:700; color:var(--text); background:color-mix(in srgb, var(--violet) 16%, transparent); border-bottom:2px solid var(--violet); padding:1px 3px; border-radius:3px; }
+.gaud-zone70 { font-weight:700; color:var(--text); background:color-mix(in srgb, var(--violet) 14%, transparent); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--violet) 36%, transparent); padding:1px 4px; border-radius:4px; }
 .gaud-zone-mark { display:inline-block; margin:0 4px; padding:0 4px; border-radius:4px; background:var(--raise); color:var(--muted); font:600 10px/1.5 var(--sans); vertical-align:middle; }
 .gaud-zone-rest { color:var(--muted); font-weight:400; }
 

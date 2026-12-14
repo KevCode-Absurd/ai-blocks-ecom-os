@@ -72,7 +72,7 @@ table.cgc-tbl td { white-space:normal; vertical-align:middle; }
 /* Shopping 70-char zone */
 .cgc-shop-list { display:grid; gap:9px; }
 .cgc-shop-row { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:10px 12px; border:1px solid var(--line); border-radius:var(--r-md); background:var(--panel-2); }
-.cgc-zone70 { font-weight:700; color:var(--text); background:color-mix(in srgb, var(--violet) 16%, transparent); border-bottom:2px solid var(--violet); padding:1px 3px; border-radius:3px; }
+.cgc-zone70 { font-weight:700; color:var(--text); background:color-mix(in srgb, var(--violet) 14%, transparent); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--violet) 36%, transparent); padding:1px 4px; border-radius:4px; }
 .cgc-zone-mark { display:inline-block; margin:0 4px; padding:0 4px; border-radius:4px; background:var(--raise); color:var(--muted); font:600 10px/1.5 var(--sans); vertical-align:middle; }
 .cgc-zone-rest { color:var(--muted); font-weight:400; }
 

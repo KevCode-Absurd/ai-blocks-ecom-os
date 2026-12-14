@@ -108,7 +108,7 @@
 .budget-cmph { display:flex; align-items:center; gap:8px; min-width:0; margin-bottom:6px; }
 .budget-cmph b { flex:1; min-width:0; font:500 13.5px var(--sans); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .budget-dv { display:grid; grid-template-columns:96px minmax(0,1fr) 96px; gap:var(--sp-3); align-items:center; min-height:34px; padding:2px 8px; border-radius:var(--r-sm); }
-.budget-dv.best { background:var(--panel-2); box-shadow:inset 2px 0 0 var(--text); }
+.budget-dv.best { background:var(--panel-2); box-shadow:inset 0 0 0 1px var(--line-2); }
 .budget-dv > span:first-child { display:grid; font:500 12.5px/1.2 var(--sans); }
 .budget-dv small { font:400 10.5px var(--mono); color:var(--muted); }
 .budget-dvt { position:relative; height:12px; outline:none; }
