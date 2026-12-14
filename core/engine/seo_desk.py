@@ -967,13 +967,13 @@ def _query_openai_web(api_key: str, query: str) -> dict:
 
 
 def _query_gemini_search(api_key: str, query: str) -> dict:
-    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent"
     payload = {
         "contents": [{"parts": [{"text": query}]}],
         "tools": [{"google_search": {}}],
     }
     headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
-    st, raw, _, _ = _call_fetcher(None, url, payload=payload, headers=headers, method="POST", timeout=30)
+    st, raw, _, _ = _call_fetcher(None, url, payload=payload, headers=headers, method="POST", timeout=90)
     if st < 200 or st >= 300:
         return {"status": "error", "error": f"Gemini HTTP {st}: {raw.decode('utf-8', errors='replace')[:200]}"}
     try:
@@ -993,7 +993,7 @@ def _query_gemini_search(api_key: str, query: str) -> dict:
             cits.append({"url": web["uri"], "title": web.get("title") or ""})
     if not ans:
         return {"status": "unmeasured", "error": "Gemini returned empty text"}
-    return {"status": "measured", "answer": ans, "citations": cits, "model": "gemini-2.5-flash"}
+    return {"status": "measured", "answer": ans, "citations": cits, "model": str(data.get("modelVersion") or "gemini-flash-latest")}
 
 
 def _claude_plan_ready() -> bool:

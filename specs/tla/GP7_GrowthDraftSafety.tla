@@ -1,5 +1,6 @@
 ---- MODULE GP7_GrowthDraftSafety ----
 \* Verified trace conformance: Wave 2 desk_common + Wave 4 read-only direct Klaviyo MCP pull (`pull_klaviyo_mcp`) preserves draft-only retention safety invariants (ADR-005).
+\* Reviewed 14 Dec 2026: the AI search check now calls gemini-flash-latest (gemini-2.5-flash was retired). It only reads answers, so no draft or send state changes.
 EXTENDS Naturals
 
 CONSTANTS BugMode
