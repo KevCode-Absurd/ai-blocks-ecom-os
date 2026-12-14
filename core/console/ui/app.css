@@ -868,7 +868,7 @@ table.led td.nm small { flex:none; padding:0 5px; border:1px solid var(--line-2)
 .dp-nav svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
 .dp-grid { display:grid; grid-template-columns:repeat(7, 1fr); gap:2px 0; }
 .dp-w { font:500 11px var(--sans); color:var(--faint); text-align:center; padding:2px 0 4px; }
-.dp-d { height:30px; border:0; background:none; color:var(--text); font:400 13px var(--sans); cursor:pointer; border-radius:6px; transition:background var(--d-fast), color var(--d-fast); }
+.dp-d { position:relative; height:30px; border:0; background:none; color:var(--text); font:400 13px var(--sans); cursor:pointer; border-radius:6px; transition:background var(--d-fast), color var(--d-fast); }
 .dp-d.pad { pointer-events:none; }
 .dp-d:hover:not(:disabled):not(.edge) { background:color-mix(in srgb, var(--text) 14%, transparent); color:var(--text); border-radius:6px; }
 .dp-d:disabled { color:var(--faint); opacity:.4; cursor:default; }
@@ -876,7 +876,8 @@ table.led td.nm small { flex:none; padding:0 5px; border:1px solid var(--line-2)
 .dp-d.in:hover:not(:disabled):not(.edge) { background:color-mix(in srgb, var(--text) 24%, transparent); color:var(--text); }
 .dp-d.edge { background:var(--text); color:var(--bg); border-radius:6px; font-weight:600; }
 .dp-d.edge:hover:not(:disabled) { background:color-mix(in srgb, var(--text) 86%, var(--bg)); color:var(--bg); border-radius:6px; }
-.dp-d.now:not(.edge) { box-shadow:inset 0 -2px 0 var(--violet); font-weight:600; }
+.dp-d.now:not(.edge) { font-weight:600; color:var(--text); }
+.dp-d.now:not(.edge)::after { content:""; position:absolute; left:50%; bottom:3px; width:4px; height:4px; border-radius:50%; transform:translateX(-50%); background:var(--violet); pointer-events:none; }
 
 /* AI Blocks startup splash overlay (fades cleanly on first render) */
 .aib-boot { position:fixed; inset:0; z-index:200; display:grid; place-items:center; background:var(--bg); transition:opacity 260ms var(--ease), visibility 260ms; }

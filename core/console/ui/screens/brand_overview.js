@@ -567,9 +567,9 @@
     const funnels = (structData && structData.funnels) || [];
     // Active campaigns only (never show paused/ended campaigns like past sales even on longer ranges)
     const camps = funnels.flatMap((f) => f.campaigns || []).filter((c) => c.is_active !== false);
-    const be = (structData && structData.breakeven_roas) || d.breakeven_roas || 2.2;
-    const winners = camps.filter((c) => c.roas >= be && c.spend > 0).sort((a, b) => b.profit - a.profit);
-    const leaks = camps.filter((c) => c.roas < be && c.spend > 0).sort((a, b) => a.profit - b.profit);
+    const be = d.breakeven_roas || (structData && structData.breakeven_roas) || null;
+    const winners = be ? camps.filter((c) => c.roas >= be && c.spend > 0).sort((a, b) => b.profit - a.profit) : [];
+    const leaks = be ? camps.filter((c) => c.roas < be && c.spend > 0).sort((a, b) => a.profit - b.profit) : [];
     const topWins = winners.slice(0, 2);
     const topLeaks = leaks.slice(0, 3);
     const totalLeakDrag = topLeaks.reduce((sum, c) => sum + Math.min(0, +c.profit || 0), 0);
@@ -676,7 +676,7 @@
         h("span", { class: "muted num" },
           topLeaks.length
             ? `${topLeaks.length} leak${topLeaks.length === 1 ? "" : "s"} (${fmt.inr(Math.abs(totalLeakDrag))} drag) · ${topWins.length} winner${topWins.length === 1 ? "" : "s"}`
-            : (topWins.length ? `${topWins.length} winner${topWins.length === 1 ? "" : "s"} above ${fmt.roas(be)} b/e · zero leaks` : "No active Meta spend in this window"))),
+            : (topWins.length ? `${topWins.length} winner${topWins.length === 1 ? "" : "s"} above ${be ? fmt.roas(be) : "-"} b/e · zero leaks` : (be ? `No active Meta spend above ${fmt.roas(be)} b/e` : "Add COGS to set break-even")))),
       h("div", { class: "bov-audit-acts" }, copyAuditBtn));
 
     return h("section", { class: "bov-audit-wrap", "aria-label": "Active Campaigns Audit" },
@@ -713,7 +713,7 @@
                   title: "Pause this campaign directly in Meta via MCP",
                   onclick: (ev) => pauseCampaignDirect(lk, ev.currentTarget),
                 }, "Pause"))))
-            : h("div", { class: "bov-coffee-sub" }, `All active campaigns beat ${fmt.roas(be)} b/e.`),
+            : h("div", { class: "bov-coffee-sub" }, be ? `All active campaigns beat ${fmt.roas(be)} b/e.` : "Add COGS to calculate break-even."),
           h("div", { class: "bov-coffee-acts" },
             h("a", { class: "btn xs line", href: "#profit" }, "View Profit"),
             h("a", { class: "btn xs line", href: "#board" }, "Open Board"))),

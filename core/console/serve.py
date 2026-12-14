@@ -217,6 +217,10 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
             state["root"] = new_root
             state.pop("sim", None)
         cache.clear()
+        try:
+            speed.invalidate_all_caches()
+        except Exception:
+            pass
         if state["on_switch"] is not None:   # the desktop app remembers the brand now, so a crash never reopens the old one
             try:
                 state["on_switch"](new_root)

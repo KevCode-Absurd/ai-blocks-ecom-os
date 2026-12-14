@@ -2693,7 +2693,17 @@
     const go = async (b) => {
       close();
       if (b.id === br.current) return;
-      try { await api("/api/brands/switch", { method: "POST", body: { brand: b.id } }); location.hash = "#brand-overview"; location.reload(); }
+      try {
+        await api("/api/brands/switch", { method: "POST", body: { brand: b.id } });
+        READ_CACHE.clear();
+        PREFETCHED.clear();
+        try { sessionStorage.clear(); } catch (_) {}
+        for (const k of ["aib-launch-draft", "crm-ac-brand", "crm-calls-f", "crm-stage", "crm-quick"]) {
+          try { localStorage.removeItem(k); } catch (_) {}
+        }
+        location.hash = "#brand-overview";
+        location.reload();
+      }
       catch (e) { toast(e.message, "err"); }
     };
     btn.addEventListener("click", (ev) => {

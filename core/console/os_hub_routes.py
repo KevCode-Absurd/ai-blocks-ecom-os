@@ -122,20 +122,34 @@ def _classify_funnel(name: str) -> str:
     return "TOF · Prospecting & Scale"
 
 
-def _breakeven_roas(root: Path) -> float:
+def _breakeven_roas(root: Path) -> float | None:
+    try:
+        from core.console import api as _api
+        be = _api.breakeven(root)
+        if be and float(be) > 1.0:
+            return round(float(be), 2)
+    except Exception:
+        pass
     ws = root / "workspace.yaml"
     if ws.exists():
         try:
             d = yaml.safe_load(ws.read_text(encoding="utf-8")) or {}
-            gm = d.get("gross_margin") or (d.get("economics") or {}).get("gross_margin")
+            econ = d.get("economics") or {}
+            if econ.get("breakeven_roas") and float(econ["breakeven_roas"]) > 1.0:
+                return round(float(econ["breakeven_roas"]), 2)
+            gm = d.get("gross_margin") or econ.get("gross_margin")
             if gm and float(gm) > 0.05:
                 return round(1.0 / float(gm), 2)
         except Exception:
             pass
-    return 2.2
+    return None
 
 
 _STRUCT_CACHE: dict[tuple, dict] = {}
+
+
+def clear_cache() -> None:
+    _STRUCT_CACHE.clear()
 
 
 def _file_stamp(p: Path) -> tuple[int, int] | None:
@@ -334,11 +348,13 @@ def _build_structure(root: Path, days: int = 30, *, active_only: bool = False) -
         adset_rows = [r for r in adset_rows if str(r[2] or "") in active_cids]
         ad_rows = [r for r in ad_rows if str(r[3] or "") in active_cids]
 
-    gm = 1.0 / be_roas if be_roas > 0 else 0.45
+    gm = (1.0 / be_roas) if (be_roas and be_roas > 0) else 0.0
 
     def _health(roas: float, spend: float) -> str:
         if spend <= 0:
             return "off"
+        if not be_roas or be_roas <= 0:
+            return "warn"
         if roas >= be_roas * 1.15:
             return "ok"
         if roas >= be_roas * 0.88:

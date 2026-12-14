@@ -177,10 +177,58 @@ def founder_breakeven(ws_root: Path) -> float | None:
     return pack_breakeven(Path(ws_root))
 
 
+def warehouse_breakeven(ws_root: Path, window_days: int = 90) -> float | None:
+    """Rolling 90d (or 60d/all-time) break-even ROAS from real order revenue, COGS and contribution in warehouse.duckdb."""
+    db = Path(ws_root) / "warehouse.duckdb"
+    if not db.is_file():
+        return None
+    sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+    try:
+        from core.memory.warehouse import open_db
+        con = open_db(str(db), read_only=True)
+    except Exception:
+        return None
+    try:
+        for days, min_orders in ((int(window_days), 10), (60, 10), (None, 5)):
+            where = (
+                f"WHERE order_date >= (SELECT max(order_date) - INTERVAL {days} DAY FROM main.orders_enriched)"
+                if days is not None else ""
+            )
+            row = con.execute(
+                f"""
+                SELECT count(DISTINCT order_id) AS n_orders,
+                       COALESCE(sum(net_revenue), 0) AS rev,
+                       COALESCE(sum(unit_cogs * COALESCE(quantity, 1)), 0) AS cogs,
+                       COALESCE(sum(gross_profit), 0) AS gp
+                FROM main.orders_enriched
+                {where}
+                """
+            ).fetchone()
+            if not row:
+                continue
+            n_orders, rev, cogs, gp = int(row[0] or 0), float(row[1] or 0), float(row[2] or 0), float(row[3] or 0)
+            if n_orders < min_orders or rev <= 0 or cogs <= 0:
+                continue
+            contribution = gp if gp > 0 else (rev - cogs)
+            if contribution <= 0:
+                continue
+            be = round(rev / contribution, 2)
+            if 1.05 <= be <= 50.0:
+                return be
+        return None
+    except Exception:
+        return None
+    finally:
+        con.close()
+
+
 def breakeven_for(ws_root: Path, brain: dict) -> float | None:
     be = founder_breakeven(ws_root)   # founder mode: the measured current break-even wins over the pack's estimate
     if be:
         return be
+    wbe = warehouse_breakeven(ws_root, window_days=90)   # real 90d/60d COGS & contribution margin from warehouse
+    if wbe:
+        return wbe
     for rel in ("outputs/decision-planner/replay_summary.json", "outputs/data-analyst/retro_summary.json"):
         p = ws_root / rel
         if p.exists():

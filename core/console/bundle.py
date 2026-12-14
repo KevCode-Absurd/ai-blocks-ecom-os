@@ -374,16 +374,43 @@ _GLOBAL_GEN = 0
 
 
 def invalidate_all_caches() -> None:
-    """Bump the global data generation and flush every in-memory screen cache (ApiCache, Founder, Insights)."""
+    """Bump the global data generation and flush every in-memory screen/module cache (zero cross-brand leakage)."""
     global _GLOBAL_GEN
     _GLOBAL_GEN += 1
-    for mod_name in ("core.console.founder_routes", "core.console.insights"):
+    import importlib
+    for mod_name, attr in (
+        ("core.console.founder_routes", "clear_cache"),
+        ("core.console.insights", "clear_cache"),
+        ("core.console.os_hub_routes", "clear_cache"),
+        ("core.engine.coherence", "clear_summary_memo"),
+    ):
         try:
-            import importlib
             mod = importlib.import_module(mod_name)
-            fn = getattr(mod, "clear_cache", None)
+            fn = getattr(mod, attr, None)
             if callable(fn):
                 fn()
+        except Exception:
+            pass
+    for mod_name, dict_name in (
+        ("core.console.api", "_BENCH_CACHE"),
+        ("core.console.goal_prefs", "_defaults_cache"),
+        ("core.console.manager", "_cache"),
+        ("core.console.launch", "_cache"),
+        ("core.console.live_today", "_SNAP_CACHE"),
+        ("core.console.copilot", "_DIGEST_CACHE"),
+        ("core.console.copilot", "_EXPERIMENT_HUB_CACHE"),
+        ("core.console.value_rules_routes", "_SCREEN_CACHE"),
+        ("core.console.playbooks", "_LP_STATS_CACHE"),
+        ("core.console.playbooks", "_STATS_CACHE"),
+        ("core.console.sync_desk", "_FRESHNESS_CACHE"),
+        ("core.engine.ad_analytics", "_CACHE"),
+        ("core.engine.brand_brain", "_CACHE"),
+    ):
+        try:
+            mod = importlib.import_module(mod_name)
+            obj = getattr(mod, dict_name, None)
+            if hasattr(obj, "clear"):
+                obj.clear()
         except Exception:
             pass
 
