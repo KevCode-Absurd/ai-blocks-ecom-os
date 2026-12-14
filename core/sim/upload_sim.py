@@ -20,7 +20,7 @@ Pipeline:
    multi-creative batches via Meta winner-take-most spend allocation + diversity fatigue cushion.
 
 4. Local Creative Quick-Pick (`list_sample_creatives`):
-   Safely lists read-only metadata for image/video creative files in `~/Downloads`.
+   Safely lists read-only metadata for image/video creative files in the brand's `inputs/new_creatives/`.
 """
 
 from __future__ import annotations
@@ -1910,9 +1910,9 @@ def simulate_upload(
 # ------------------------------------------------------------------ 4. Safe Sample Creative Lister
 
 def list_sample_creatives(root: str | Path | None = None, max_files: int = 16) -> list[dict[str, Any]]:
-    """Safely scan ~/Downloads (read-only metadata) for image/video creative files."""
-    _ = root  # reserved for future per-workspace sample directories
-    dl_dir = Path.home() / "Downloads"
+    """Safely list (read-only metadata) the image/video files in the brand's own inputs/new_creatives/ folder.
+    Never ~/Downloads: that listed other brands' files, and a file from outside the brand is refused anyway."""
+    dl_dir = Path(root or ".") / "inputs" / "new_creatives"
     if not dl_dir.is_dir():
         return []
 

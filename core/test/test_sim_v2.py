@@ -287,3 +287,11 @@ def test_desk_routes_registered(synth_brand: Path):
 
     sp = desk_routes.handle_get(synth_brand, "desk/sim2/space", {"space": "joint", "level": "ad"}, {"by": "test", "nomoney": False})
     assert sp["meta"]["n_ads"] == 8
+
+
+def test_files_to_test_come_from_the_brands_own_folder(tmp_path):
+    from core.sim.upload_sim import list_sample_creatives
+    d = tmp_path / "inputs" / "new_creatives"
+    d.mkdir(parents=True)
+    (d / "fresh_hook.png").write_bytes(b"\x89PNG")
+    assert [f["name"] for f in list_sample_creatives(tmp_path)] == ["fresh_hook.png"]

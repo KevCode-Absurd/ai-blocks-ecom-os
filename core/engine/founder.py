@@ -1833,6 +1833,10 @@ def _break_even(rows: list[dict], s: dict, tax: Tax, costing: Costing, rates: di
     rto_freight = sx(stats.rto_avg)
     rto_w = (sum(sx(o["w_rto"]) for o in rows if o["sf"]["rto"] > 0) / stats.rto_n) if stats.rto_n else 0.0
     kit = next((p["unit"] for p in costing.products.values() if p["is_kit"]), costing.kit_cost)
+    if not costing.kit and recent:  # many products and no kit: price and goods are what a recent order averages
+        price = sum(o["gross"] for o in recent) / len(recent)
+        kit = sum(o["cogs_full"] for o in recent) / len(recent)
+        disc_pre = min(disc, price)
     ret = s.get("returns") or {}
     lost_share = 1.0 if not ret.get("rto_product_recovered", True) else _f(ret.get("rto_restock_loss_pct"))
     gw = s.get("payment_gateway") or {}

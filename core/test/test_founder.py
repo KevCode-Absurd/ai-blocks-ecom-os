@@ -635,6 +635,20 @@ def test_price_periods_find_a_price_change():
     assert p[1]["from"] == "2026-10-10" and p[1]["orders"] == 10
 
 
+def test_break_even_for_a_brand_with_many_products_uses_the_average_order(tmp_path):
+    root = make_brand(tmp_path)
+    bom = root / "inputs" / "bom.csv"
+    rows = list(csv.DictReader(bom.open(encoding="utf-8")))
+    with bom.open("w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows({**r, "pieces_per_kit": 0} for r in rows)
+    rep = fe.report(root, end=END)
+    cur = rep["break_even"]["current"]
+    assert cur["price"] == cur["store_gross_per_order"]
+    assert 0 < cur["per_mode"]["prepaid"]["delivered"]["goods"] < cur["price"]
+
+
 def test_break_even_blended_and_current_from_the_data(lbrand):
     rep = fe.report(lbrand, end=END)
     be = rep["break_even"]

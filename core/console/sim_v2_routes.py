@@ -164,6 +164,7 @@ def sim2_upload_simulate(root: Path, body: dict, ctx: dict):
     allowed_dirs = (
         (Path(root) / "outputs" / "launch" / "uploads").resolve(),
         (Path(root) / "creative_library").resolve(),
+        (Path(root) / "inputs" / "new_creatives").resolve(),
     )
     for spec in files:
         if isinstance(spec, dict) and spec.get("path"):
@@ -177,7 +178,7 @@ def sim2_upload_simulate(root: Path, body: dict, ctx: dict):
                 except ValueError:
                     continue
             if not ok:
-                raise ValueError("Creative file path must reside inside the brand's uploads or creative_library folder")
+                raise ValueError("Creative file path must reside inside the brand's uploads, new_creatives or creative_library folder")
     daily_budget = _float_or_none(body.get("daily_budget"))
     cutoff = _cutoff(body.get("cutoff"))
     horizon = _resolve_horizon(body.get("horizon_days"), cutoff, body.get("end_date"), default=30)

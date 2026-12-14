@@ -2064,7 +2064,7 @@
       if (!S.samples || !S.samples.length) { box.innerHTML = ""; return; }
       const pickedPaths = new Set(S.files.map((f) => f.path).filter(Boolean));
       box.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap">
-        <span class="sim2-sub">Quick pick: ${S.samples.length} files in Downloads</span>
+        <span class="sim2-sub">Quick pick: ${S.samples.length} files ready to test</span>
         <div class="sim2-controls">
           <button type="button" class="sim2-btn sm" id="up-pick-1">Load 1 Creative</button>
           <button type="button" class="sim2-btn sm" id="up-pick-6">Load 6-Creative Campaign Batch</button>
