@@ -92,31 +92,157 @@
       return board();
     }
 
-    /* ---- board: one column per stage, drag to move */
+    /* ---- board: one column per stage, pointer drag to move cards + drag-to-pan horizontally */
+    let drag = null;
+    let boardScroll = 0;
+
+    async function moveLeadStage(d, stageId, stageLabel) {
+      const prev = d.stage;
+      if (!d || prev === stageId) return;
+      const curBoard = body.querySelector(".crm-board");
+      if (curBoard) boardScroll = curBoard.scrollLeft;
+      d.stage = stageId;
+      board();
+      try {
+        await C.post("lead/update", { id: d.id, patch: { stage: stageId } });
+        UI.toast(`${d.brand_name}: ${stageLabel}.`);
+        load();
+      } catch (err) {
+        d.stage = prev;
+        board();
+        UI.toast(err.message, "err");
+      }
+    }
+
+    function startCardDrag(e, d, cardEl) {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const boardEl = body.querySelector(".crm-board");
+      const r = cardEl.getBoundingClientRect();
+      let raf = 0;
+      let lastX = e.clientX;
+      let lastY = e.clientY;
+      drag = { d, el: cardEl, x0: e.clientX, y0: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, moved: false, ghost: null, over: null };
+
+      const updateOver = (cx, cy) => {
+        if (!drag || !drag.moved) return;
+        const under = document.elementFromPoint(cx, cy);
+        const col = under && under.closest && under.closest(".crm-col");
+        if (drag.over && drag.over !== col) drag.over.classList.remove("over");
+        drag.over = col && col.dataset.stage !== d.stage ? col : null;
+        if (drag.over) drag.over.classList.add("over");
+      };
+
+      const autoScroll = () => {
+        raf = 0;
+        if (!drag || !drag.moved || !boardEl) return;
+        const br = boardEl.getBoundingClientRect();
+        const edge = 72;
+        let step = 0;
+        if (lastX < br.left + edge) step = -Math.ceil(((br.left + edge - lastX) / edge) * 16);
+        else if (lastX > br.right - edge) step = Math.ceil(((lastX - (br.right - edge)) / edge) * 16);
+        if (step) {
+          boardEl.scrollLeft += step;
+          boardScroll = boardEl.scrollLeft;
+          updateOver(lastX, lastY);
+          raf = requestAnimationFrame(autoScroll);
+        }
+      };
+
+      const mv = (ev) => {
+        if (!drag) return;
+        lastX = ev.clientX;
+        lastY = ev.clientY;
+        if (!drag.moved && Math.hypot(lastX - drag.x0, lastY - drag.y0) < 6) return;
+        if (!drag.moved) {
+          drag.moved = true;
+          drag.ghost = cardEl.cloneNode(true);
+          drag.ghost.classList.add("crm-ghost");
+          drag.ghost.style.width = drag.w + "px";
+          document.body.append(drag.ghost);
+          document.body.classList.add("crm-dragging");
+          cardEl.classList.add("dragging");
+          body.querySelectorAll(".crm-col").forEach((col) => {
+            if (col.dataset.stage !== d.stage) col.classList.add("can");
+          });
+        }
+        ev.preventDefault();
+        drag.ghost.style.transform = `translate3d(${lastX - drag.dx}px, ${lastY - drag.dy}px, 0) rotate(1deg)`;
+        updateOver(lastX, lastY);
+        if (!raf) raf = requestAnimationFrame(autoScroll);
+      };
+
+      const up = () => {
+        removeEventListener("pointermove", mv);
+        removeEventListener("pointerup", up);
+        removeEventListener("pointercancel", up);
+        if (raf) cancelAnimationFrame(raf);
+        const cur = drag;
+        if (!cur) return;
+        if (cur.ghost) cur.ghost.remove();
+        document.body.classList.remove("crm-dragging");
+        cardEl.classList.remove("dragging");
+        body.querySelectorAll(".crm-col").forEach((col) => col.classList.remove("can", "over"));
+        const to = cur.over && cur.over.dataset.stage;
+        const toLabel = cur.over && cur.over.dataset.label;
+        const moved = cur.moved;
+        setTimeout(() => { drag = null; }, 0);
+        if (moved && to && to !== d.stage) moveLeadStage(d, to, toLabel || C.stageLabel(to));
+      };
+
+      addEventListener("pointermove", mv);
+      addEventListener("pointerup", up);
+      addEventListener("pointercancel", up);
+    }
+
+    function wireBoardPan(boardEl) {
+      boardEl.addEventListener("scroll", () => { boardScroll = boardEl.scrollLeft; }, { passive: true });
+      boardEl.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0 || e.target.closest(".crm-card, a, button, input, select, textarea")) return;
+        const x0 = e.clientX;
+        const s0 = boardEl.scrollLeft;
+        let active = false;
+        const mv = (ev) => {
+          const dx = ev.clientX - x0;
+          if (!active && Math.abs(dx) < 4) return;
+          if (!active) {
+            active = true;
+            boardEl.classList.add("panning");
+          }
+          ev.preventDefault();
+          boardEl.scrollLeft = s0 - dx;
+          boardScroll = boardEl.scrollLeft;
+        };
+        const up = () => {
+          removeEventListener("pointermove", mv);
+          removeEventListener("pointerup", up);
+          removeEventListener("pointercancel", up);
+          boardEl.classList.remove("panning");
+        };
+        addEventListener("pointermove", mv);
+        addEventListener("pointerup", up);
+        addEventListener("pointercancel", up);
+      });
+    }
+
     function board() {
+      const prevBoard = body.querySelector(".crm-board");
+      if (prevBoard) boardScroll = prevBoard.scrollLeft;
       const cols = M.stages.map((s) => {
         const rows = data.leads.filter((d) => d.stage === s.id);
         const sum = rows.reduce((a, d) => a + (d.deal_value || 0), 0);
         const list = h("div", { class: "crm-col-list", "data-stage": s.id }, rows.map(cardOf));
-        const col = h("section", { class: ["crm-col", "st-" + s.id], "aria-label": s.label },
+        const col = h("section", { class: ["crm-col", "st-" + s.id], "data-stage": s.id, "data-label": s.label, "aria-label": s.label },
           h("header", null, C.stageChip(s.id), h("span", { class: "num muted" }, String(rows.length)), sum ? h("span", { class: "num crm-colsum" }, C.money(sum, { short: true })) : null),
           list);
-        col.addEventListener("dragover", (e) => { e.preventDefault(); col.classList.add("over"); });
-        col.addEventListener("dragleave", () => col.classList.remove("over"));
-        col.addEventListener("drop", async (e) => {
-          e.preventDefault(); col.classList.remove("over");
-          const id = e.dataTransfer.getData("text/plain");
-          const d = data.leads.find((x) => x.id === id);
-          if (!d || d.stage === s.id) return;
-          try { await C.post("lead/update", { id, patch: { stage: s.id } }); UI.toast(`${d.brand_name}: ${s.label}.`); load(); }
-          catch (err) { UI.toast(err.message, "err"); }
-        });
         return col;
       });
-      body.replaceChildren(h("div", { class: "crm-board" }, cols));
+      const boardEl = h("div", { class: "crm-board" }, cols);
+      wireBoardPan(boardEl);
+      body.replaceChildren(boardEl);
+      if (boardScroll) boardEl.scrollLeft = boardScroll;
     }
     function cardOf(d) {
-      const c = h("a", { class: ["crm-card", d.overdue && "late"], href: C.leadHref(d.id), draggable: "true" },
+      const c = h("a", { class: ["crm-card", d.overdue && "late"], href: C.leadHref(d.id), "data-id": d.id, draggable: "false" },
         h("b", null, d.brand_name, d.hot ? h("span", { class: "crm-hot" }, "Hot") : null),
         h("small", { class: "muted" }, [d.contact_name, d.owner].filter(Boolean).join(" · ") || C.label(M.sources, d.source)),
         h("span", { class: "crm-card-foot" },
@@ -124,8 +250,14 @@
           d.next_call ? h("span", { class: "crm-small" }, "Call " + C.when(d.next_call)) :
             d.next_action_date ? h("span", { class: ["crm-small", d.overdue && "late"] }, C.day(d.next_action_date)) : null),
         d.tags && d.tags.length ? h("span", { class: "crm-tags" }, d.tags.slice(0, 3).map((t) => h("span", { class: "crm-tag" }, t))) : null);
-      c.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/plain", d.id); e.dataTransfer.effectAllowed = "move"; });
-      c.addEventListener("click", (e) => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return; e.preventDefault(); peek(d.id, load); });
+      c.addEventListener("dragstart", (e) => e.preventDefault());
+      c.addEventListener("pointerdown", (e) => startCardDrag(e, d, c));
+      c.addEventListener("click", (e) => {
+        if (drag && drag.moved) { e.preventDefault(); return; }
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+        e.preventDefault();
+        peek(d.id, load);
+      });
       return c;
     }
 
@@ -219,7 +351,7 @@
           try { await C.post("lead/note", { id, kind: "note", text: note.value.trim() }); UI.toast("Note added."); note.value = ""; peek(id, onChange); } catch (err) { UI.toast(err.message, "err"); }
         });
         const touches = timelineItems(D).slice(0, 6);
-        b.append(
+        b.append(...[
           h("div", { class: "crm-row wrap" }, stage, L.deal_value ? h("b", { class: "num" }, C.money(L.deal_value)) : null, L.owner ? h("span", { class: "muted crm-small" }, L.owner) : null),
           h("div", { class: "crm-row" }, nText, nDate, h("button", { class: "btn line sm", type: "button", onclick: async () => {
             try { await C.post("lead/update", { id, patch: { next_action: nText.value.trim(), next_action_date: nDate.value } }); UI.toast("Next step saved."); onChange && onChange(); } catch (e) { UI.toast(e.message, "err"); }
@@ -229,7 +361,8 @@
             h("a", { class: "crm-lead-a", href: "#crm-calls/" + encodeURIComponent(t.id) }, t.title || "Call"), " ", h("span", { class: "muted crm-small" }, C.day(t.started_at || t.created_at)), " ", CC ? CC.scoreChip(t.review_score) : null)))) : null,
           h("h3", { class: "crm-h3" }, "Last touches"),
           touches.length ? h("ol", { class: "crm-tl" }, touches.map(touchRow)) : h("p", { class: "muted crm-small" }, "Nothing yet."),
-          h("div", { class: "crm-row end" }, h("a", { class: "btn primary sm", href: C.leadHref(id) }, "Open lead")));
+          h("div", { class: "crm-row end" }, h("a", { class: "btn primary sm", href: C.leadHref(id) }, "Open lead")),
+        ].filter(Boolean));
         setTimeout(() => nText.focus(), 40);
       } });
   }
