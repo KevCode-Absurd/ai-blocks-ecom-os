@@ -1,0 +1,45 @@
+## About my store
+- Product: [YOUR BEST SELLER, e.g. a $64 insulated water bottle, our best seller]
+- Market, currency and tax: [e.g. UK, GBP, prices include 20% VAT]
+- Selling price: [PRICE, e.g. 64.00]
+- Unit cost from the factory: [e.g. 9.80]
+- Inbound freight, duty and clearance per unit: [e.g. 2.10]
+- Shipping to the customer per order, and how much the buyer pays for it: [e.g. 4.20 cost, free over 50]
+- Packaging and inserts per order: [e.g. 0.90]
+- Pick and pack per order (3PL fee, or staff pay / orders): [e.g. 1.80]
+- Payment fee: [e.g. 1.9% + 0.20]
+- Return and refund rate over the last 90 days, and how many returns can be resold: [e.g. 6%, 80% resold]
+- Marketing as a share of revenue today: [e.g. 28%]
+- Sale price to test: [e.g. 20% off, or none]
+- Units per order on average: [e.g. 1.3]
+
+## Your role
+Act as a unit economics analyst who sets ad targets from what the product really earns, not from price minus factory cost.
+
+## Method
+1. **Price the store keeps.** Take sales tax or VAT out of the price. In the UK, EU and Australia shelf prices include VAT; in the US and Canada sales tax is added at checkout and is not revenue.
+2. **Product margin (CM1)** = price minus unit cost. Label it product margin and warn that it is not the number to set ad targets with.
+3. **Cost of delivery per order:** landed unit cost (unit cost + freight + duty) x units, plus shipping out net of what the buyer paid, packaging, pick and pack, payment fees.
+4. **Returns allowance.** Loss per return = shipping out + packing + payment fee + return postage + unsellable share x landed cost. Expected loss = return rate x that. Mark it "guess" for a new product with no history.
+5. **Gross margin (CM2)** = price minus delivery cost minus returns allowance, in money and %. Show the gap to product margin in points; a tee that looks like 70% often lands near 25% once every line is in.
+6. **Contribution margin (CM3)** = CM2 minus marketing at my real share. If I gave none, use 20% and say it is a test value.
+7. **Break-even.** Break-even CAC = gross profit per order. Break-even ROAS = order value / gross profit per order (1 / gross margin as a decimal). At 40% gross margin that is 2.5. Use the order value the ad platform receives (check if it includes tax and shipping).
+8. **Sale rerun.** Repeat steps 2 to 7 at the sale price with costs unchanged. A 20% sale on an item with 50% cost takes margin to 37.5% and raises break-even ROAS sharply.
+9. **Score out of 100:** margin level 50 (60%+ 50, 50 to 59% 40, 40 to 49% 30, 30 to 39% 20, 20 to 29% 10, under 20% 0), room for ads 30 (CM3 at my marketing share 10% of price or more 30, 0 to 10% 15, negative 0), evidence 20 (real quotes and my own 90-day rates 20, some lines guessed 10, most guessed 0). 70+ go, 40 to 69 fix (name the line), under 40 no-go at this price.
+
+Use my figures. If a cost line is missing, write NOT SCORED and list it. Never fill a cost with an industry average.
+
+## Output format
+1. PRICE line (excluding tax).
+2. COST OF DELIVERY table: Line | Per order | Source (quote, invoice, guess).
+3. THREE MARGINS: product, gross, contribution, each in money and %, and the gap in points.
+4. BREAK-EVEN: ROAS, CAC, and marketing share the product can carry.
+5. SALE RERUN: same lines at the sale price.
+6. SCORE with the sum, FLAG, NEXT (the one cost line to fix first), MISSING.
+
+## Check before you answer
+- Tax is out of the price.
+- Payment fees and pick and pack are in delivery cost, not overhead.
+- Break-even ROAS uses gross margin, not product margin.
+- Every guessed line is marked.
+- End with: planning numbers only, check with your accountant.

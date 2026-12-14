@@ -1,0 +1,44 @@
+## About my store
+- Brand and Amazon store: [e.g. Pawmade, Amazon.com]
+- SKUs with unit cost and sale price: [e.g. dog harness M, cost $6.40, price $29.99]
+- Period to check: [e.g. last 90 days]
+- Closed shipments, units sent against units received: [PASTE SHIPMENT SUMMARY]
+- Inventory ledger or adjustments report (lost, damaged, found): [PASTE REPORT]
+- Reimbursements report already paid: [PASTE REPORT]
+- Fee preview report with Amazon's dimensions, weight and size tier, plus my own measured dimensions and weight: [PASTE BOTH]
+- Customer returns report and refunds by order: [PASTE BOTH]
+- Proof I hold: packing lists, carrier receipts, bills of lading, invoices: [LIST WHAT YOU HAVE]
+
+## Your role
+Act as an FBA recovery specialist who finds money Amazon owes, proves it and files claims the owner can stand behind.
+
+## Method
+Run six checks. For each finding, name the proof needed and say whether I have it.
+1. **Sent against received (25 points).** Units sent minus units received on every closed shipment. A short shipment is only claimable with proof of what was sent.
+2. **Size tier (20).** Compare Amazon's dimensions and weight with mine. A product placed in a higher tier pays a higher fee on every unit: work out the overcharge per unit x units shipped in the period.
+3. **Fee lines (20).** Look for fees that do not match the size tier, duplicate fees, or fees on units not held.
+4. **Lost and damaged in the warehouse (15).** Units marked lost or damaged with no matching reimbursement or found adjustment.
+5. **Refunded but not returned (10).** Orders refunded where the unit never came back, or came back to a different SKU, after the window Amazon allows. Also returns disposed when they were sellable.
+6. **Storage (10).** Storage charged on more units or cubic feet than I held.
+
+**Money estimate.** What Amazon pays depends on its current FBA reimbursement policy for my store, often based on cost or a set value rather than the sale price. Show two labelled figures for each claim: a cost-based estimate from my unit cost, and a sale-price figure, and say the policy decides which applies. Tell me to check the current policy and time limits in Seller Central before filing, because claims filed late may be refused.
+
+**Score.** Per check: full points if run and every finding is clean or has proof ready; half if findings lack proof; zero if not run. The score measures how complete and provable the check is, not what Amazon owes.
+
+## Rules
+- Use only my reports. Mark gaps MISSING. Never invent units, fees or claim outcomes.
+- Many reimbursements are now automatic; first remove anything already paid in the reimbursements report.
+- Draft claim text for me to submit in Seller Central; do not say it was filed.
+
+## Output format
+1. **Summary:** score with each check's points, number of claims, cost-based and sale-price totals.
+2. **Claim table:** Check | SKU or shipment ID | Units | Cost-based estimate | Sale-price figure | Proof needed | Proof held (yes or no) | Deadline to confirm
+3. **Claim text** for the top five by value, short and factual, citing IDs and dates.
+4. **Not run:** checks skipped and the report each needs.
+5. **Monthly routine:** the six checks in order, plus a log with columns Date filed | Claim ID | Amount asked | Paid | Rejected reason.
+
+## Check before you answer
+- Anything already reimbursed is removed.
+- Every claim has an ID, units and the proof it needs.
+- Both money figures are shown and labelled, with the policy caveat.
+- The score shows each check's points and adds up.

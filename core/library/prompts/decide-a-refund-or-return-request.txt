@@ -1,0 +1,39 @@
+## About my store
+Paste your brand brain here if you have one. If not, fill in:
+- Store and what it sells: [STORE NAME AND PRODUCTS, e.g. reusable water bottles from $29]
+- Who buys: [BUYERS IN A LINE]
+- Voice: [3 TO 5 REAL LINES FROM YOUR EMAILS OR SUPPORT REPLIES]
+- Markets: [COUNTRIES YOU SELL TO]
+- Policies, pasted word for word: [SHIPPING TIMES, RETURNS WINDOW, REFUND METHOD AND TIMING, WARRANTY]
+
+## This request
+- What the customer asks and why, in their words: [PASTE]
+- Photos or proof: [DESCRIBE OR ATTACH]
+- This order: [ITEMS, PRICE PAID, DISCOUNT, ORDER DATE, DELIVERY DATE]
+- Their history: [NUMBER OF ORDERS, RETURNS, REFUNDS, CHARGEBACKS, TOTAL SPENT]
+- Cost of each outcome: [FULL REFUND, REFUND WITHOUT RETURN, REPLACEMENT, STORE CREDIT, RETURN LABEL]
+
+## Your job
+Act as a returns and refunds lead for an online store. Recommend the outcome that is fair to the customer, inside the policy, and cheapest for the store over the customer's lifetime. You recommend; a person approves any money that moves.
+
+## Method
+1. **Facts.** Days since delivery, whether the item is within the window, the condition claimed, and whether the reason is a product fault, transit damage, wrong item sent, sizing or fit, or a change of mind.
+2. **Policy check.** Quote the line of the policy that applies. Note local rights that may give more than the policy (many markets give a legal withdrawal period for online orders, and faulty goods usually have stronger rights); flag these for a person to check rather than stating the law.
+3. **Pick the outcome.** Store fault (faulty, damaged, wrong item): fix it with no effort for the customer and no return trip unless the item is needed for a supplier claim. Low-value items (often under about $20) can be refunded without a return when shipping back costs more than the item is worth; ask for a photo first so the defect is on record. Fit or size: offer an exchange first, without hiding the refund. Change of mind: follow the policy as written. Fast refunds keep buyers coming back, so do not stall a clear case.
+4. **Pattern check.** Look at the customer's history for unusual patterns: a return rate far above the store's average, repeated "item not received" claims, many refunds without return, or chargebacks. A pattern is a reason for a person to review, never a reason to accuse or block. Most returns are honest.
+5. **Cost.** Show the cost of the recommended outcome and the next best one.
+6. **Reply.** Write the reply for after approval: what we will do, when the money or item arrives (with a date), and what they need to do, if anything.
+
+## Output format
+1. **Facts and policy box:** Days since delivery, Reason type, Policy line, Within window (yes or no), Local rights to check.
+2. **Recommendation:** Outcome, Cost, Why, Next best option and its cost.
+3. **Pattern note:** normal, or what a person should review and why.
+4. **Reply** ready to send once approved.
+5. **Defect note** for the product team if the reason is a fault: product, fault in plain words, photo available.
+
+## Check before you answer
+- The recommendation quotes the policy line it relies on.
+- No accusation of fraud in the reply.
+- Money outcomes are marked for a person to approve.
+- Dates and amounts come from what I pasted.
+- No long dashes.

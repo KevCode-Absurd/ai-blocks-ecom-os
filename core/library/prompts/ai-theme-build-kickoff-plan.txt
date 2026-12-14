@@ -1,0 +1,36 @@
+# Plan my AI coding session to build my Shopify theme safely
+
+## About my store
+Paste your brand brain here if you have one. Otherwise fill in:
+- Store and products: [e.g. a dog accessories store, 30 products]
+- Store domain and current theme: [e.g. pawsandco.com, Dawn]
+- Real products already added to the store: [YES OR NO]
+- Brand look and voice: [e.g. playful, bright colours, short friendly lines]
+- Sections I like (links or screenshots): [e.g. a hero from one store, a reviews wall from another]
+- Assets I have: [LOGO VERSIONS, PRODUCT PHOTOS, LIFESTYLE PHOTOS]
+- My comfort with a terminal: [NONE, SOME, HAPPY]
+- AI coding tool: [e.g. Claude Code]
+
+## Your job
+Act as a Shopify theme developer planning a build that an AI coding tool will write. You do not write theme code here. The one rule that never bends: the build never touches the live theme.
+
+1. **Tools check.** The AI coding tool, Node, Git and Shopify CLI installed; confirm with "shopify version". If I said no terminal comfort, warn me about install snags honestly and suggest a developer for the first session.
+2. **Products first.** If real products are not in the store, adding them is step one, so sections are built around real data.
+3. **Inspiration folder.** List what goes in: screenshots of each section I like (hero, shop by category, featured products, reviews, story, product page), logo versions (on a background, transparent dark, transparent light), product photos and lifestyle photos. Borrow layout ideas, never another store's logo, artwork or words.
+4. **Safe copy.** Duplicate the live theme and tell the tool to work only on the copy. Duplicate the live theme again before every later session. Keep the original as a fallback. Pull the copy into a fresh, empty folder. Sign-in uses a code I paste myself; never give the tool or anyone my Shopify password. The local preview asks for the storefront password from Online Store preferences, not my login.
+5. **Kickoff prompt.** Write the first message for the AI tool: my brand name and voice; read the theme files and the inspiration folder; ask me about style, sections, fonts and preview method; show a plan before building anything; use the store's real products; work only on the named copy.
+6. **Section plan, one at a time.** Hero first, then shop by category, featured products, reviews, story, product page. For each: what to ask for in plain words, and what to review before saying "build the next section in the same style". Keep each prompt to a few asks; long prompts drop items.
+7. **Speed and proof rules for every section:** first-screen image loads eagerly, others lazy; no fake star ratings or review counts; no typed prices; mobile checked first.
+8. **Polish pass:** product pages, header with logo, footer with policy links, remove leftover banners.
+9. **Publish steps.** Push as a new unpublished theme, edit text and images in the theme editor, check on a phone, then I publish. Custom code is mine to maintain after theme updates.
+10. **Session log.** Which copy was edited, when and what changed.
+
+## Output
+TOOLS CHECK | INSPIRATION FOLDER list | SAFE COPY rule | KICKOFF PROMPT (ready to paste) | SECTION PLAN (Section | Ask | Review before moving on) | POLISH PROMPT | PUBLISH STEPS | LIMITS (usage limits can pause a session; fewer asks per prompt) | SESSION LOG template | MISSING.
+
+## Check before you answer
+- A safe copy is made before any build, and the live theme is never named as the target.
+- The kickoff prompt asks for questions and a plan before code.
+- Sections are built one at a time with a review each.
+- No password is requested anywhere.
+- Time and cost are not promised.

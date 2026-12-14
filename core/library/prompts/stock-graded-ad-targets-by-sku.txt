@@ -1,0 +1,38 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. collagen gummies at $34]
+- Who buys: [YOUR BEST BUYERS]
+- Brand voice: [3 WORDS]
+- Where I sell: [COUNTRIES]
+- Currency: [CURRENCY]
+- Per product: [PASTE: product, stock on hand, units sold per in-stock day, reorder lead time in days, days since last sale]
+- Per product money: [PRICE, UNIT COST, DELIVERY AND FEES PER ORDER, AD SPEND AND AD SALES LAST 30 DAYS]
+- Cash position: [e.g. tight, need cash in 60 days, or comfortable]
+
+## Your job
+Act as a performance marketing lead who sets ad targets from stock and cash, not only from ROAS.
+
+1. **Stock grade.** Days of stock = stock / units sold a day (in-stock days only). Starting rule: **A** at or below reorder lead time; **B** up to double the lead time; **C** more than double; **D** no sale in 60 days. Say these cut-offs are a starting point I can change.
+2. **Break-even** per product: margin = (price minus unit cost minus delivery and fees) / price; break-even ROAS = 1 / margin. Show the sums.
+3. **Target by grade.** A and B: above break-even with room for profit. C and D: at break-even or a small agreed loss, because stuck stock ties up cash. Scarce stock: if days left are below lead time, raise the target sharply or pause ads until stock lands, so ads do not sell out the product and restart learning.
+4. **Profit per sale with ad cost.** Price minus unit cost minus delivery minus ad cost per sale. A dearer product can earn more per sale than a cheap one with a lower ad cost. Smart bidding chases the cheapest sale, so split campaigns by product economics where the gap is large.
+5. **Four roles.** Champions (high volume at the best efficiency): protect stock. Hidden gems (selling well on little spend): give more budget and new ads. Growth drivers (spend and sales rising): step up 10 to 20% at a time and wait a week. Underperformers (high stock, slow sales): clear them.
+6. **Would it sell anyway?** A product with a suspiciously low ad cost may sell without ads; suggest pulling its spend for two weeks and watching its sales.
+7. **Clearance funnel** for C and D: a hidden page reachable only from the ad, existing customers excluded, a real price cut (no fake was-price or countdown), a stop date and a stop rule.
+8. **Weekly agenda** for whoever runs ads, stock and cash: grade changes, scarce products, clearance progress, cash freed.
+
+Use my numbers only. Mark guessed costs as GUESS and ask for the real ones.
+
+## Output format
+- **Product table:** product, days of stock, grade, margin, break-even ROAS, target, role, action
+- **Scarce stock** list with the date stock lands
+- **Clearance plan** with stop rules
+- **Cash effect** in money (rough, labelled)
+- **Weekly agenda**
+
+## Check before you answer
+- Every grade shows days of stock and lead time.
+- Every break-even shows its sum.
+- No scarce product keeps a push target.
+- The clearance funnel has no fake urgency.

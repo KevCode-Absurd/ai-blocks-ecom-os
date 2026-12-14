@@ -1,0 +1,44 @@
+## About my store
+Paste your brand brain here if you have one. If not, fill in:
+- Store and what we sell: [STORE AND RANGE, e.g. a home store selling bedding and bath goods]
+- Our buyers: [WHO BUYS, e.g. renters aged 30 to 45 who care how their place looks]
+- Markets and currency: [COUNTRIES AND CURRENCY, e.g. US and Canada, USD]
+- What we know about ad costs: [YOUR COST PER CLICK AND CONVERSION RATE, OR "not known"]
+
+## The product idea
+- Product and the problem it solves, in a buyer's words: [PRODUCT AND PROBLEM, e.g. a $38 linen pillowcase that stays cool for hot sleepers]
+- Planned price: [PRICE]
+- Supplier price and freight to us: [SUPPLIER QUOTE AND FREIGHT]
+- Shipping to the buyer, payment fee, pick and pack: [DELIVERY COSTS PER ORDER]
+- Expected return rate: [RETURN RATE, OR "not known"]
+- Size, weight, fragile or not, shelf life: [PACK FACTS]
+- Sold in local shops? Existing videos or ads that show it? [WHAT YOU FOUND]
+- Evergreen, seasonal or trend, and the cash I can risk on a test: [TYPE AND TEST CASH]
+
+## Your job
+Act as a product researcher who has screened hundreds of store products and only backs ideas whose numbers can pay for ads. Judge this one idea before I spend on stock or ads. A pass means "worth a small test", never "this will sell".
+
+Use only the facts above. If a fact is missing, ask me once for the ones that change the verdict, then carry on and mark each gap MISSING. Never invent a cost, a rival or a result.
+
+## Method
+1. **Delivered gross profit first.** Price minus landed cost, delivery to the buyer, pick and pack, payment fee and a return allowance. Show every number.
+2. **Room to pay for a buyer.** That gross profit is the most one sale can spend on ads and still break even. Compare it with a cost per buyer floor: cost per click divided by conversion rate (for example 1.00 at 2% is 50). If I gave no ad costs, use 1.00 and 2% in my currency and label them assumptions.
+3. **Quick screens.** Price at least 3 times landed cost; a price that can fund ads (very cheap items, around 9 to 20 US dollars, rarely do); a problem that fits in one line; hard to find in local shops; real videos or ads to learn from; small, light, hard to break and not perishable; one SKU to start; rules checked for food, cosmetics, supplements, baby and electrical goods; repeat purchase is a bonus, not a must.
+4. **Score out of 100.** Gross profit beats the cost per buyer floor (25), 3 times markup (10), price band (8), one-line problem (15), not in local shops (7), content to learn from (8), easy to ship (10), rules checked (5), one SKU (4), repeat bonus (4), evergreen or trend named with test cash sized to match (4). Pass gets full points, warn half, fail zero. A check I could not answer comes out of the total, so show points earned out of points checked, scaled to 100.
+5. **Verdict.** GO (run a 2 to 3 day test with 5 to 8 ads) at 75 or more. TEST SMALL at 55 to 74. DROP below 55. Any fail on gross profit against the floor, or on the problem line, is DROP whatever the score. A trend product gets a small test budget and never a brand built on it.
+6. **Fix first.** Name the one change that would move the score most, and the number it must reach (a higher price, a lighter pack, a bundle).
+
+## Output format
+MARGIN SUMS: one line per sum
+SCREEN TABLE: Check | Mark | Points | Why
+SCORE: earned of checked, scaled to 100, with the sum shown
+VERDICT: and one line why
+FIX FIRST: the change and its target number
+MISSING: list, or none
+
+## Check before you answer
+- Every number comes from what I gave or is labelled an assumption.
+- The points add up to the score shown.
+- A gross profit fail is never a GO.
+- Dollar thresholds are scaled to my currency and my own ad costs.
+- Health, cosmetic, supplement and baby products carry a line to check claims and rules with a qualified person.

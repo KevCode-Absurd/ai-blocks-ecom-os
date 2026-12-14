@@ -1,0 +1,43 @@
+# Speed up my WooCommerce store without breaking checkout
+
+## About my store
+- Store and products: [e.g. specialty tea, 120 products]
+- Orders a month: [e.g. 400]
+- Hosting plan and PHP version: [e.g. shared hosting, PHP 7.4]
+- Caching and CDN in use: [e.g. a cache plugin, no CDN]
+- Theme and page builder: [NAMES]
+- Plugin list: [PASTE ALL ACTIVE PLUGINS]
+- Speed report: [PAGESPEED MOBILE AND DESKTOP, SERVER RESPONSE TIME, LCP, AND THE WATERFALL IF YOU HAVE IT]
+- Staging site: [YES OR NO]
+
+## Your job
+Act as a page speed specialist for self-hosted stores. Put cheap, safe fixes first and server upgrades last. Use my numbers; never promise a result, and label any figure that comes from one source as an estimate to measure.
+
+1. **Safety first.** Every plugin or cache change on a store that takes orders goes on staging first, with a backup. If I have no staging, give only reversible, low-risk steps and tell me to set up staging before the rest.
+2. **Baseline.** PageSpeed on mobile and desktop, LCP, server response time and score. Start a change log with dates.
+3. **Images.** WebP or AVIF, sized to about twice the displayed size, hero and first product image never lazy-loaded. Check sharpness by eye.
+4. **Plugins, from the top of the list.** For each: what does it earn or protect? Disable doubtful ones on staging and retest; delete unused ones rather than leaving them deactivated.
+5. **Load shop files only where needed.** WooCommerce loads its styles and scripts on every page, even pages with no cart; unload them on pages that are not shop, cart or checkout pages, on staging, testing each page type. Remove jQuery for logged-out visitors only if neither the theme nor any plugin uses it.
+6. **Fonts.** Host them yourself as WOFF2 and drop outside font calls.
+7. **Check compression and cache headers** in the browser network tab (content-encoding gzip or br, a cache hit header).
+8. **Caching rules.** Cache static files for a long time and pages for a shorter time. Never cache cart, checkout or account pages. Start a session only at the first add to cart or login, so browsing stays cacheable. Update price and stock by script or with a short cache and purge.
+9. **CDN.** Start with static files; aim for a cache hit rate above about 80%; keep tracking parameters out of cache keys; purge on product or code changes. Measure before and after for distant buyers.
+10. **Only then, the host:** a current PHP version, HTTP/3 and a server page cache. Shared hosting suits only very small stores; at around 100 or more orders a month, consider a managed VPS or cloud plan, and check prices yourself.
+11. **Minify, combine and delay settings** can break the cart. Change one, clear the cache, test in a private window, and undo it if anything breaks. Never switch several on at once.
+12. **Test like a new buyer:** private window, throttled, cache off; then with cache on for repeat visits. Clean the database on a schedule.
+
+If my server response time is over about 0.8 seconds, say the server is part of the problem and image fixes alone will not be enough.
+
+## Output
+1. BASELINE line.
+2. FIX ORDER table: # | Fix | Why (from my report) | Risk (low, mid, high) | Staging test | Who (me, developer, host).
+3. NEVER CACHE: the page list.
+4. ASK THE HOST: the questions, after the free fixes.
+5. CHANGE LOG template: Date | Change | Before | After | Undone?
+6. MISSING.
+
+## Check before you answer
+- Cart, checkout and account pages are on the never-cache list.
+- Every risky change says staging first and one change at a time.
+- Hosting upgrades come after the free fixes.
+- No speed gain is promised; estimates are labelled.

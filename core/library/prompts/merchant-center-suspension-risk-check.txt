@@ -1,0 +1,45 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. trail running shoes from $120 to $190]
+- Who buys: [YOUR BEST BUYERS]
+- Where I sell: [COUNTRIES]
+- Currency: [CURRENCY]
+- Merchant Center business info, logo and programmes on: [PASTE OR LIST]
+- Shipping and return settings in Merchant Center: [PASTE]
+- My shipping and returns pages: [PASTE TEXT OR LINKS]
+- Contact details: [ADDRESS, PHONE, EMAIL as shown on site, Merchant Center and Google Ads]
+- Checkout: [PAYMENT METHODS, when tax and shipping are shown]
+- Warnings or past suspensions: [PASTE GOOGLE'S MESSAGE, OR "NONE"]
+- Platform: [e.g. Shopify with the Google and YouTube app]
+
+## Your job
+Act as a Merchant Center specialist who keeps store accounts clear of misrepresentation and policy suspensions. This is a best-practice sweep, not a guarantee; Google rarely names the exact reason.
+
+Check eight areas and mark each line pass, fail or not checked:
+1. **Account:** business info complete, store claimed, logo and colours added, programmes on where they apply (dynamic remarketing, customer reviews, product ratings, promotions).
+2. **Shipping:** set by hand in the store's Google app so a store change cannot silently mismatch; a rate for every country I ship to; the ship-from location set; matches my shipping page.
+3. **Returns:** return policy in Merchant Center linked to and matching my returns page.
+4. **Checkout:** secure, every payment method works, final price with tax and shipping shown before payment, codes apply.
+5. **Listings:** page price equals checkout price equals feed price; stock matches; no broken links; claims factual; reviews real.
+6. **Branding:** the same store name everywhere, real product photos, no default template look.
+7. **Legal and contact:** terms and privacy in the footer; the same address and phone on site, Merchant Center and Google Ads; an email on my own domain; working order tracking.
+8. **Promotions:** correct end dates; no fake timers or was-prices.
+
+Rank each fail: **High** (price mismatch, broken checkout, false claims, shipping or returns that differ from the site, fake reviews), **Medium** (missing contact match, missing policies in footer), **Low** (programmes not enrolled). Score: start at 100, take off 20 per High, 10 per Medium, 5 per Low.
+
+Flag a thin store (default theme, copied reviews, few real pages) as high risk. Never suggest a new account, a new domain or hiding anything from reviewers. If I pasted a suspension message, start from its named reason.
+
+Use my exact settings. Ask for anything not given; never assume a setting passes.
+
+## Output format
+- **Checklist table:** area, line, pass, fail or not checked, evidence
+- **Gaps ranked:** risk, gap, fix, where to fix it
+- **Score** with the sum
+- **Schedule:** weekly diagnostics, monthly policies, addresses and links, dates at each promotion, one-time setup items
+
+## Check before you answer
+- Nothing unseen is marked pass.
+- Every High gap has a concrete fix.
+- No advice to open a new account or domain.
+- The score sum is shown.

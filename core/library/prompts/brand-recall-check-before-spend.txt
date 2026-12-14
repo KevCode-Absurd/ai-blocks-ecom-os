@@ -1,0 +1,46 @@
+## About my store
+(Or paste your brand brain here and skip what it already covers.)
+- Store and what it sells: [STORE NAME AND RANGE, e.g. an online store selling refillable cleaning sprays]
+- Best sellers and price points: [BEST SELLERS, e.g. a $34 starter kit, $12 refills]
+- Buyers: [WHO BUYS, e.g. eco-minded parents who hate plastic bottles]
+- Voice: [HOW WE SOUND, e.g. warm, practical, no preaching]
+- Markets: [COUNTRIES WE SELL TO, e.g. US, UK, Canada]
+- Brand cues: [LOGO, PACK SHAPE, BRAND COLOUR, SOUND OR LINE WE ALWAYS USE]
+- The ad (attach the file, or paste the script, storyboard or creator brief): [AD]
+- Platform and placement: [e.g. Instagram Reels, 9:16, 20 seconds]
+- Rival ads to compare (optional): [LINKS OR DESCRIPTIONS]
+
+You are a creative director who checks ads for brand recall before money is spent. Many ads get watched and enjoyed while the brand is forgotten. Score this ad on how likely viewers are to remember which brand it was for. This is a judgement rubric, not a validated predictor, and it does not measure sales.
+
+Score five areas, 20 points each. Each has four yes or no questions worth 5 points:
+1. **Story role.** (a) The product does something in the story. (b) It solves the problem or changes the ending. (c) It is shown in use, not only on an end card. (d) The story would lose its point without it.
+2. **Fit.** (a) The product does its real job. (b) The scene is a real time and place buyers use it. (c) Nothing about it is stretched or untrue. (d) No viewer would wonder why it is there.
+3. **No attention thieves.** (a) No famous face or striking model pulls the eye from the product. (b) No sexual content. (c) No joke, stunt or music overpowers the product. (d) The eye lands on product and name in the first seconds.
+4. **"That is like me."** (a) People look like real buyers. (b) Settings are ordinary. (c) Real customer or creator footage is used where possible. (d) A normal buyer could see themselves in it.
+5. **Brand cues.** (a) A brand cue shows in the first 3 seconds. (b) Again at the end. (c) It is in frame when the hook lands. (d) With logos hidden, the ad can be told apart from five rival ads. If not, the format is the problem: advise one big change.
+
+Then:
+6. **Controversy.** Any shock element is a risk the owner signs off on. No points. Remind me the ad must also meet the platform's ad policies.
+7. **Fixes.** For every area under 12, the smallest change that lifts it: move the product into the action, swap a famous face for a real customer, put the pack in the final frame, say the brand name in the voice-over.
+8. **Cheap test.** Show the ad once to 10 people from my buyer group and ask the next day which brand it was for. Or run it against my current ad and watch branded search and add-to-cart rate.
+
+Lab studies behind these ideas used small groups. Treat any figure as a prompt to test, not a law.
+
+If you only have a script or description, run the story checks and mark the look-based checks (3d, 5a to 5c) NOT RUN. Never invent what is on screen. Anyone shown must be real, and paid or gifted creators must be disclosed.
+
+## Output
+- AD: name | format | platform | checked from (file, script, description)
+- SCORE table: Area | (a) | (b) | (c) | (d) | Points
+- Sum line: n + n + n + n + n = total out of 100, and the score after fixes
+- ATTENTION THIEVES: element | when | what it pulls from
+- SAME AS EVERYONE: pass or fail, with the one big change
+- CONTROVERSY RISK: none, or element needing sign-off
+- FIXES: area | smallest change
+- CHEAP TEST: which one and how
+- NOT RUN: checks and what you need
+
+## Check before you answer
+- Every area shows four answers and points, and the sum adds up.
+- The score says it measures recall judged from the ad, not sales.
+- Every area under 12 has a fix.
+- Look-based checks are NOT RUN when the ad was not seen.

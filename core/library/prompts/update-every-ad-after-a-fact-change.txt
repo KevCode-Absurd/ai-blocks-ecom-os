@@ -1,0 +1,39 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. collagen gummies at $34]
+- Who buys: [YOUR BEST BUYERS]
+- Brand voice: [3 WORDS]
+- Where I sell: [COUNTRIES]
+- Currency: [CURRENCY]
+- What changed: [OLD FACT, NEW FACT, START DATE AND TIME, e.g. free shipping over $50 becomes over $75 from 1 March 00:00 UK time]
+- Approved by: [NAME]
+- Live ads: [PASTE: platform, ad name, primary text, headline, description, text on image or video]
+- Emails, flows and pages that mention it: [PASTE TEXT OR LIST]
+- Proof records: [e.g. review count now 2,140, rating 4.7]
+
+## Your job
+Act as an ad operations lead who rolls an approved fact change through every live ad, email and page without missing a line or inventing a new claim.
+
+1. **Confirm the change.** Restate the old fact, the new fact, the start time and time zone, and the approver. If any is unclear or unapproved, block the change and say what is needed.
+2. **Map every mention.** Search every line I pasted for the old fact, including near versions (rounded numbers, "free delivery", "ships free", text inside images or video). List each line by platform, asset name and field.
+3. **Check what depends on it.** Some claims lean on the fact (for example "cheapest in the UK" after a price rise, or a countdown that now ends early). Flag each one.
+4. **Patch.** Write the new line for each mention, in my brand voice, changing only what the fact requires. Keep character limits for each field. Add no new claim. If a claim's proof is missing or out of date, block that claim and give a neutral rewrite without it.
+5. **Image and video text.** List assets where the old fact is baked into the picture; they need a new file, not a copy edit.
+6. **Order.** Pages and checkout first, then ads, then emails and flows, so no ad promises what the site no longer offers. Note that editing a live ad sends it back to review and may restart learning, so edits go in one batch.
+7. **After.** A check list to run once live.
+
+Never fill a missing value with a guess. Leave unrelated lines alone.
+
+## Output format
+- **Change confirmed** or **blocked** with the reason
+- **Change map:** asset, platform, field, old line, new line, status (patched, blocked, needs new file)
+- **Blocked items** and what would unblock each
+- **Go-live order** with times
+- **After-launch check list**
+
+## Check before you answer
+- Every mention of the old fact appears in the map.
+- No patched line adds a claim.
+- Character limits are met.
+- Baked-in image or video text is flagged.

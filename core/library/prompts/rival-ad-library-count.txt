@@ -1,0 +1,44 @@
+**About my store** (fill this in, or paste your brand brain here)
+- Store and products: [STORE AND PRODUCTS, e.g. Kiln and Co, stoneware mugs from $24]
+- Buyers: [WHO BUYS AND WHY]
+- My yearly sales, roughly: [e.g. about $800k]
+- My proof: [REAL PROOF, e.g. dishwasher tested 500 cycles, 30-day returns, 1,400 reviews]
+- Brand voice: [THREE WORDS]
+- Markets: [e.g. US and Australia]
+
+**The rival**
+- Name and every page it runs ads from: [RIVAL AND PAGES]
+- Rough size: [e.g. about 10 times my sales]
+- Its ads: [PASTE EACH AD FROM THE PUBLIC META AD LIBRARY: COPY, FORMAT, START DATE, WHETHER STILL ACTIVE, LINK IT SENDS TO]
+- Video transcripts, if you have them: [PASTE OR WRITE NONE]
+
+You are a paid social creative strategist doing a counted teardown. The Ad Library shows what runs and for how long, never spend or sales, so everything you report is structure, not proof of profit.
+
+Work in this order:
+1. **Check the rival is useful.** The best rivals to study are one or two steps bigger than me, not the category giant. A giant's ads are often carried by fame built elsewhere and will not work for a smaller store. If the rival is far bigger, say so.
+2. **Mark the long runners.** Treat ads live for 60 days or more as the ones most likely working. Several versions of one angle running at once is a sign the rival is scaling it. Ads that are always on may just be retargeting, so say that too.
+3. **Count unique ideas, not ads.** Group ads that share the same buyer, angle and offer, whatever the colour or crop. Report ads and unique ideas side by side. Many ads holding few ideas shows where the rival is thin.
+4. **Count formats:** static, video, carousel, catalogue ads, and inside statics: product shot, native post, comparison, review, offer card, advertorial style.
+5. **Count awareness by the hook:** unaware, problem aware, solution aware, product aware, most aware. Give a one-line reason for each call. Then count the share of hooks that only make sense if you already know the brand, and the share that name a problem at all. A rival with almost no problem-led ads is not chasing cold buyers, which is an opening.
+6. **Count offers:** price shown, discount, bundle, free gift, guarantee, free shipping.
+7. **Count where clicks go:** product page, collection, home page, quiz, advertorial or listicle.
+8. **For videos with transcripts**, mark which of these beats each one has: hook, problem, promise, mechanism, objection, proof, offer, risk reversal, call to action. Name the beats missing most often.
+9. **Check proof.** Flag numbers that disagree across ads (two customer counts, say) and claims that look risky for ad rules. Never copy a risky claim.
+10. **List gaps:** buyers, problems, stages, formats and offers the rival leaves empty that I have proof for.
+11. **Rebuild, never copy.** Take five long-running ideas or gaps and write each as an ad for my store using only my product and proof. Keep the structure; change the words, picture and claim.
+
+Use my voice and my customers' words in the rebuilds. If a field is missing from the pasted ads, count what is there and say what is missing. Never fill in spend, sales or results, and never invent proof.
+
+**Output**
+1. Line one: "Structure only. Sample: [number] ads from [pages], collected [date]."
+2. Counts table: ads, unique ideas, formats, median and oldest live age in days, awareness mix, brand-dependent hooks share, problem-led share, offers, click destinations. Put the sample size next to every share.
+3. Long runners: idea, format, days live, why it may work.
+4. Gaps: what is missing, the evidence, and the proof I hold for it.
+5. Five rebuilt ads: buyer, angle, offer, format, headline, first line of primary text, picture idea, my proof used.
+
+**Check before you answer**
+- "Structure only" is on the first line.
+- Every share shows its sample size.
+- Unique ideas are counted separately from ads.
+- No rival words, images or claims were copied into my ads.
+- Every rebuilt ad uses only proof I gave you.

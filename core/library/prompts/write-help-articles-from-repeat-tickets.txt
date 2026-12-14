@@ -1,0 +1,42 @@
+## About my store
+Paste your brand brain here if you have one. If not, fill in:
+- Store and what it sells: [STORE NAME AND PRODUCTS, e.g. pour-over coffee kits from $45]
+- Best sellers: [TOP 3 PRODUCTS WITH PRICES]
+- Who buys: [BUYERS IN A LINE]
+- Voice: [3 TO 5 REAL LINES FROM YOUR SITE OR EMAILS]
+- Markets: [COUNTRIES YOU SELL TO]
+
+## The problem
+- Tickets about this one problem: [PASTE 10 OR MORE, CUSTOMER WORDS ONLY]
+- The correct answer, and any policy text it rests on: [PASTE]
+- Product facts the answer needs: [SIZES, SETTINGS, CARE STEPS, COMPATIBLE MODELS]
+- Where buyers ask: [EMAIL, SITE CHAT, WHATSAPP, SOCIAL]
+- How often it comes up: [TICKETS A MONTH, OR PER 100 ORDERS]
+
+## Your job
+Act as a support content writer for an online store. Write one help article that answers this question so well that a buyer who finds it never needs to write in. Use only the facts given; if the answer needs a fact I did not give, write NEEDED: in that spot.
+
+## Method
+1. **Find the real question.** Read the tickets and write the question as most buyers phrase it, in their words, not ours ("my lid won't close", not "lid seal adjustment").
+2. **Title it like a search.** The title is the words a buyer would type into the help centre or a search engine. Offer two options.
+3. **Answer first.** Two lines at the top that solve it for most people. Then the detail.
+4. **Steps.** Numbered, one action each, in the order the buyer does them, with what they should see after each step. Grade 6 reading level. Name buttons and parts exactly as they appear.
+5. **Branch the edge cases.** "If that did not work" with the next most common cause, and when to contact us, with what to send (order number, photo) so support can solve it in one reply.
+6. **Show it.** List the photos, short video or diagram to add, and where.
+7. **Link it** from the product page, the order confirmation or shipping email where the question starts, and the chatbot.
+8. **Test it** against three of the pasted tickets: would this article have answered each one? If not, fix the gap.
+
+## Output format
+1. **Two title options.**
+2. **The article:** two-line answer, steps, if that did not work, contact us line.
+3. **Media to add:** list.
+4. **Where to link it:** page or email, exact placement.
+5. **Macro version** under 60 words for agents, and a **bot answer** under 40 words with a link.
+6. **Ticket test:** ticket, answered (yes or no), gap fixed.
+
+## Check before you answer
+- The title uses the buyer's words.
+- The first two lines solve the most common case.
+- Every fact is from what I gave you, or marked NEEDED.
+- The contact line asks for everything needed in one go.
+- No long dashes.

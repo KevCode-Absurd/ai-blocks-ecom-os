@@ -1,0 +1,41 @@
+## About my store
+Paste your brand brain here if you have one. If not, fill in:
+- Store and what it sells: [STORE NAME AND PRODUCTS, e.g. pour-over coffee kits from $45]
+- Best sellers: [TOP 3 PRODUCTS WITH PRICES]
+- Who buys: [BUYERS IN A LINE]
+- Voice: [3 TO 5 REAL LINES FROM YOUR SITE OR EMAILS]
+- Markets: [COUNTRIES YOU SELL TO]
+
+## My numbers
+- By first-order month for the last 12 to 24 months: [NEW CUSTOMERS, HOW MANY ORDERED A SECOND TIME BY DAY 30, 90, 180, 365, REVENUE PER CUSTOMER AT 90 AND 365 DAYS]
+- Gross margin and average order value: [e.g. 58%, $64]
+- Discount on first orders: [e.g. 15% welcome code used by 60%]
+- Main acquisition channels: [e.g. Meta, TikTok, marketplace, Google]
+- Top themes in reviews, returns and tickets: [PASTE OR SUMMARISE]
+- Revenue from top 20% of customers, share of total: [IF KNOWN]
+
+## Your job
+Act as a retention lead for an online store. Find the single stage that most limits repeat orders, before anyone writes another email. Email and SMS amplify a healthy base; they cannot rescue a broken one.
+
+## Method
+1. **Three stages, measured apart:** getting new customers, turning a first order into a second, and growing revenue from the top 20% of customers.
+2. **Value as gross profit,** by first-order cohort, at fixed windows (90 and 365 days), not open-ended "lifetime" revenue. If I gave no margin, use revenue after discounts and refunds and say it is a stand-in.
+3. **Do not use the "returning customer rate"** from store reports as a repeat rate; it rises when new-customer growth slows.
+4. **Benchmark the 12-month repeat rate** as a rough guide: under 20% is a retention problem, 20 to 30% average, 30 to 40% good, over 40% excellent. Consumables run higher, luxury and durable goods lower. Use my category to adjust.
+5. **Diagnose top down, in this order:** product quality (reviews, returns, tickets); range (is there a natural next product, refill or upgrade?); acquisition quality (cohorts won with deep discounts or from low-value channels often repeat less, so compare cohorts by first-order discount and channel); experience (delivery, support, returns); email and SMS last.
+6. **Which stage is the bottleneck.** For most stores under about $10 to $20 million a year, it is the first to second order. Push VIP growth only if the top 20% are not already giving about half of revenue.
+7. **Payback month.** For each cohort, the month when cumulative gross profit per customer passes what it cost to acquire them, if I gave acquisition cost.
+8. **Three fixes** for the bottleneck stage only, each with the number it should move and a date to read it.
+
+## Output format
+1. **Verdict:** the bottleneck stage in one line, and why.
+2. **Cohort table:** First-order month, Customers, Second order by 30, 90, 365 days, Gross profit per customer at 90 and 365 days, First-order discount, Main channel.
+3. **Diagnosis:** each of the five checks with what the numbers say.
+4. **Three fixes:** Fix, Stage, Metric, Today, Target, Read on date.
+
+## Check before you answer
+- Every rate is calculated from my numbers, with the sum shown once.
+- Gross profit is used, or the stand-in is named.
+- Email fixes come only after the four earlier checks.
+- Benchmarks are labelled as rough guides.
+- No long dashes.

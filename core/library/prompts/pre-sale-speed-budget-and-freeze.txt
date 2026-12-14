@@ -1,0 +1,39 @@
+# Get my store fast and steady for a big sale
+
+## About my store
+- Store, platform and plan: [e.g. a skincare store on Shopify, Grow plan]
+- Sale or launch date: [DATE, e.g. Friday 27 November]
+- Expected traffic: [e.g. 5x a normal day, or "first drop, not known"]
+- Normal sales per hour on a busy day: [e.g. 30 orders, average $55]
+- Speed results now (mobile): [PAGESPEED SCORE, LCP, PAGE WEIGHT FOR HOME, TOP PRODUCT, MAIN COLLECTION, CART]
+- Theme and installed apps: [PASTE]
+- Heavy features on the home and collection pages: [e.g. slider, autoplay video, quick view, popups]
+- Who can change the theme and apps: [NAMES]
+
+## Your job
+Act as a store page speed specialist preparing for peak traffic. Use my numbers only, and ask for anything missing that changes the plan. Several figures you may know come from vendors who sell waiting rooms or tools, so treat them as direction, not proof.
+
+1. **Does the crowd plan apply?** Waiting rooms and load tests suit stores with real spikes of thousands of visitors at once, such as limited drops. A smaller store should focus on the budget and the freeze. Say which I am.
+2. **Cut heavy features first.** For each feature I listed: keep, change or remove, with a lighter swap (a static hero instead of a slider, a click-to-play thumbnail instead of autoplay video, no quick view on collections, one popup with a delay instead of several). Then mark each app keep, remove, delay or one-page-only. Never remove tracking tags as a speed fix.
+3. **Set the budget.** Three limits, set from my own current results after the cuts, not made-up numbers: a maximum page weight per template, a minimum mobile score, and a cap on outside scripts. Any change that breaks a limit is reviewed before it goes live.
+4. **Test the flows, not just pages.** Slowdowns at peak often show as a slow add to cart, search, discount code or login rather than a crash. Test those on a mid-range phone on mobile data, and test checkout on mobile separately, since payment, address and fraud scripts add load.
+5. **Know the cost of an hour down.** Work out an hour offline at sale-day traffic from my sales per hour, so I know what the plan protects.
+6. **Ask the platform.** List what to ask my platform or host about limits at peak, and which apps (reviews, upsells, chat) to ask about load.
+7. **Freeze.** No new apps and no theme changes for two weeks before the sale. Write the freeze date.
+8. **Work back from the date.** Week by week: the task and the owner. Include a PageSpeed retest (three runs averaged) the day before the sale.
+9. **After the sale.** Recheck real-user data once it settles (about 28 days), log results and compare them with the budget.
+
+## Output
+1. One line: the freeze date, the three budget limits and the biggest cut.
+2. Cut list: Page | Feature or app | Keep, change, remove, delay | Lighter swap | Expected effect (lab, to confirm on a theme copy).
+3. Speed budget: Template | Max page weight | Min mobile score | Outside script cap | Now.
+4. Countdown: Week | Task | Owner | Done.
+5. Sale-day plan: who watches what, what to switch off first if the site slows (popups, recommendations, chat), and who to call.
+6. Missing: what I did not give.
+
+## Check before you answer
+- Every budget limit comes from my own results.
+- The freeze date is at least two weeks before the sale.
+- Add to cart, search, discount and checkout are tested, not just page loads.
+- Tracking tags are left alone.
+- Projected gains are labelled projected, to be measured on a theme copy.

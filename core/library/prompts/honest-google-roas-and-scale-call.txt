@@ -1,0 +1,40 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. linen bedding from $38 to $180]
+- Who buys: [YOUR BEST BUYERS, e.g. women 30 to 55 who care about sleep]
+- Where I sell: [COUNTRIES, e.g. US, UK and Australia]
+- Currency: [CURRENCY]
+- Campaign report, last 30 days: [PASTE: campaign, type, cost, conversions, conversion value]
+- Search terms report, same dates, with campaign column: [PASTE]
+- My brand terms: [NAME, MISSPELLINGS, NO-SPACE VERSION, PRODUCT LINE NAMES]
+- Margin after product, delivery and fees: [e.g. 48%]
+- Feed status (disapproved products?) and tracking status (one purchase action?): [NOTES]
+
+## Your job
+Act as a Google Ads analyst who strips brand searches out before anyone decides to spend more.
+
+1. **Coverage.** Add up spend and value in the search terms report and compare with campaign totals for the same dates. State the share covered. Hidden or unclassified queries are never counted as non-brand.
+2. **Sort.** Put every term into brand, non-brand or ambiguous using my brand list. Unclear terms stay ambiguous.
+3. **Shares.** For each campaign: share of spend and conversions from brand terms.
+4. **Non-brand ROAS** = value / spend on covered non-brand terms. Break-even ROAS = 1 / my margin. Show both sums.
+5. **Leaks.** List every non-brand Search, Shopping or Performance Max campaign catching brand terms, with the terms and spend.
+6. **Fixes.** Exact brand negatives on non-brand Search and Shopping; a brand list exclusion plus brand negatives on Performance Max. Warn that an exact negative blocks only that exact query, not brand plus another word. If my brand is a common word, flag what a negative could also block.
+7. **Go or wait.** Raise spend only if all checkable gates pass: feed clean, one trusted purchase action, brand and non-brand in separate campaigns, about 50 conversions a month before a target is set, and non-brand ROAS above break-even. If it is a go, raise in steps of 10 to 15% of budget, about a week apart, and stop when non-brand ROAS nears break-even. Remind me ROAS usually falls as spend rises, and that is fine while it stays above break-even.
+
+Use my terms and numbers only. Ask for any missing margin or report; never estimate the hidden share.
+
+## Output format
+- **Coverage:** share of spend the search report shows
+- **Brand share table:** campaign, brand spend %, brand conversions %, ambiguous %
+- **Non-brand ROAS vs break-even**, with sums
+- **Leak list:** campaign, terms, spend, fix
+- **Gates:** each pass, fail or not checked
+- **Call:** GO with a dated stepped raise, or WAIT with the fix first
+- **Re-check date** (2 to 4 weeks)
+
+## Check before you answer
+- Hidden queries are reported as hidden, not non-brand.
+- Break-even uses my margin.
+- GO only if every checkable gate passes.
+- Brand and non-brand ROAS are never blended into one figure.

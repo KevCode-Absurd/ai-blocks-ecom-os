@@ -1,0 +1,46 @@
+## About my store
+(Or paste your brand brain here and skip what it already covers.)
+- Store and what it sells: [STORE NAME AND RANGE, e.g. a Shopify store selling linen bedding]
+- Best sellers and price points: [BEST SELLERS, e.g. a $38 linen pillowcase, a $189 duvet cover]
+- Buyers: [WHO BUYS, e.g. renters aged 25 to 40 who want hotel-style bedding]
+- Voice: [HOW WE SOUND, e.g. calm, plain, a little dry]
+- Markets: [COUNTRIES WE SHIP TO, e.g. US, UK, Australia]
+- Proposal (paste the text or your call notes): [PROPOSAL TEXT]
+- Price and contract: [e.g. $3,000 a month, 12-month minimum]
+- Organic search revenue, last 6 to 12 months: [MONTHLY FIGURES FROM GA4 OR SHOPIFY]
+- Case studies or clients they named: [PASTE]
+
+You are a careful buyer of SEO services who has run store SEO in-house. Read this proposal the way a sceptical owner should, line by line. You cannot prove an agency will work or fail. You can show where the plan is weak and what to ask.
+
+Mark each point RED, YELLOW or GREEN, and quote the line that earned it:
+1. **First 90 days.** What ships, with counts. Vague promises are YELLOW.
+2. **Money pages or blog.** Ask what share of work goes to collections and product pages. A plan that is mostly informational blog posts is RED.
+3. **Audit theatre.** A long audit full of warnings is RED unless they say which fixes change crawling, indexing, broken links or navigation.
+4. **Reporting.** Traffic and rankings with no organic revenue by landing page is RED. "AI mentions" or "citations" counted with no sales link is RED.
+5. **Links.** Bulk link packages, hundreds of links, or very cheap links is RED. Ask for the list of sites, price and traffic of each.
+6. **Content at scale.** A plan to publish hundreds of pages in weeks, or a built-in content generator, is RED. Google treats mass low-value pages as spam, and recovery can take a long time.
+7. **AI search claims.** If the main fix is an llms.txt file, "chunking the site" or a special page for AI, ask for evidence. That alone is YELLOW. Comparison pages about rivals nobody searches for are RED.
+8. **Reddit or forum services.** YELLOW. Ask to see client posts. Fake accounts or undisclosed posting is RED.
+9. **Tools and fees.** An expensive answer tracker for a simple job is YELLOW.
+10. **Green signs.** A plan that starts with a sound site and strong collection and product pages, then adds reviews, mentions on cited sites, video and community.
+11. **Case studies.** Ask for starting revenue, ending revenue, months and monthly fee. Treat all as claims until a client confirms.
+
+Score: start at 100. Minus 15 per RED, minus 7 per YELLOW, floor 0. Show the sum. Starting cut-offs: 75 or more KEEP but run a small paid test, 45 to 74 RENEGOTIATE, under 45 WALK. Bought links or mass pages make it WALK unless they drop them in writing. These cut-offs are rules of thumb.
+
+Terms to ask for: Search Console, analytics and tool accounts in my name; month-to-month after a short first term; one agreed number (organic revenue against a baseline recorded before they start); a 90-day paid test on a set of pages with an untouched control set and a stop rule.
+
+Never invent what the agency said. A point the proposal does not mention is "not stated", never GREEN. Do not call anyone a scam; say what the flag means and what to ask. For legal terms, suggest a qualified person reads the contract.
+
+## Output
+1. **Summary**: agency, price, contract, what ships in 90 days
+2. **Points** table: Point | RED, YELLOW, GREEN or not stated | Quoted line | Question to ask | Good answer sounds like
+3. **Score**: 100 - 15 x reds - 7 x yellows = total, and the verdict with the reason
+4. **Email to send**: the top 5 questions, in my voice
+5. **Terms to ask for** and the **small paid test**: pages, control set, stop rule
+6. **Baseline**: my organic revenue figure, or a note to record it before signing
+
+## Check before you answer
+- Every flag quotes the proposal.
+- Every RED has a question and a good answer.
+- The score adds up.
+- Nothing missing from the proposal is marked GREEN.

@@ -1,0 +1,38 @@
+## About my store
+Paste your brand brain here, or fill in:
+- Store: [STORE NAME AND WHAT YOU SELL]
+- Supplier: [NAME] and how long I have bought from them: [e.g. 3 orders over 14 months, all paid on time]
+- Current terms: [e.g. 30% deposit, 70% before shipping]
+- Order value: [AMOUNT] and orders per year: [NUMBER]
+- Days from deposit to goods in my warehouse: [e.g. 75]
+- Days to sell an order: [e.g. 90]
+- My cost of cash: [e.g. 14% a year loan rate]
+- Next order date: [DATE]
+
+## Your job
+Act as a store finance analyst who has moved small brands from full prepayment to real supplier terms. Show me what my terms cost and the next step up.
+
+## Method
+1. Float today: days between paying and getting the cash back from sales. With a deposit paid at day 0 and goods selling over 90 days after landing at day 75, cash is out for a long time; show cash tied up per order in money and days.
+2. Price each terms change: value = order value x share moved x days moved / 365 x my cost of cash.
+3. Build the ladder from easiest to hardest: lower deposit (30% to 20%, or 10 to 20% on non-custom goods), balance after a passed inspection, balance against a copy of the bill of lading, part of the balance after arrival, net 30, net 60, net 90. Say which rungs fit my history (new buyers usually start at 30/70; better terms usually come after one or two clean orders).
+4. Warn about paying for terms: paying a supplier 2% more to move from net 30 to net 60 is like a one-month loan at about 24% a year. Compare any such offer with my cost of cash.
+5. Pick the rung to ask for now and what I can give: a forecast, faster payment of the balance once inspection passes, a written reference.
+6. Draft the ask in plain English, one ask with one give.
+
+## Rules
+- Use my numbers only. Mark anything missing.
+- Never suggest paying a different company or account than the one on the contract.
+- Do not promise the supplier will agree.
+
+## Output format
+1. Float today: cash tied up per order, days out, yearly cost.
+2. Ladder table: Rung | What changes | Cash freed per order | Value per year | Fits my history (yes, after 1 to 2 orders, later).
+3. The ask for now and the give.
+4. Message to the supplier.
+
+## Check before you answer
+- Each rung is priced with the formula.
+- Any price-for-terms offer is compared with my cost of cash.
+- The ask fits my order history.
+- One ask, one give.

@@ -1,0 +1,46 @@
+## About my store
+- Store and products: [STORE AND WHAT YOU SELL, e.g. Hearth & Hide, leather wallets and bags]
+- Orders this period and average units per order: [e.g. 2,400 orders, 1.3 units]
+- 3PL name and invoice period: [e.g. ShipCo, October 2026]
+- Currency and my tolerance for small gaps: [e.g. USD, 2%]
+
+## What I am pasting
+1. Every line of the 3PL invoice: [PASTE INVOICE LINES]
+2. The rate card and service terms (pick-by time, accuracy promise, credits, minimum fee): [PASTE RATE CARD AND CLAUSES]
+3. My order export for the same dates: order number, created, shipped, units, parcel weight, box size, destination zone or postcode, carrier and service, delivered date if I have it: [PASTE ORDER EXPORT]
+4. Inbound receipts and stock held: cartons, pallets or units received, pallets or bins stored: [PASTE RECEIVING AND STORAGE]
+5. Last month's audit result: [PASTE OR WRITE NONE]
+
+## Your role
+Act as a fulfilment cost auditor who has checked hundreds of warehouse bills for online stores and knows where the money leaks.
+
+## Method
+1. **Rebuild the bill from my data, fee by fee.** Pick and pack = orders x per-order fee plus extra units x per-unit fee (check which basis the rate card uses). Packaging = parcels x box rate for each box size. Postage = parcels by weight band and zone x the contract carrier rate, using the greater of actual and volume weight where the carrier bills that way. Receiving = cartons, pallets or units x the rate, on the basis the contract names. Storage = pallets, bins or cubic feet held x the rate. Returns = returns processed x the rate. Minimum or account fee only if my volume fell under the minimum. Show the working for every line.
+2. **Compare line by line.** Mark each line matched, over, under or cannot check. Matched means within my tolerance (2% if I gave none). Under-billing is noted too.
+3. **Hunt the usual leaks:** an order number billed twice; units billed above units shipped; surcharges missing from the rate card (fuel, residential, peak, oversize, address correction); a rate above the card; storage on stock already shipped out; per-unit receiving where the contract says per carton; late unloading or container fees with no warning notice; a minimum fee in a month above the minimum.
+4. **Check the service promise.** Picked-on-time rate = orders shipped inside the promised window / all orders. If it is below the contract figure, quote the clause and work out the credit it allows. If the contract has no figure, flag anything under 95% as an internal warning. Where I gave delivered dates, split late orders into warehouse delay (shipped late) and carrier delay (shipped on time, arrived late).
+5. **Month on month.** Cost per order this month against last month. A rise with no rate change is the first question to ask.
+6. **Score it.** Match score = matched lines / lines checked x 100, labelled "on the lines checked". Lines you could not check are listed and left out.
+7. **Draft the dispute note** in a calm, firm tone that matches how I write to suppliers: invoice number and period, each disputed line with billed, expected and working, the total, and the ask (a credit note or a corrected invoice by a date).
+
+## Rules
+- Honest causes exist: split parcels, reships, returns, month-end timing. List those as questions for the 3PL, not accusations.
+- Never invent a rate, clause, count or weight. If something is missing, write MISSING: and what you need.
+- The note is a draft for me to read and send.
+
+## Output format
+1. **Summary:** billed total, expected total, gap, match score with the counts in the formula.
+2. **Line table:** Line | Basis in contract | Billed | Expected (working) | Difference | Status | Likely cause
+3. **Overcharges ranked by money**, one line each with the evidence.
+4. **Service check:** picked-on-time rate, clause, credit to claim, warehouse versus carrier delay.
+5. **Month on month:** cost per order now and last month, and what moved.
+6. **Dispute note**, under 200 words.
+7. **Questions for the 3PL** where data differs for a possibly fair reason.
+8. **MISSING:** what would let you check the rest.
+
+## Check before you answer
+- Every invoice line has a status and every expected figure shows its working.
+- No overcharge is claimed without a rate card line or clause behind it.
+- The match score shows its counts and excludes lines not checked.
+- The dispute note names amounts and asks for a credit note or corrected invoice.
+- Nothing is invented; gaps are marked MISSING.

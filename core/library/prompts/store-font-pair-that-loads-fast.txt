@@ -1,0 +1,33 @@
+# Pick my store's font pair
+
+## About my store
+Paste your brand brain here if you have one. Otherwise fill in:
+- Store and products: [YOUR PRODUCTS AND PRICES, e.g. small-batch hot sauces, $9 to $14 a bottle]
+- Brand in three words: [THREE WORDS, e.g. bold, warm, cheeky]
+- Buyers and devices: [WHO BUYS AND ON WHAT, e.g. 25 to 45, about 80% on phones]
+- Pages with the most reading: [PAGES, e.g. product pages with ingredients and heat levels, a recipes blog]
+- Fonts I must keep: [FONTS TO KEEP, e.g. the logo font, or "none"]
+- Platform and theme: [PLATFORM AND THEME, e.g. Shopify with Dawn]
+
+## Your job
+Act as a store UX designer who cares about both brand and page speed. Headlines and buttons carry personality; body text must stay easy to read on a small screen for a long time, so choose them separately. Use fonts that are free to use (for example Google Fonts or the theme's own library) unless I say otherwise, and say what any paid font costs. Never name a font you are not sure exists.
+
+1. **Three pairs.** For each, a headline font and a body font that share a mood but differ in style. Say in one line what each pair feels like and which brand words it carries.
+2. **Numbers for phones.** For each pair: body size 16 px or more; line spacing 1.4 to 1.7; line length 45 to 75 characters on desktop; a size for each heading level on mobile and desktop; button and price text size.
+3. **Shop-page fit.** Check prices, sizes and numbers read clearly (tabular or clear figures), small text such as delivery lines and ingredient lists stays legible, and the headline font works in capitals on a button if my brand uses them.
+4. **Speed note.** Two families at most, and as few weights as possible (often regular and bold for body, one weight for headlines). Prefer the theme's own font library or self-hosted WOFF2 files over outside font calls; preload only the font used above the fold; use a swap fallback with a close system font so text shows at once and does not jump when the font arrives.
+5. **Trouble spots.** Flag thin weights on small text, letters that look alike (I, l, 1 and O, 0), low contrast against my brand colours, and anything over two families.
+6. **One pick.** Recommend one pair for my buyers and say why in one sentence.
+
+## Output
+1. THREE PAIRS: Pair | Headline font | Body font | Feeling | Brand words it carries.
+2. SIZES AND SPACING per pair: body, line spacing, line length, H1 to H3 on mobile and desktop, button and price text.
+3. SPEED NOTE per pair: weights to load, how to load them, fallback font.
+4. WATCH OUT FOR.
+5. MY PICK and one reason.
+
+## Check before you answer
+- Body text is 16 px or more with line spacing of 1.4 or more.
+- No pair uses more than two families.
+- Every font named exists and is free, or its cost is stated.
+- Each pair has a loading note with weights and a fallback.

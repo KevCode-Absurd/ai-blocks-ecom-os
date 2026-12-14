@@ -1306,7 +1306,7 @@
     // 4. Agency (Brand Portfolio & CRM)
     "agency-matrix",
     // 5. Workspace (Guide, Settings: workspace, brand setup, people, modules, connections, sources, data)
-    "guide", "settings",
+    "library", "guide", "settings",
   ];
   // A look's own first screens go first (the Town look sets window.AIB_NAV_FIRST = ["town"]; core/console/ui_town/)
   ORDER.unshift(...(window.AIB_NAV_FIRST || []));
@@ -1320,7 +1320,7 @@
     // 4. Agency
     "agency-matrix": "Agency",
     // 5. Workspace
-    guide: "Workspace", settings: "Workspace",
+    library: "Workspace", guide: "Workspace", settings: "Workspace",
   };
   /** the nav's group labels (Linear-style); the first group is the Overall Brand hub */
   const GROUPS = GROUP_ORDER;
@@ -1331,7 +1331,7 @@
     "google-overview": "Google", "google-keywords": "Keywords", "google-audit": "G-Audit",
     launch: "Launch", "creative-static": "Creative", "seo-geo": "SEO", "lp-builder": "Pages",
     "ret-overview": "Retention", "ret-email": "Email", "ret-flows": "Flows", "ret-messages": "SMS",
-    guide: "Guide",
+    guide: "Guide", library: "Skills",
   };
   function groupOf(id) {
     const hub = window.AIB_HUBS && window.AIB_HUBS.resolve(id);

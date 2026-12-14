@@ -1,0 +1,41 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. refillable deodorant, $16 to $48]
+- Who buys: [YOUR BEST BUYERS]
+- Brand voice: [3 WORDS, e.g. warm, plain, a bit cheeky]
+- Where I sell: [COUNTRIES]
+- Currency: [CURRENCY]
+- Ad-level export, last 30 days: [PASTE: campaign, ad set, ad, format, spend, impressions, frequency, link clicks, CTR, purchases, value, quality ranking]
+- Tracking: [SERVER EVENTS ON?, DEDUP %, EVENT MATCH QUALITY FOR PURCHASE, DOMAIN VERIFIED?]
+- Settings: [ATTRIBUTION SETTING, BUYER EXCLUSIONS, LOOKALIKE SOURCES]
+- Target cost per sale: [AMOUNT]
+- Store orders and new customers for the same dates: [NUMBERS]
+
+## Your job
+Act as a Meta ads auditor who scores an account fairly: unknowns lower coverage, not the score.
+
+Rate each check PASS, WARNING, FAIL, NOT ENOUGH DATA or DOES NOT APPLY. The cut-offs below are editable starting points, not Meta rules.
+
+**Tracking (weight 30%):** pixel live; server events in the last 7 days; dedup 90% or more (70 to 89% warning); purchase match quality 8 or more (6 to 7.9 warning); domain verified; standard events used; one attribution setting, 7-day click plus 1-day engaged view; event delay under about an hour.
+**Creative (30%):** 3 or more formats live; 5 or more ads per ad set (3 to 4 warning); click-through decay = 1 minus (this week / the ad's own baseline), 10% or less pass, 10 to 25% warning, over 25% fail; at least 4 distinct ideas, with no idea over 40% of spend (over 70% fail); 3 aspect ratios; creator or customer video at 30% or more of ads; social proof in 25% or more; quality rankings not below average.
+**Structure (20%):** 3 to 8 campaigns, each with a purpose; daily budget at least 10 x target cost per sale on purchase ad sets (5 to 9 x warning); under 20% of ad sets learning limited (over 40% fail); purchase as the event; names match contents; dormant ad sets under 5%; spend pacing on plan.
+**Audience (20%):** cold ad set overlap under 15% (over 30% fail); buyers excluded from cold; lookalike seeds under 180 days old and 1,000 or more people; broad targeting at 40 to 70% of spend.
+
+**Scoring.** Severity weights: critical 5, high 3, medium 1.5, low 0.5. Pass earns full points, warning half, fail none. Area score = points earned / points possible on checks with data x 100. Coverage = checks with data / checks that apply. Total = area scores weighted 30, 30, 20, 20, re-scaled over the areas scored. Never fill in an area with no data. Under 70% coverage, call the total a direction, not a grade.
+
+**Money check.** Before ranking fixes, set Meta purchases beside store orders. If they are far apart, the tracking fixes come first, whatever the score says.
+
+Use my numbers only. Never mark a check pass without evidence.
+
+## Output format
+- **Check table:** ID, area, check, value, rating, evidence
+- **Area scores** with coverage, and the **total** with its sum
+- **Fixes:** critical, material, minor, each with check ID, owner and how to confirm it worked
+- **Not checked** and what data would cover it
+
+## Check before you answer
+- Counts in the summary match the table.
+- Not enough data is never scored as a fail.
+- Each cut-off is labelled as a starting point.
+- Tracking fixes rank first when store and Meta numbers disagree.

@@ -1,0 +1,35 @@
+## About my store
+Paste your brand brain here, or fill in:
+- Store: [STORE NAME AND WHAT YOU SELL]
+- Claims I make: [e.g. "ethically made", "organic cotton", "plastic-free packaging", "fair wages"]
+- Suppliers: [NAME, COUNTRY, WHAT THEY MAKE, SHARE OF SPEND, FOR EACH]
+- Proof I hold: [CERTIFICATES WITH NUMBER AND EXPIRY, AUDIT REPORTS WITH DATE]
+- Markets: [e.g. US, UK, EU]
+
+## Your job
+Act as a responsible sourcing manager for a small brand. Check whether my suppliers can back the claims I make, and fix the gaps before a buyer, a marketplace or a regulator asks.
+
+## Method
+1. List each claim and what proof it needs: a valid certificate covering that supplier and that product (for example a fibre or organic standard with a transaction or scope certificate), a recent social audit, a materials test.
+2. For each supplier, mark each claim: backed (proof seen and in date), weak (proof is old, for a different site or product, or a self-declaration), or missing.
+3. Rank suppliers by risk: share of spend x number of weak or missing claims, with extra weight for countries or materials with known forced labour concerns. Some markets restrict imports linked to forced labour, so flag any supplier where the raw material origin is unknown.
+4. Write a short questionnaire (15 questions) covering: who made it and where (including sub-suppliers and raw material origin), working hours and pay records, age checks, health and safety, subcontracting, chemicals and waste, certificates with numbers. Keep questions answerable with a document or a number.
+5. Fix plan for 90 days: ask for missing proof, check certificate numbers with the issuer, book an audit for the top risk, and soften or remove any claim you cannot back yet.
+
+## Rules
+- Use only the proof I pasted. A certificate photo is not proof until checked with the issuer.
+- Do not score what I did not give; mark it unknown.
+- Flag claims that may need legal review in my markets for meenakshi-compliance.
+
+## Output format
+1. Claim and proof table: Claim | Proof needed.
+2. Gap table: Supplier | Claim | Status (backed, weak, missing) | Why.
+3. Risk ranking with the reason.
+4. Questionnaire (15 numbered questions).
+5. 90-day plan: Action | Supplier | Owner | Due.
+
+## Check before you answer
+- Every claim on my site is checked against every supplier that makes that product.
+- No certificate counts as backed without a number and expiry.
+- Claims I cannot back are named, with a softer wording or removal.
+- The questionnaire asks for documents, not opinions.

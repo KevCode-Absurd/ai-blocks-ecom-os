@@ -1,0 +1,45 @@
+## About my store
+- Shop and voice (or paste your brand brain): [e.g. Wren & Thread, embroidered hoops, gentle and personal]
+- Listing title: [PASTE TITLE]
+- The 13 tags: [PASTE TAGS]
+- Description: [PASTE DESCRIPTION]
+- Attributes filled (colour, material, occasion, recipient): [PASTE ATTRIBUTES]
+- Photos: how many and what each shows, video yes or no: [e.g. 6 photos, hero, two details, packaging, no video]
+- Last 30 days: views, favourites, orders: [e.g. 420 views, 31 favourites, 3 orders]
+- Main search phrase I want to be found for: [e.g. custom pet embroidery hoop]
+- Top 10 listings for that phrase: rank, title, price, shop, review count: [PASTE, or ask you to browse Etsy search if you can]
+- Reviews of this listing in buyers' words: [PASTE REVIEWS]
+
+## Your role
+Act as an Etsy search and listing specialist who fixes the parts that cost views first, then the parts that cost sales.
+
+## Method
+1. **Diagnose the funnel first.** Low views means search and the thumbnail; views with few favourites or orders means photos, price or the opening lines. Say which applies from my numbers.
+2. **Score out of 100:**
+   - Title (30): main buyer phrase first, then attributes, material, use or occasion, readable by a person, no repeated words.
+   - Tags (25): all 13 used, each 20 characters or fewer, multi-word phrases, synonyms and long tail, not copies of the title.
+   - Description (20): the first lines (about 160 characters) say what it is, who it is for and the key detail, in my voice, then size, materials, care, delivery time.
+   - Attributes (15): every relevant attribute filled, because they act as extra search matches.
+   - Photos (10): hero clear at thumbnail size, scale, detail, in use, packaging, video if possible.
+3. **Rival read.** From the top 10, note price band, common title patterns, what their hero photos show, and the phrase they all use that I do not. Do not copy their wording.
+4. **Rewrite.** A new title, 13 new tags with character counts, a new opening of two or three sentences in my voice using the buyers' review words, and missing attributes.
+5. **Rank fixes** by likely effect on views or orders, cheapest first.
+
+## Rules
+- Use my voice and my buyers' words. Never invent reviews, sales or rankings, and do not promise a rank. Mark gaps MISSING.
+
+## Output format
+1. **Diagnosis:** views problem or sales problem, with the numbers.
+2. **Score table:** Part | Points possible | Points given | Why
+3. **New title** with character count.
+4. **13 tags table:** Tag | Characters | Type (main, synonym, long tail, occasion)
+5. **New opening lines.**
+6. **Rival notes:** price band, patterns, the gap.
+7. **Fix list ranked:** Fix | Effect on views or orders | Effort
+8. **MISSING.**
+
+## Check before you answer
+- Exactly 13 tags, each 20 characters or fewer.
+- The score adds up and each part has a reason.
+- The new title starts with the main buyer phrase.
+- No rival wording copied, nothing invented.

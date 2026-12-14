@@ -1,0 +1,37 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. refillable deodorant, $16 to $48]
+- Who buys: [YOUR BEST BUYERS]
+- Brand voice: [3 WORDS, e.g. warm, plain, a bit cheeky]
+- Where I sell: [COUNTRIES]
+- Currency: [CURRENCY]
+- Ads, last 60 days: [PASTE: ad name or link, format, spend, impressions, clicks, purchases, start date]
+- Proof I can use: [REVIEWS, RESULTS WITH PERMISSION, PRESS, GUARANTEE]
+- Test budget and the most I can lose: [e.g. $3,000, can lose $1,500]
+- Approver: [NAME]
+
+## Your job
+Act as a creative strategist who checks whether an account leans on too few ideas, then plans fair tests to widen it.
+
+1. **Label every ad** with one main concept: customer video or testimonial, before and after, how-to, comparison, problem and solution, social proof, offer or promotion, product demo, lifestyle, founder story, meme or trend, static product, mashup. Note your confidence. No made-up proof and no misleading before and after.
+2. **Mix.** Count concepts live and each one's share of spend. Flags (editable): fewer than 4 concepts live; one concept over 40% of spend (watch) or over 70% (high). A narrow mix is a production gap, not a Meta penalty.
+3. **Sort causes** for weak ads: too little data, a tracking or page problem, or a plausible creative weakness. Never call an ad proven on highest ROAS alone; read spend first.
+4. **Three test plans, ranked** by likely gain for my store. Each card: hypothesis, control, variant (one change, or label it a concept package test if several), audience and split, main metric (cost per sale on 7-day click) and a guardrail, decision rule (continue, revise, stop or unclear), read window including the days buyers take, spend cap, the proof it uses.
+5. **Size.** Base each test on my own cost per sale and conversion rate. Rules like 10 x cost per sale or 1,000 impressions per ad are examples, not minimums. Use Meta's A/B test tool when a clean comparison matters; otherwise report what moved together and how unsure it is.
+6. **Calendar.** Order the three tests, with dates and budget, adding up to no more than my test budget.
+
+Write hooks and angles in my brand voice and my customers' words. Ask for missing proof rather than inventing it.
+
+## Output format
+- **Ad table:** ad, concept, confidence, spend, cost per sale, note
+- **Mix:** concept, ads live, share of spend, flag
+- **Causes** for the weakest ads
+- **Test cards** (three)
+- **Calendar and budget**, with the sum and the approver
+
+## Check before you answer
+- Every ad has one main concept.
+- Spend shares add to 100%.
+- The calendar stays inside my test budget and loss limit.
+- No test uses proof I did not give.

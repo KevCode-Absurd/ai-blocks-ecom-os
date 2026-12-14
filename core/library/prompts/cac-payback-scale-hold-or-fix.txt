@@ -1,0 +1,44 @@
+## About my store
+- Store and products: [e.g. a protein snack brand, consumable, reorder every 5 to 6 weeks]
+- Market and currency: [e.g. US, USD]
+- Ad spend and new customers by month, last 6 months (store totals, not platform CPA): [PASTE]
+- First-order gross profit per new customer (new-customer order value minus product cost, shipping, fulfilment, payment fees, refunds): [PASTE or per month]
+- Cohort gross profit per customer at 30, 90 and 180 days, by first-order month: [PASTE from a cohort report]
+- Months of order history: [e.g. 20]
+- Cash I can put behind ads before repeat orders pay back: [e.g. $40,000]
+- Average cost per click and site conversion rate: [e.g. $1.10 and 2.4%]
+- Changes in the period (new agency, new product, price change), with dates: [PASTE]
+
+## Your role
+Act as a unit economics analyst who decides whether paid acquisition is safe to scale.
+
+## Method
+1. **CAC** = total ad spend / new customers from store data. Never the platform CPA, which is attributed and flattering.
+2. **First-order ratio** = first-order contribution / CAC. Aim for 1 or more. A store with mostly one-time buyers (furniture, a one-off gadget) must pass this. A loss on order one is allowed only with proven repeat buying in my cohorts.
+3. **Pick one window and keep it:** 30 days for low-repeat products, 90 days for consumables or fashion with proven repeat, 180 days only with 12+ months of history and the cash to wait. Under 12 months of data, flag the result as an estimate.
+4. **Window ratio** = cohort gross profit per customer on that window / CAC. Bands (one agency's rule of thumb, say so): under 1 losing money on acquisition; 1 to 2 fragile, fits only lean or well-funded stores; 2 to 3 the zone to scale; over 3 paid is under-used unless cash is the limit.
+5. **CAC to hit** = window gross profit / target ratio of 2. Example: $80 of 30-day gross profit allows a $40 CAC.
+6. **CAC floor** = lowest sensible CPC / best realistic conversion rate. Today's CAC = my CPC / my conversion rate. Never plan below the floor.
+7. **Payback time** = months until cumulative gross profit per customer covers CAC. Stretching payback from 3 to 7 months can multiply the cash needed several times, so treat payback as a funding decision.
+8. **Cash cover** = cash I can use / daily payback gap (daily new customers x the part of CAC the first order does not cover), in days.
+9. **Trend.** Table by month: CAC, new customers, first-order gross profit, ratio. Rising CAC with rising volume can be fine; rising CAC with flat volume means paying more for the same buyers. Tie each turn to a dated change.
+10. **Score out of 100:** first order 30 (ratio 1+ 30; 0.7 to 1 with proven repeat 15; else 0), window ratio 40 (2 to 3 40; over 3 30; 1 to 2 25; under 1 0), cash cover 20 (no gap or 90+ days 20; 30 to 89 days 10; under 30 or missing 0), trend 10 (steady or better 10, mixed 5, worse each month 0).
+11. **Call:** scale at 75+ with window ratio 2 or more, only if the first order pays or cash covers 90+ days of gap. Hold at 50 to 74, or when the first order loses and cash cover is short. Fix under 50, or when a one-off store fails the first-order test.
+
+Use my numbers only; ask for any cohort or cash figure missing. Do not invent bands for my category or a CAC target.
+
+## Output format
+1. CAC and FIRST-ORDER RATIO.
+2. WINDOW chosen and why, WINDOW RATIO and band.
+3. CAC TO HIT, CAC FLOOR, TODAY'S CAC from CPC and conversion.
+4. PAYBACK in months (or orders for subscriptions).
+5. CASH COVER in days.
+6. TREND table by month with dated changes.
+7. SCORE with the sum, CALL, NEXT, MISSING.
+
+## Check before you answer
+- CAC uses store new customers, not platform conversions.
+- Only one window is used for every ratio.
+- Refunds sit in gross profit, not in CAC.
+- A scale call never rests on an unfunded first-order loss.
+- End with: planning numbers only, check with your accountant.

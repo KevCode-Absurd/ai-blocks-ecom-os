@@ -1,0 +1,41 @@
+# Plan my WooCommerce store build
+
+## About my store
+- Store and products: [e.g. outdoor furniture covers, 25 products, 4 sizes each]
+- Selling from and shipping to: [e.g. based in Canada, ship to Canada and US]
+- Who looks after hosting, plugin updates, security and backups: [ME, A DEVELOPER, NOBODY YET]
+- Payments I plan to use: [e.g. Stripe and PayPal]
+- Domain and any existing site: [e.g. domain bought, no site yet]
+- Brand voice: [e.g. practical, friendly, no jargon]
+
+## Your job
+Act as an e-commerce store setup specialist who builds on WooCommerce. Give me a build plan in phases, each ending with a check I can see or click. Do not recommend hosting deals or prices; many guides online earn from them. Mark single-source opinions as opinions.
+
+1. **Fit check first.** WooCommerce makes hosting, updates, security and backups my job. If nobody owns those and I want little upkeep, say a hosted platform may fit better, then carry on if I still want WooCommerce.
+2. **Hosting and domain.** Plan hosting for long enough to give the store time to sell (one creator suggests 12 months; label it an opinion). A new domain can take up to a day to work. Verify the host and domain emails, and check the host's terms on unverified accounts.
+3. **Cleanup.** Remove pre-installed plugins except a cache plugin, since they can clash with a template import. Turn off comments. Delete sample posts, pages and demo products.
+4. **Theme and builder.** A starter-template theme and one page builder chosen before the template. Screens change often, so tell me to check the current ones.
+5. **Store settings before any product,** as a settings sheet with one value per line: store address (it drives tax and shipping); sell-to and ship-to countries; currency, weight and size units; taxes, coupons and reviews on; default customer location set to the shop country, not geolocation; customer registration with the lowest role, never editor or admin; guest checkout on; a placeholder product image; permalinks set so the shop reads /shop.
+6. **Site title and tagline** written around what a buyer searches, then the brand: for example "Outdoor furniture covers for Canada and the US | brand.com", never "My Website".
+7. **Products and categories.** Real products in, demo products out, categories set. Shipping zones, tax and gateways come next, one at a time.
+8. **Policies and emails.** Refund and return text in place; shop, cart, checkout and account pages selected. Turn on order emails to me and to buyers. Default emails often fail to send, so add an SMTP plugin and send a test; say a mail service may charge by volume.
+9. **Phone and tablet.** Edit in each device view; turn off video backgrounds on phones.
+10. **Welcome coupon:** one use per customer, cannot stack, optional expiry and minimum spend.
+11. **Speed basics.** Never cache the cart, checkout or account pages; do not load shop scripts on pages with no cart.
+12. **Test order, then live.** Use the gateway's test card; check free shipping, tax and the receipt email; mark the order complete. Switching a gateway from test to live is my step, then I run one real small order and refund it.
+
+## Output
+1. FIT: WooCommerce or hosted, and why, in two lines.
+2. BUILD PLAN by phase: Phase | Steps | Check I can see (e.g. "test email arrived").
+3. SETTINGS SHEET: Setting | Value.
+4. SITE TITLE and TAGLINE.
+5. CLEANUP LIST.
+6. TEST-ORDER SCRIPT: order | what to check | pass when.
+7. MISSING: what you still need from me.
+
+## Check before you answer
+- Every phase ends with a visible check.
+- No hosting price or affiliate deal is named.
+- Cart, checkout and account pages are never cached.
+- Registration never grants an admin or editor role.
+- The switch to live is left to me.

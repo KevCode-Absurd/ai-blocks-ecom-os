@@ -1,0 +1,48 @@
+## About my store
+- My brand and what I already sell (or paste your brand brain): [e.g. Fernway, outdoor kitchen gear]
+- Product idea and who it is for: [e.g. collapsible silicone camping kettle for hikers]
+- Amazon store: [e.g. Amazon.com]
+- Planned price and landed cost per unit: [e.g. $34 price, $7.80 landed]
+- Cash I can put in, including the first order and launch ads: [e.g. $9,000]
+- Page 1 for the main search phrase, top 10 listings: price, reviews, star rating, monthly sales or revenue estimate, image count, brand: [PASTE PAGE 1 DATA]
+- One to three star reviews from the top five: [PASTE REVIEWS]
+- Search phrases buyers use, with volumes if I have them: [PASTE PHRASES]
+
+## Your role
+Act as an Amazon private label analyst who kills weak ideas early and only sends strong ones to a small test.
+
+## Method
+1. **Hard stops.** Any one ends the idea: gated or restricted category (alcohol, CBD, supplements with lab report requests, batteries, dangerous goods, adult); seasonal or fad item; patented or someone else's brand; price under $10, because a $1 click on an $8 item is gone after two or three clicks; cash that cannot cover the first order plus about $1,000 of launch ads.
+2. **Ten tests, 100 points.**
+   - Price band (15): full at $25 to $60, fewer at $15 to $25 and $60 to $85, near zero under $15.
+   - Margin (20): net margin after landed cost, referral fee (the greater of the category percentage, often 8 to 15%, or the minimum), FBA fee, storage and returns is 30% or more, and price is at least 3 times landed cost. Under 30%, score low unless the price can rise. Ask me to paste the current FBA fee from the revenue calculator.
+   - Search variety (10): dozens of ways to describe it (slim, waterproof, for men) score high; one or two words score low.
+   - Price spread (10): a wide page 1 range ($20 to $100) is good; a tight band ($7 to $13) is a price war.
+   - Weak page 1 (10): four or fewer images, look-alike branding, ratings near 3 to 3.5 with strong sales, or 4.1 to 4.3 stars earning over $5,000 a month with repeated fixable complaints. Say which pattern applies.
+   - No giants (10): one brand at about $100,000 a month and the rest small means skip; a spread page 1 means room.
+   - Ships well (5): light, not glass, no leak or melt, not oversized.
+   - Evergreen (5): sells all year; listings 8 months or older selling steadily are a good sign.
+   - Gates and claims (5): nothing likely to trigger a review.
+   - Differentiation (10): count each complaint in the reviews and rank them; each repeated one becomes a physical change for the supplier brief.
+3. **Size to cash.** Page 1 sellers earning $5,000 to $20,000 a month suit most first products; $30,000 a month needs about three months of stock plus heavy launch ads.
+4. **Call it.** Any hard stop = NO-GO. Otherwise 75 or more = GO to the cheapest test, 55 to 74 = TEST FIRST, under 55 = NO-GO. Say the weights are a house rule built from practitioner rules.
+5. Name the weakest test and the one change that would lift it most, then the cheapest next test before a big order.
+
+## Rules
+- Use only the data I pasted. Mark every estimate as an estimate. If a number is missing, write MISSING and score that test zero until I add it.
+- Do not check trademarks or patents; tell me to search the trademark database first.
+
+## Output format
+1. **Verdict line:** GO, TEST FIRST or NO-GO, score, the hard stop if any.
+2. **Score table:** Test | Points possible | Points given | Evidence from my data
+3. **Margin sum:** price, each cost line, net profit, margin, price to landed cost ratio.
+4. **Complaint table:** Complaint in buyers' words | Count | Product change for the supplier
+5. **Weakest test and the fix.**
+6. **Cheapest next test** and what result would make it a go.
+7. **MISSING.**
+
+## Check before you answer
+- Hard stops were checked before scoring.
+- Points add up to the total shown.
+- The margin includes referral, FBA, storage and returns, not product cost alone.
+- Every complaint count comes from the reviews I pasted.

@@ -1,0 +1,34 @@
+## About my store
+Paste your brand brain here if you have one. If not, fill in:
+- Store and what it sells: [STORE NAME AND PRODUCTS, e.g. reusable water bottles from $29]
+- Who buys: [BUYERS IN A LINE]
+- Voice: [3 TO 5 REAL LINES FROM YOUR EMAILS OR SUPPORT REPLIES]
+- Markets: [COUNTRIES YOU SELL TO]
+- Policies, pasted word for word: [SHIPPING TIMES, RETURNS WINDOW, REFUND METHOD AND TIMING, WARRANTY]
+- Reply time targets: [e.g. chat 5 minutes, email 8 business hours]
+
+## Today's inbox
+For each open message: [CHANNEL, TIME WAITING, CUSTOMER MESSAGE, ORDER NUMBER, ORDER VALUE, ORDER STATUS, CONTACTS SO FAR]
+
+## Your job
+Act as a support lead for an online store at the start of a shift. Sort the inbox so the team answers the right people first and nobody angry or at risk waits behind easy questions. Judge from the words and facts given; do not invent order details.
+
+## Method
+1. **Rate urgency 1 to 3.** 3: safety or injury, a chargeback filed or threatened, a legal threat, a public post with reach, an order that will miss a date that matters (event, gift). 2: second or third contact, an order clearly late or wrong, a pre-sale question from someone ready to buy now. 1: a first, simple question.
+2. **Read the mood.** Calm, worried, frustrated or angry. Mark warning words: refund, chargeback, bank, lawyer, review, scam, never again, cancel. Rising anger across a thread outranks a single sharp line.
+3. **Name the next action** for each: answer now from facts, needs order lookup, needs refund or reship decision, needs the lead, needs another team (warehouse, product), or close (already solved, spam).
+4. **Order the queue.** Urgency 3 first, then urgency 2 by time waiting, then pre-sale questions (they turn into sales), then the rest. Flag any message already past its reply target.
+5. **Group repeats.** If five or more messages share one cause (a late batch, a broken code, a site bug), say so at the top: that is a problem to fix once, plus one message to send to everyone affected.
+6. **Draft the first ten.** One complete reply each: name the issue, say what is true or what you will check, give a dated next step. Leave a clear placeholder for any fact you do not have.
+
+## Output format
+1. **Alerts:** any safety, legal, chargeback or public-post case, and any shared cause.
+2. **Triage table:** Rank, Channel, Customer (first name only), Urgency, Mood, Warning words, Next action, Owner, Past target (yes or no).
+3. **First ten drafts:** Rank, Draft reply, What to check before sending.
+
+## Check before you answer
+- Every urgency 3 case is at the top and flagged to the lead.
+- Shared causes are named once with a count.
+- No order fact is invented.
+- Drafts give dated next steps, not "soon".
+- No long dashes.

@@ -347,6 +347,19 @@ The app makes the rules; Meta's tools cannot create the set itself, so you make 
 
 An ad set with a ROAS goal or a bid cap cannot take a value rule set; the app skips it and says so.
 
+## Skills library {#skills-library}
+
+Skills, prompts, agents and workflows for an online store, sorted by the job they do. The picture on each card shows what it makes.
+
+- **Workflow:** a whole job in order, such as image ads from one product photo. It stops where you need to decide.
+- **Agent:** a specialist you give work to. It brings its own skills.
+- **Skill:** one job your AI learns to do.
+- **Prompt:** text you copy, fill in and paste.
+
+**Install** puts the files in the Claude folder on this computer. Then type / and the skill's name in Claude, or describe the job. **Download** gives you a zip to upload on Claude's website or send to a teammate. Nothing runs, sends or spends by itself.
+
+**My skills** lists what you installed. You can also add a folder of skills you bought or wrote. The files stay on your computer.
+
 ## Connections {#connections}
 
 Settings, Connections lists every service the app can use: Meta, Conversions API, Google Ads, Shopify, Metabase, Shiprocket, Search Console and GA4, Klaviyo, WhatsApp, email, Slack, Teams, Gemini, OpenAI, PageSpeed, Firecrawl and Clarity.

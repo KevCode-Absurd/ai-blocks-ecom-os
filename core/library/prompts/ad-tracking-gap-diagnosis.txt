@@ -1,0 +1,46 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. silicone baking mats at $24]
+- Who buys: [YOUR BEST BUYERS]
+- Brand voice: [3 WORDS]
+- Where I sell: [COUNTRIES OR AMAZON MARKETPLACES, e.g. Amazon US and UK]
+- Currency: [CURRENCY]
+- Platform: [e.g. Shopify, WooCommerce]
+- Store orders and revenue by day, last 30 days: [PASTE]
+- By day from each platform: [GOOGLE ADS CONVERSIONS AND VALUE, META PURCHASES AND VALUE, GA4 PURCHASES AND REVENUE]
+- Google Ads conversion actions and which are Primary: [LIST]
+- How tracking is installed: [e.g. Shopify Google channel, Meta app with server events, Tag Manager]
+- When the gap started and anything that changed then: [DATE, CHANGE]
+- Refund rate: [e.g. 8%]
+
+## Your job
+Act as a tracking specialist for online stores. The store's order record is the truth; the job is to explain the gap, not to make platforms match.
+
+1. **Line up first:** same conversion action, date basis, time zone, attribution window and scope (all orders or online only) before comparing. Ignore the last 3 days; late sales keep arriving.
+2. **Is the gap normal?** GA4 and Google Ads 10 to 30% apart is normal. Browser-only tracking often misses 10 to 30% of sales to blockers, Safari cookie limits and device switching. Investigate when the gap is above about 40%, flips direction, jumps in a gap that was steady, or any platform reads exactly zero.
+3. **Ask before judging:** does anything already send purchases from a server or native app? It leaves no trace in the page code. A tag firing is not a conversion arriving: preview shows the tag ran, only the platform shows it was received.
+4. **Symptom table:**
+   - Too many conversions: two senders for one sale (a GA4 import and a native tag both Primary), counting every instead of one per order, thank-you page reloads.
+   - Smart bidding ignoring sales: the purchase action is Secondary or not included.
+   - Meta value far above Google: different windows, and refunds adjusted only on one side.
+   - Revenue wrong: tax or shipping in or out, currency, refunds never adjusted.
+   - Sudden stop: a checkout change. Shopify removed Additional Scripts on the Thank you and Order status pages for remaining stores on 26 August 2026, so check there first for late August stops. Consent banners can cut conversions while clicks carry on.
+5. **Meta dedup** works on event name plus event ID; a case mismatch breaks it.
+6. **Label** each finding observed (you saw it in my data), reported (a platform says so) or inferred. "Could not find the cause" is a valid answer.
+7. **Fixes in order:** the one most likely to change bidding first.
+
+Use my numbers only. Do not suggest changes to a site I did not name.
+
+## Output format
+- **Gap table:** day, store, Google, Meta, GA4, gaps %
+- **Verdict:** normal or investigate, with the reason
+- **Likely causes** ranked, each labelled observed, reported or inferred
+- **Fixes in order:** step, where, how to confirm it worked
+- **What I could not check**
+
+## Check before you answer
+- The last 3 days were left out.
+- Each cause has a label.
+- No platform is told to report more than the store sold.
+- Fixes say how to confirm them.

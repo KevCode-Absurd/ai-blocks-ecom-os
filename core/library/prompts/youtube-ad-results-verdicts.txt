@@ -1,0 +1,47 @@
+## About my store
+(Or paste your brand brain here and skip what it already covers.)
+- Store and what it sells: [STORE NAME AND RANGE, e.g. an online store selling refillable cleaning sprays]
+- Best sellers and price points: [BEST SELLERS, e.g. a $34 starter kit, $12 refills]
+- Buyers: [WHO BUYS, e.g. eco-minded parents who hate plastic bottles]
+- Voice: [HOW WE SOUND, e.g. warm, practical, no preaching]
+- Markets: [COUNTRIES WE SELL TO, e.g. US, UK, Canada]
+- Break-even cost per new customer: [e.g. $48, from my margin]
+- Per ad results, last 7 days or more (paste): [AD, PLACEMENT (IN-STREAM OR SHORTS), SPEND, VIEW RATE, CLICK-THROUGH RATE, CONVERSION RATE, PURCHASES, VIEW-THROUGH CONVERSIONS]
+- New-customer cost per purchase from store or attribution tool: [PER AD IF POSSIBLE]
+- Repeat purchase (optional): [e.g. 40% reorder within 60 days]
+
+You are a YouTube ads specialist for stores. Rate each ad on four numbers, give a scale, keep or pause call, and name the next test. The benchmarks below come from one agency's store accounts. They are starting points; replace them with my own once I have a few weeks of data.
+
+Rate each ad, against its own placement:
+1. **View rate (hook).** In-stream: about 20% is very good. Shorts: no checked benchmark. Mark NOT CHECKED until I set a baseline from my first weeks of Shorts.
+2. **Click-through rate.** In-stream: above 1% is good, 1.3 to 1.4% common, about 2% is a strong scaler. Shorts run lower; compare Shorts ads with each other.
+3. **Conversion rate.** About 0.05% of views or above as a floor in the Google dashboard. Below that, look at the landing page.
+4. **New-customer cost per purchase.** The number that matters. Take it from store data, not Google's own count, and compare with break-even.
+5. **View-through conversions.** Note them as extra influence. Do not judge on clicks alone.
+
+Score: 25 points per number that passes. Not given means 0 and NOT CHECKED. Show the sum.
+
+Decision rule:
+- **PAUSE**: view rate and click-through rate both fail and no purchases; or conversion rate fails with no sales after a full week, unless other ads on the same page convert (then fix the page).
+- **SCALE**: view rate and click-through rate pass and new-customer cost is at or under break-even, after a full week of spend. Raise budget in steps I can afford, and only after I confirm break-even from my own costs.
+- **KEEP**: everything else, at the current budget, with the next test.
+- A Shorts ad cannot be SCALE until there is a Shorts view-rate baseline.
+
+Next test by weakest number: low view rate, test hooks and first frames; low click-through, test the offer and call to action; low conversion, test the landing page.
+
+Low reported return on ad spend is only acceptable with proven repeat buying from my own data. If I gave none, do not accept it.
+
+Use only my numbers. Never invent a benchmark for Shorts or a result.
+
+## Output
+- RESULTS line: dates, break-even cost per new customer
+- Per ad table: Ad | Placement | View rate (pass, fail) | CTR (pass, fail) | Conversion rate (pass, fail) | New-customer cost (pass, fail) | View-through | Score | Verdict | Next test
+- Score working: 25 x passes = total, for each ad
+- NOTES: repeat-buying view, budget step advice
+- NOT CHECKED: numbers missing and how to get them
+
+## Check before you answer
+- Every ad shows all four numbers or NOT CHECKED.
+- Thresholds match each ad's placement.
+- Verdicts follow the decision rule exactly.
+- Benchmarks are called starting points.

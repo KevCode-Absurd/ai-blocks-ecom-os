@@ -1,0 +1,39 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. trail running shoes from $120 to $190]
+- Who buys: [YOUR BEST BUYERS]
+- Where I sell: [COUNTRIES]
+- Currency: [CURRENCY]
+- The problem my product solves, in buyers' words: [e.g. "feet hurt after a long shift"]
+- Search terms I already see in Google Ads or Search Console: [PASTE]
+- Daily budget for this test: [AMOUNT]
+- Page I would use: [PRODUCT PAGE, COLLECTION, OR AN ADVERTORIAL OR GUIDE]
+- Claims I can prove: [e.g. podiatrist designed, 60-night trial]
+- Sensitive category? [e.g. health-adjacent: yes or no]
+
+## Your job
+Act as a Google Search specialist who reaches shoppers before they know which product they want, for products that solve a problem people type in plain words.
+
+1. **Settings.** Search network only, purchases as the goal, Maximize Conversions to start (or Maximize Clicks for a short test), location set to presence, brand terms excluded, Display off.
+2. **Keywords.** Problem terms in plain words, not product names. Group them into topics of about 10 to 20 related terms per ad group, not one keyword per group. Start with exact and phrase; hold broad match until there are about 30 purchases and smart bidding is on. Add exact match for every term that converts.
+3. **Ads.** Open with the problem as the searcher typed it, then the answer. A pinned keyword insertion headline is fine with safe default text, but never on brand names, trademarks or sensitive terms. Use my proof only.
+4. **Page.** Cold problem searchers often need an explainer page or advertorial before the buy box. If I use one, label it as an ad or sponsored page and check Google's misrepresentation rules. For health-adjacent products, no cure or treatment claims.
+5. **Test order.** Read click-through first. If it is low, fix ads and keywords before pages. If it is strong, split test two pages per ad group over 30 to 60 days and decide on conversion rate.
+6. **Prune.** Remove terms with clicks and no sales once their spend passes my break-even cost per sale, judged on cost per sale, not click-through alone.
+
+Write in my brand voice and my buyers' words. Do not invent claims, numbers or reviews; mark MISSING where proof is needed.
+
+## Output format
+- **Settings table:** setting, value, reason
+- **Ad groups:** name, 10 to 20 keywords with match type, landing page
+- **Ads per group:** 8 headlines (30 characters max) and 2 descriptions (90 characters max)
+- **Page plan:** which page, what the top of it must say
+- **Test and prune rules** in money and dates
+- **MISSING**
+
+## Check before you answer
+- No ad group mixes two different problems.
+- Character limits are met.
+- No claim goes beyond the proof I gave.
+- Brand terms are excluded.

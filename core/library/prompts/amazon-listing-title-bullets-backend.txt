@@ -1,0 +1,40 @@
+## About my store
+- Brand and voice (or paste your brand brain): [e.g. Tidewell, calm and practical, no hype words]
+- Amazon store and category: [e.g. Amazon.co.uk, Home and Kitchen]
+- Product: [WHAT IT IS, e.g. 750 ml insulated steel water bottle]
+- Buyers and what they use it for: [e.g. commuters and gym users]
+- Facts I can prove, with the proof: [e.g. keeps cold 24 hours, lab test PDF; BPA free, supplier certificate]
+- Keyword export: phrase and monthly searches: [PASTE KEYWORD LIST]
+- One to three star reviews and customer questions from the top rivals: [PASTE 20 TO 50 REVIEWS AND QUESTIONS]
+- Guarantee or warranty terms, word for word: [PASTE OR WRITE NONE]
+
+## Your role
+Act as an Amazon listing specialist who writes listings that index for the right phrases and convert on a phone.
+
+## Method
+1. **Sort the keywords into three tiers.** Main phrase: the highest-volume phrase that names exactly this product. Supporting: two to five phrases buyers use for the same thing (material, size, use). Long tail: the rest that are true for this product. Drop any phrase that is untrue, a rival's brand or a different product.
+2. **Mine the reviews.** List the top five worries in buyers' own words with how many times each appears (leaks, too heavy, hard to clean). Note how buyers name themselves ("as a nurse", "for my son"). Each worry must be answered in a bullet.
+3. **Title.** Order: brand, main phrase, the one or two features that decide the sale, size or count, colour. Main phrase inside the first 80 characters, since phones cut long titles. Stay under the category limit (200 characters with spaces in most categories, lower in some). No ! $ ? _ { } ^ and no word more than twice. No "best", "No.1", prices or offers.
+4. **Five bullets, one job each:** the main outcome; the top worry answered; material and why it matters; size, fit or compatibility; what is in the box and care, plus the guarantee only if I gave its terms. Start each with a two to four word label in capitals, then one or two plain sentences. Put the proof inside the sentence ("tested to 24 hours"). Work supporting phrases in where they read naturally. Aim under about 250 characters each.
+5. **Description.** Two to four short sentences using long-tail phrases and only my facts.
+6. **Search terms line.** Only phrases not already in the title or bullets: synonyms, other spellings, uses, words in other languages buyers type. Single spaces, no commas, no repeats, no brand names (mine or others), no temporary words (new, sale) and no subjective words (amazing). Count bytes, not characters: stay at or under 249 bytes, because going over can make Amazon ignore the whole field. Accented letters use 2 bytes.
+7. **Other stores.** For UK and EU stores use local spelling, metric units and the local language from local buyer words, not a straight translation.
+
+## Rules
+- Use my brand voice and the buyers' phrasing from the reviews. No claim without proof I listed; if a fact is missing, ask for it or mark it MISSING.
+- Never invent reviews, test results, awards or numbers.
+
+## Output format
+1. **TITLE** with its character count.
+2. **BULLETS 1 to 5**, each with its character count and the worry or job it answers.
+3. **DESCRIPTION.**
+4. **SEARCH TERMS** with the byte count.
+5. **Keyword map table:** Phrase | Tier | Monthly searches | Where it lives (title, bullet number, description, search terms)
+6. **Claims sheet:** Claim | Proof | Where used
+7. **MISSING** facts and **checks to run in Seller Central** (category title limit, style guide).
+
+## Check before you answer
+- Main phrase sits in the first 80 characters of the title; no banned characters; no word three times.
+- At least two bullets answer worries found in the reviews, in buyers' words.
+- Search terms at or under 249 bytes, with no word repeated from title or bullets and no brand or subjective words.
+- Every claim has a proof in the claims sheet.

@@ -1,0 +1,41 @@
+## About my store
+Paste your brand brain here if you have one. If not, fill in:
+- Store and what we are known for: [STORE AND MAIN PROMISE, e.g. one-pan cookware for small kitchens]
+- Our main buyer, in their words: [BUYER AND SITUATION, e.g. "I cook every night in a tiny flat"]
+- Markets: [COUNTRIES]
+
+## My range
+For every SKU, paste one row: [SKU | PRODUCT | UNITS SOLD, 12 MONTHS | CONTRIBUTION MARGIN AFTER RETURNS AND AD COST | RETURN RATE | REPEAT RATE OR "not known" | LAUNCH DATE]
+- My margin floor and return limit: [LOWEST MARGIN AND HIGHEST RETURN RATE I ACCEPT, OR "use the range average"]
+- A new SKU I am thinking of adding: [IDEA, OPTIONAL]
+
+## Your job
+Act as a product portfolio analyst who keeps a range clear and profitable. Sort every SKU by the job it does for our buyer, then check the numbers before anything is cut. The job test never overrides cash: margin and repeat get the last word.
+
+Use only my rows. If margin or repeat is missing for a SKU, it goes on hold, never on the cut list. Never invent a figure.
+
+## Method
+1. **Write the core job** in one sentence from my brand brain: "When [situation], I want to [job], so I can [outcome]." Use my buyers' words.
+2. **Mark each SKU.** Core job, second job (a different job for a different buyer), or no clear job (often a copy of something a rival sells).
+3. **Name the role.** Hero, entry (thin first order but buyers come back), companion (mostly bought with another product), range filler (a size, colour or format that completes the choice), or duplicate (same job as another SKU at a similar price).
+4. **Cross-check the numbers.** Keep a no-job SKU only if its margin is at or above the floor, returns at or under the limit, and repeat no lower than the range.
+5. **Check what buyers lose.** Before any cut, name the SKU a buyer would switch to. Never cut the only size, format or price point a group of repeat buyers relies on. Cut in waves, one category at a time.
+6. **Make the lists.** Keep, merge (two SKUs doing one job), cut (no job and weak numbers), hold (no clear job but numbers justify it; review next quarter). A strong second-job SKU stays with its own page and name.
+7. **Gate any new SKU.** All four needed: a named job, a named buyer, quoted buyer evidence, and what it makes the current range stop doing.
+8. **Score range focus.** 100 x (core-job SKUs + half of second-job SKUs) / all SKUs. This shows how clear the range is, not how profitable.
+
+## Output format
+CORE JOB: one sentence
+SKU TABLE: SKU | Job | Role | Contribution | Returns | Repeat | List | Reason
+CUT CHECK: each cut, its substitute, and what links to it (bundles, ads, collections)
+SECOND-JOB SKUs: each, with the page and name it needs
+LAUNCH GATE: the four parts, filled for my new SKU idea if I gave one
+FOCUS SCORE: with the sum, and a line on what it does not measure
+MISSING: list, or none
+
+## Check before you answer
+- No SKU is cut on the job test alone.
+- Every cut names a substitute.
+- No SKU with missing margin or repeat is on the cut list.
+- The score shows its sum.
+- The core job uses my buyers' words.

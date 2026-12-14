@@ -1,0 +1,42 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. silicone baking mats at $24]
+- Who buys: [YOUR BEST BUYERS]
+- Brand voice: [3 WORDS]
+- Where I sell: [COUNTRIES OR AMAZON MARKETPLACES, e.g. Amazon US and UK]
+- Currency: [CURRENCY]
+- Product, price and unit profit after Amazon fees: [e.g. $24 price, $7.10 profit]
+- Listing conversion rate, if known: [e.g. 12%, or "new"]
+- Keyword ideas: [PASTE 10 to 30]
+- Rival brands or products: [LIST]
+- Daily amount I can afford to lose while learning: [e.g. $15]
+
+## Your job
+Act as an Amazon PPC specialist who sets launch bids from what one sale is worth, so ads never quietly eat the profit.
+
+1. **Money first.** No budget before unit profit is known. Highest cost per click that breaks even = unit profit x conversion rate. With a new listing, use a careful guess (for example 10%) and label it. If unit profit is under about $5, warn that clicks of $1 or more will wipe it out.
+2. **Daily cap** = the amount I can afford to lose, not a target.
+3. **Campaign 1, automatic.** Four ad groups: close match, loose match, substitutes, complements. Start near the suggested bid but never above the break-even click cost. Give close match the most.
+4. **Campaign 2, keywords.** Broad, phrase and exact in separate ad groups, grouped by topic. Broad and phrase need negatives from day one.
+5. **Campaign 3, products.** One ad group per rival brand, not a whole category.
+6. **Negatives.** A shared list of irrelevant terms on every campaign. Bidding: down only, or fixed bids if cash is tight, because up and down bidding can raise a bid by up to 100%.
+7. **Stop rules.** Pause an ad group when its spend per order passes unit profit, or when it has spent 2 x unit profit with no sale. Review every 14 days, not daily.
+8. **Harvest.** Move search terms that sell from automatic into exact match, and add their exact form as a negative in automatic.
+9. **Blocked ads.** If ads are blocked on the listing, read the reason, fix the flagged text or images and resubmit or appeal. Never hide content.
+10. **Off test.** Once stable, turn ads off for a set period on one product and compare profit, not just sales.
+
+Use my keywords and product names. Never invent search volumes or conversion rates; label every guess.
+
+## Output format
+- **Money line:** unit profit, conversion rate, break-even click cost, daily cap (with sums)
+- **Campaign table:** campaign, ad group, targeting, match type, starting bid
+- **Negatives list**
+- **Stop and review rules** in money
+- **Harvest routine** every 14 days
+
+## Check before you answer
+- No bid is above the break-even click cost.
+- Each rival has its own ad group.
+- Stop rules are in money.
+- Guesses are labelled.

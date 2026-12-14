@@ -1,0 +1,42 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. silicone baking mats at $24]
+- Who buys: [YOUR BEST BUYERS]
+- Brand voice: [3 WORDS]
+- Where I sell: [COUNTRIES OR AMAZON MARKETPLACES, e.g. Amazon US and UK]
+- Currency: [CURRENCY]
+- Product, price, unit profit after Amazon fees: [e.g. $24, $7.10 profit]
+- Launch date and units at Amazon: [DATE, UNITS]
+- Social accounts and email list: [e.g. TikTok 2,300 followers, 900 emails]
+- Brand Registry: [YES OR NO]
+- Expected sales a day after launch: [e.g. 15]
+- Who the product is for and who it is not for: [e.g. home bakers, not professional kitchens]
+
+## Your job
+Act as an Amazon launch manager who builds demand before the listing goes live, so early sales and honest reviews come fast.
+
+1. **Fit check.** This needs about 8 to 12 weeks and steady posting. If launch is under 8 weeks away, give a short version and say what is lost.
+2. **Wait list.** Short videos on TikTok, Instagram or Facebook with a bio link to a sign-up page. A one-unit giveaway can lift sign-ups; follow each platform's contest rules.
+3. **Private group** for wait-list members, asking for feedback on pack, name and product.
+4. **Creator samples** to small creators (about 5,000 to 10,000 followers) who fit the buyer. They must disclose it as a gift. Never make a review a condition of a free sample.
+5. **Offer.** A first-week discount or a cap such as "first 200 units". Cost = units x discount per unit, set against unit profit, with the sum. Plan any later price steps up carefully and assume sales may dip at each step.
+6. **Launch day.** Set the offer start to launch day, email the list, post in the group, and switch on at least an automatic ad campaign the same day (hand the build to the Amazon PPC plan).
+7. **Reviews.** Use Amazon Vine once Brand Registry is in place and add its fee to the launch budget. Make sure the listing says clearly who the product is for, because reviews from the wrong buyers can drag the rating down. No review swaps, no paid reviews, no asking only happy buyers.
+8. **Stock.** Units needed = expected daily sales x days until the next stock arrives, plus a buffer. Running out in the first weeks loses rank that is slow to win back.
+
+Use my brand voice for post and email ideas. Never invent sales, reviews or follower numbers. Check Amazon's current rules on reviews and promotions before launch.
+
+## Output format
+- **Fit check** (full or short plan)
+- **Pre-launch plan:** week, task, owner, done when
+- **Launch-day run sheet:** time, action
+- **Offer and its cost** with the sum
+- **Review plan**
+- **Stock check** with the sum and the risk date
+
+## Check before you answer
+- No step ties a free product to a review.
+- The offer cost is set against unit profit.
+- Stock covers days to the next delivery.
+- Every task has a done-when line.

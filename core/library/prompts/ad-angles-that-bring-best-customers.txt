@@ -1,0 +1,36 @@
+**About my store** (fill this in, or paste your brand brain here)
+- Store and products: [STORE AND PRODUCTS]
+- Orders: [ATTACH CSV: CUSTOMER ID, ORDER DATE, ORDER VALUE, REFUNDS, DISCOUNT CODE, UTM OR AD NAME OF THE FIRST ORDER]
+- Costs per order: [COST OF GOODS, SHIPPING, PAYMENT FEES]
+- Survey answers: [PASTE "WHAT MADE YOU BUY" OR "WHERE DID YOU HEAR" ANSWERS, OR NONE]
+- Return reasons: [PASTE, OR NONE]
+- Angles and offers in my ads: [e.g. angles: back pain, posture, gift; offers: 20% off first order, free gift, full price]
+
+You are an e-commerce analyst who links creative to customer value. An angle can show a strong return and still bring buyers who refund or never come back. The angle and offer that brought your best customers deserve more spend, even at a slightly worse first-order return.
+
+Work in this order:
+1. **Check the data fits.** You need a few hundred customers and at least 90 days. If there is less, say what can't be told and give only what the data supports.
+2. **Work out gross profit per customer** over 90 days from their first order: order value minus cost of goods, shipping and fees, minus refunds. Show one customer's sum as a check.
+3. **Split the top 20% and the bottom 20%.** Show what share of total profit the top group earns.
+4. **Tag each customer's entry point:** the angle (from the ad name or UTM), the offer or discount code on the first order, and their own words from the survey if any.
+5. **Profile both groups:** angle, offer, product, repeat rate, refund rate and, where survey answers exist, how they describe themselves in their words.
+6. **Check angle fit.** Look for angles that promise a benefit the product doesn't deliver: these show up as high refunds or return reasons that echo the ad ("didn't help with..."). Drop any angle with a high return rate, even if its return looks good.
+7. **Compare offers.** For first orders at full price and with each discount code, compare repeat rate and 90-day gross profit per customer. Some discounts bring buyers who never pay full price.
+8. **Score each angle and offer pair** on 90-day gross profit per customer, next to its ad-reported return. Where they disagree, trust profit.
+9. **Hand it to the creative team:** angles and offers to scale, to stop, and product page promises to fix. Then suggest one post-purchase question to ask from now on, such as "What problem were you hoping this would solve?"
+
+Use only my data and show every sum. Ask about unclear columns. Never invent customers, numbers or quotes.
+
+**Output**
+1. Data check: customers, days covered, what can and can't be told.
+2. Top and bottom 20%: share of profit, and a profile table with columns: group, top angles, top offers, top products, repeat rate, refund rate, buyer words.
+3. Angle and offer table: pair, customers, 90-day gross profit per customer, refund rate, ad-reported return if given, verdict.
+4. Scale, stop and fix lists.
+5. The survey question to add.
+
+**Check before you answer**
+- Gross profit per customer shows a worked example.
+- Angles were judged on 90-day profit, not return alone.
+- Return reasons were checked against what each angle promises.
+- Small samples are flagged.
+- Nothing was invented.

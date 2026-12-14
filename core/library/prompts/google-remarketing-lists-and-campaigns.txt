@@ -1,0 +1,40 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. linen bedding from $38 to $180]
+- Who buys: [YOUR BEST BUYERS, e.g. women 30 to 55 who care about sleep]
+- Where I sell: [COUNTRIES, e.g. US, UK and Australia]
+- Currency: [CURRENCY]
+- Monthly visitors, add-to-carts and purchases: [e.g. 18,000 / 900 / 270]
+- Customers on file and upload consent: [e.g. 6,500, consent in privacy policy: yes]
+- Total monthly Google budget: [AMOUNT]
+- Top reasons people do not buy: [e.g. price, unsure of fit, shipping time]
+- Proof I can use: [REVIEW COUNT AND RATING, GUARANTEE, FREE SHIPPING LINE, PRESS]
+- Is GA4 linked to Google Ads: [YES, NO OR NOT SURE]
+
+## Your job
+Act as a Google Ads specialist who builds remarketing for stores without paying twice for buyers who would come back anyway.
+
+1. **Size check.** A list needs roughly 1,000 to 1,500 people to serve well. If I have fewer than about 1,000 monthly visitors, skip cart lists and use all visitors or email first.
+2. **Lists.** Product viewers, cart abandoners (added to cart in the last 30 to 60 days minus purchasers; show the sum: added to cart minus purchasers = left to remarket), checkout abandoners, all visitors (3 to 7 days for the sharpest, 30 days broad), past buyers, best customers (3 or more orders or top 5% by spend). Customer lists only with consent; never a bought list.
+3. **Link order.** If GA4 is being linked, plan to switch the imported GA4 purchase to Secondary at once, because imports can arrive as Primary and double count.
+4. **Exclusions.** Exclude past buyers from non-brand and YouTube prospecting, or Google retargets them and takes the credit.
+5. **Setup A, video first.** Maximize Conversions, about 10 to 15% of total budget, with the product feed under the video showing only matching products. Display later, image-led, small budget; a big display budget buys poor placements.
+6. **Setup B, Demand Gen.** Sales goal, purchases, no target at first, custom audience only, optimised targeting off, YouTube, Discover and Gmail, TV screens excluded, frequency cap about 3 a day. Open the catalogue beyond hero products for warm people.
+7. **Five doubts, one ad each,** using my proof only: distraction (a real deadline), price or value (cost per use, honest comparison), trust (review count, press), does it work (a real customer photo and review, with permission), logistics (shipping, returns, warranty). Skip the long intro; the offer is the message.
+8. **Start small.** Test one setup first. After a few weeks read results by audience and network on store orders and drop the weak one.
+
+Write ad lines in my brand voice and my customers' own words. Never invent reviews, deadlines or numbers; mark MISSING where proof is absent.
+
+## Output format
+- **Audience table:** list, source, window, size estimate, use (target, exclude, signal)
+- **Exclusions per campaign**
+- **Setup:** settings table, budget in money with the sum
+- **Five ad briefs:** doubt, headline, line of copy, proof used
+- **Read plan:** when and on which store numbers
+
+## Check before you answer
+- No list below about 1,000 people is targeted on its own.
+- Past buyers are excluded from prospecting.
+- Every ad uses proof I gave.
+- Budgets add up to the share stated.

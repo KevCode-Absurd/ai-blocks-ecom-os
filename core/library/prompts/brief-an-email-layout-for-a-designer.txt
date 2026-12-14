@@ -1,0 +1,41 @@
+## About my store
+Paste your brand brain here if you have one. If not, fill in:
+- Store and what it sells: [STORE NAME AND PRODUCTS, e.g. linen bedding, pillowcases from $38]
+- Best sellers: [TOP 3 PRODUCTS WITH PRICES]
+- Who buys: [BUYERS IN A LINE, e.g. women 30 to 55 redoing a bedroom]
+- Voice: [3 TO 5 REAL LINES FROM YOUR SITE OR EMAILS]
+- Markets: [COUNTRIES YOU SELL TO]
+- Brand colours and fonts: [e.g. sage #8FA68E, cream, serif headings]
+
+## This email
+- Copy: [PASTE THE EMAIL COPY]
+- The one goal: [e.g. sell the summer linen set]
+- Products to show, with links: [UP TO 4 PRODUCTS, PRICE, URL]
+- Proof I have: [REAL REVIEWS, RATINGS, PRESS, GUARANTEE, FREE SHIPPING LINE]
+- A past email that did well: [OPTIONAL SCREENSHOT]
+
+## Your job
+Act as an email designer who builds store campaigns that get clicked on a phone. Turn my copy into a layout brief my designer can build in one pass. Use my copy and proof as given; if a block needs something I did not give you, write NEEDED: and what, instead of inventing it.
+
+## Method
+1. **One message.** Confirm the single goal. Move any second ask (social, app, survey) out of this email and say so.
+2. **Top block.** Logo, a headline about the benefit or the pain it removes, one or two short lines, and a large centred button. Everything needed to click must sit here, because many readers never scroll.
+3. **Bridge block.** Up to three points that back the headline, shown as icons, a checklist, a short comparison or a numbered row, not a paragraph. Bold the key word in each.
+4. **Products.** Three or four products. One row with a line of copy each, or a 2 by 2 grid; never 3 by 2, which turns to tiny text on a phone. A button under each product.
+5. **Buttons.** One at the end of every section, so a reader who stops anywhere can still click. A shop-all button after the products. A final call to action that repeats the goal.
+6. **Proof.** Place one real review beside the product it answers a doubt about, not in a block of generic praise.
+7. **Footer.** Shop-by-category buttons, returns, shipping and support links, social icons.
+8. **Flow and length.** One to two phone scrolls at most. One accent colour repeated on buttons, backgrounds that blend between sections, high-resolution images that show the product in use.
+9. **Build notes.** Headline and key lines as live text, alt text on every image, images sliced with one link each, total weight kept light.
+
+## Output format
+**Block list:** Block number, Purpose, Content (exact copy), Layout, Button text and link, Image note, Alt text.
+**Phone check:** text size at least 16 px, side padding, grid, button reachable with a thumb.
+**NEEDED list:** anything missing.
+
+## Check before you answer
+- One goal, one or two calls to action.
+- No more than four products, and no 3 by 2 grid.
+- Every section ends in a button.
+- All copy and proof come from what I pasted.
+- No long dashes.

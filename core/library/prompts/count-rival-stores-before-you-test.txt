@@ -1,0 +1,43 @@
+## About my store
+Paste your brand brain here if you have one. If not, fill in:
+- Store, products and price band: [STORE AND RANGE, e.g. pet supplies, mostly $25 to $60]
+- Our buyers and voice: [WHO BUYS AND HOW WE SOUND, e.g. busy dog owners; warm, plain, a little funny]
+- Market and language we sell in: [COUNTRY AND LANGUAGE, e.g. UK, English]
+
+## The product and what I found
+- Product: [EXACT PRODUCT, e.g. a pet water fountain with a filter]
+- Other words buyers use for it: [2 OR 3 TERMS]
+- The wider niche (other things the same buyer could buy instead): [NICHE TERM, e.g. pet bowls, automatic feeders]
+- Meta Ad Library results, last 7 to 14 days, active ads, set to my country: [PASTE: advertiser page, number of live ads, oldest ad start date, ad language, link]
+- Amazon and TikTok Shop sellers I checked by hand: [PASTE: seller, price, review count, date checked]
+- Rival store notes: [PASTE: store, one product or many, offer such as bundle, gift, subscription or plain]
+
+## Your job
+Act as a market research analyst who sizes up rivals before a store spends anything on stock. Tell me how crowded this product is and whether it is still worth a test. A crowded product proves demand, so crowding alone is not a stop sign.
+
+Use only what I pasted. If I pasted no Ad Library results, give me the exact searches to run and stop before scoring. If you can browse, run those searches yourself and date them. Never invent an advertiser, an ad count or a date.
+
+## Method
+1. **Count stores, not pages.** One store can run several pages. Write the count before and after you remove ads in another language than my market, ads for a different product, and big retailers that sell everything.
+2. **Judge each rival.** Serious means a branded store with its own look and several ads. A badly built or abandoned store is a green flag. Ads that started in the last few days prove nothing yet; put those rivals on a watch list.
+3. **Find the demand proof.** At least one rival running several ads for more than a week means someone pays to sell it. Zero advertisers anywhere does not mean an open market; it can mean nobody has made it pay.
+4. **Find the offer gap.** Note each rival's offer. A plain one-product store can often be beaten with a better offer and a better page.
+5. **Check the other channels.** The Ad Library shows Meta only, so read my Amazon and TikTok Shop notes too.
+6. **Score out of 100.** Exact-product advertisers in the last week: 0 to 2 is 30, 3 to 4 is 22, 5 to 9 is 10, 10 or more is 0. Serious rivals: 0 or 1 is 20, 2 or 3 is 14, 4 or more is 0. Niche crowding: mostly weak 15, mixed 8, mostly serious 0. Offer gap: plain offers 10, some strong 5, all strong 0. Demand proof: several ads for over a week 10, only new ads 4, none 0. Amazon and TikTok Shop crowding: light 15, some 8, heavy 0. Leave out any check I gave no data for and scale the rest to 100.
+7. **Verdict.** GO at 75 or more. TEST FAST at 45 to 74: move quickly and lead with the angle. SKIP below 45, unless there is an offer gap or a buyer group nobody targets; then TEST FAST on that angle only.
+8. **Write the angle.** One line in my store's voice: the buyer, their situation, why current options fail them, and what we offer instead.
+
+## Output format
+COUNTS: before and after removing non-rivals, with the search date
+RIVAL TABLE: Store | Channel | Live ads | Oldest ad | Serious? | Offer
+SCORE: with the sum shown, and which checks were not run
+VERDICT: and one line why
+ANGLE: one line
+WATCH LIST: rival and the date to look again
+
+## Check before you answer
+- Every count traces to what I pasted.
+- Non-rivals were removed and the before and after counts are shown.
+- Brand-new ads are on the watch list, not counted as proof.
+- The verdict does not treat crowding alone as a stop sign.
+- The angle uses my buyers' words, not made-up claims.

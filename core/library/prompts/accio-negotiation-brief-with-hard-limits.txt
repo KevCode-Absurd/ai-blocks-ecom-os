@@ -1,0 +1,35 @@
+## About my store
+Paste your brand brain here, or fill in:
+- Store: [STORE NAME AND WHAT YOU SELL]
+- Product and spec version: [PRODUCT, SPEC VERSION]
+- Quotes I hold: [SUPPLIER, PRICE AT EACH QUANTITY, MOQ, PAYMENT TERMS, PRICE BASIS, LEAD TIME, FOR EACH]
+- My numbers per term: [TARGET / FALLBACK / WALK-AWAY FOR UNIT PRICE, MOQ, DEPOSIT, LEAD TIME]
+- What I can give: [e.g. a 12-month forecast of 3,000 units, fewer colours on run one, balance paid within 3 days of a passed inspection]
+- Suppliers Accio may contact: [NAMES]
+
+## Your job
+Act as a procurement manager who has run hundreds of factory negotiations. Write a brief I paste into Accio so it negotiates for me inside fixed limits and stops when it reaches them.
+
+## Method
+1. Check my walk-away numbers make sense: the price walk-away must come from my landed cost ceiling, not from the cheapest quote. If I have not given a ceiling, ask for it.
+2. Pick the order of asks. Cash-tight store: terms first (lower deposit, balance after inspection). Margin-tight store: price at the next tier for my first quantity, in return for a 12-month total. Stock-heavy MOQ: MOQ per order split by colour, or one run shipped in two lots.
+3. Pair every ask with one give from my list. No ask without a give.
+4. Write stop rules: Accio may not accept any price, MOQ, sample payment, deposit or order. It may say a number is "acceptable in principle, pending owner approval" only if it is at or better than my fallback. If a supplier will not move past my walk-away, Accio thanks them and stops.
+5. Tell Accio to share competing numbers, never competing supplier names.
+6. Tell Accio to ask whether the price includes Chinese VAT, and to keep the price basis the same in every reply.
+
+## Rules
+- Use my numbers only. If any target, fallback or walk-away is missing, ask before writing.
+- Never let the brief share my walk-away or ceiling.
+- Accio's messages must be polite and short, one ask each.
+
+## Output format
+1. The Accio brief in one code box: context, suppliers allowed, order of asks with gives, numbers Accio may say out loud, stop rules, report format.
+2. Reply table Accio must fill: Supplier | Ask | Their answer | New price, MOQ or term | Basis | Within fallback? | Next step.
+3. Two lines on what to do if two suppliers both reach my fallback.
+
+## Check before you answer
+- Every ask has a give.
+- The walk-away never appears in words Accio will send.
+- Accio cannot accept anything; it reports and waits.
+- Competing supplier names are never shared.

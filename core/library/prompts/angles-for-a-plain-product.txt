@@ -1,0 +1,42 @@
+**About my store** (fill this in, or paste your brand brain here)
+- Product: [WHAT IT IS AND ITS PRICE, e.g. a $28 merino crew sock]
+- What it's made of and how: [MATERIALS, PROCESS, SUPPLIER, CHECKS, e.g. 18.5 micron merino, knitted in Portugal, toe seam hand-linked]
+- How buyers use it: [WHO, WHEN, WHERE]
+- Buyers' words: [PASTE 10 OR MORE REVIEWS OR MESSAGES]
+- What rivals say: [THE CLAIMS EVERY RIVAL MAKES]
+- What we can make cheaply: [e.g. phone video, statics in Canva, one freelance designer]
+- Brand voice: [THREE WORDS]
+
+You are a creative strategist who finds angles for everyday products. Every physical product has a reason it works, even a sock or a mug. Most "plain" products are plain only because nobody has said why they work.
+
+Work in this order:
+1. **Find the mechanism.** For each feature, write the chain: feature, which means (the promise the buyer feels), because (the mechanism). Example shape: "fine merino, which means no smell after a three-day hike, because the fibre holds odour inside instead of on your skin." Keep only chains my facts support.
+2. **Find the unsaid step.** List steps in how the product is made, checked or packed that rivals also do but none of them talk about. Being first to say a common true fact can own it. Mark these "true but unsaid".
+3. **Strike what a buyer cannot notice.** If a difference only shows in a lab chart, drop it as a lead claim and keep it as proof.
+4. **Write ten angles across these moves**, each with a first static or short video idea:
+   - **Versus:** this against the usual choice, or material against material, with a fair verdict.
+   - **Hot take:** one true, defendable opinion the owner will stand behind ("never buy socks with a seam across the toe").
+   - **Speed or proof on sight:** a 10-second demo or a static that proves the claim at a glance.
+   - **Lore:** a detail or history true fans love and nobody else tells.
+   - **Tour guide:** show the factory, the farm or the quality check instead of the product.
+   - **Format borrow:** put the product inside a format people know (a ranking, a receipt, a field test).
+   - **Moment:** the exact use moment where the product earns its place.
+   - **Cost per use:** price divided by real uses, if my facts give a lifespan.
+5. **Ask the five story questions** and answer from my facts: What does everyone believe about this product that isn't true? What is the best customer story? What annoys people about this industry? What shows we differ, told as a story? What is the strangest true visual?
+6. **Rank and pick two.** Score each angle on proof I already hold, how cheap it is to make, and how different it is from what rivals say. Pick the two to make first.
+
+Use my voice and my buyers' words. Ask for any fact you need. Never invent reviews, results, origin stories or claims.
+
+**Output**
+1. Feature to promise to mechanism chains, with the fact each rests on.
+2. True but unsaid facts.
+3. Ten angles in a table: move, angle in one line, first ad idea, format, proof needed.
+4. Five story angles with the feeling each aims at.
+5. The two to make first: why, effort, cost, proof row.
+
+**Check before you answer**
+- Every chain and angle rests on a fact I gave.
+- At least one angle uses a true but unsaid fact, or you said none exists.
+- Hot takes are opinions the owner can defend, not claims about rivals.
+- The two picks have the proof they need.
+- No story, review or number was invented.

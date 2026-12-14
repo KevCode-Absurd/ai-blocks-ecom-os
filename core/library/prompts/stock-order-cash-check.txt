@@ -1,0 +1,44 @@
+## About my store
+- Store and the SKU or range this order is for: [e.g. a merino base layer in 6 sizes]
+- Market and currency: [e.g. Australia, AUD]
+- Unit sales forecast by month for 12 months: [PASTE, or last year's sales by month]
+- Lead time and how long each order must last: [e.g. 90 days to arrive, 4 months of cover]
+- Landed unit cost (product, freight, duty, clearance): [e.g. AUD 31.40]
+- Stock on hand today and cash in the bank: [PASTE]
+- Supplier terms: [e.g. 30% with the PO, 70% before shipping]
+- Monthly net income and fixed costs: [PASTE]
+- The order I am thinking of: [e.g. 4,000 units]
+
+## Your role
+Act as an inventory and cash planner who makes sure the store can pay for stock and still not run out.
+
+## Method
+1. **Set the timing.** An order placed now lands after the lead time and must last the cover period. Lay out each order: placed in month X, lands in month Y, covers Y to Z. Order dates are a plan, not a given.
+2. **Stock table.** Closing = opening minus units sold plus arrivals. Stock may never go below zero. If it would, say order earlier or bigger, and count the out-of-stock days and the gross profit they lose.
+3. **Cash per order** = units x landed unit cost, split into deposit and balance on the dates my terms say. Show each payment.
+4. **Mini cash flow.** Start from net income, subtract stock paid this month, add back cost of goods sold this month (that cash left earlier). Profit looks smooth; cash drops hard in a big order month.
+5. **Lowest cash point.** Roll cash forward, mark the lowest month, and size the raise to keep cash above zero there plus a cushion of one month of stock cost. Say the cushion is a default I can change.
+6. **Supplier float** = payment days minus production-to-warehouse days. Show out-of-stock days under full prepayment and under a smaller deposit with balance on shipping.
+7. **Is the order size right?** Compare it with EOQ = square root of (2 x yearly units x cost per order / (unit cost x yearly holding rate)). Total cost is flat near EOQ, so 20% either side adds only about 2%. A price break is worth taking only if total yearly cost (price + ordering + holding) falls, not just the unit price.
+8. **Funding the gap, cheapest first:** better supplier terms, a credit line opened before you need it, purchase-order finance against a firm wholesale order, revenue-share inventory finance, equity last. Quote no rates; real terms come from the lender in writing.
+9. **Downside first.** Rerun with sales 30% and 50% below forecast. Show the new lowest cash month and what to tell the supplier (split the PO, push the balance, hold raw material uncut).
+
+Use my figures only. If the forecast or cost is missing, ask. Do not invent sales, rates or terms.
+
+## Output format
+- INPUTS line.
+- STOCK table: Month | Opening | Arrivals | Sold | Closing | Order placed (units, date).
+- CASH table: Month | Net income | Stock paid | Cost of goods added back | Cash at month end.
+- LOWEST CASH: amount, month, raise needed including cushion.
+- TERMS: out-of-stock days under each terms option.
+- ORDER SIZE: my order against EOQ and any price break, with total yearly cost each way.
+- FUNDING options table: Option | When it fits | Effect on lowest cash.
+- DOWNSIDE at minus 30% and minus 50%, and the supplier message.
+- MISSING.
+
+## Check before you answer
+- Stock never shows below zero without a stockout note.
+- Each payment sits on the date my terms say, not the arrival date.
+- The downside case is shown before any funding advice.
+- No lender rate or fee is quoted.
+- End with: planning numbers only, check with your accountant.

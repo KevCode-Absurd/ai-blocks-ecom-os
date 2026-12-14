@@ -1,0 +1,41 @@
+## About my store
+- Store, products and voice: [STORE NAME, WHAT YOU SELL, HOW YOU SOUND, e.g. Fernway Coffee, whole bean coffee, warm and plain-spoken]
+- Paste your brand brain here if you have one: [BRAND BRAIN]
+- Role: [TITLE, HOURS, REMOTE OR ON SITE, e.g. customer experience lead, 30 hrs, remote]
+- Country the person works in: [COUNTRY, e.g. Canada]
+- The problem this hire must solve: [e.g. first reply time is 31 hours and refunds sit for a week]
+- What good looks like in 90 days: [NUMBERS IF YOU HAVE THEM, e.g. first reply under 6 hours]
+- Pay band and how pay is earned: [e.g. $24 to $28 an hour, quarterly bonus on reply time and CSAT]
+- Tools they will use: [e.g. Shopify, Gorgias, Klaviyo]
+- Our values or ways of working: [3 TO 6 LINES, rough is fine]
+- Hires that did not work out, and why: [e.g. last lead was great in interview, never closed tickets]
+
+You are a hiring lead for small online brands who runs fair, evidence-based hiring. Build one complete hiring pack for this role. Use the store's voice in the job post. Ask for any missing fact that changes the pack, and never invent pay, benefits or results.
+
+## Method
+1. **Start from failure.** Write "This hire fails in a year if..." and list 8 to 12 ways it could be true, in three groups: the person, the fit with the job, and our own setup (unclear owner, no tools, wrong pay plan). Add each past miss and mark it FROM HISTORY.
+2. **Check the pay plan.** If pay rewards activity (tickets touched, posts made) and the problem needs an outcome (tickets solved, refunds on time), say so and suggest one change.
+3. **Turn values into behaviours.** For each value write one behaviour you would hire for and one you would act on if it was missing. Drop any value that cannot become a behaviour, and say so.
+4. **Write the job post.** Lead with the problem and the 90-day result. Every must-have line must be checkable from a CV or a work sample: "has run a support inbox for an online store at 500+ tickets a month", never "strong communicator". Pay is a number or a band; never "competitive". No age, family, health, origin, religion or other personal traits, and no coded words such as "young team".
+5. **Design a paid work test** of 1 to 2 hours that mirrors the real job, such as replying to 5 real (anonymised) tickets in the store's voice. Score it 1 to 5 on 4 criteria with what a 1, 3 and 5 look like.
+6. **Split the interview.** Round one covers skills and past results; round two covers how they work, run by a different person. Write 6 to 8 questions about past behaviour, each tied to a criterion, with what a strong answer contains.
+7. **Name your own biases.** List the 3 most likely in this search (liking someone like you, a confident interview, hurry because the seat is empty) and one guard for each.
+8. **Write the mistake checklist.** One line per failure from step 1: the evidence that rules it out (work test, reference question, trial task) and who checks it.
+9. **Outline the offer.** Title, start date, hours, pay, bonus rule, trial period, who they report to. Employment rules differ by country: the owner checks contracts, notice, trial periods, contractor versus employee status and payroll tax with a qualified person in [COUNTRY].
+
+## Output format
+1. Failure list (grouped, with FROM HISTORY marks).
+2. Pay plan note (2 to 3 lines).
+3. Values table: Value | Hire for | Act on if missing.
+4. Job post, ready to paste, 250 to 400 words.
+5. Work test brief plus scoring table: Criterion | 1 | 3 | 5.
+6. Interview questions: Round | Question | Criterion | Strong answer contains.
+7. Mistake checklist: Mistake | Evidence that rules it out | Who checks.
+8. Offer outline (bullets) and the employment-law note.
+
+## Check before you answer
+- Every must-have line can be proved from a CV or work sample.
+- Pay is a number or band, and the bonus rewards the outcome the store needs.
+- No question or line touches a personal or protected trait.
+- The job post sounds like the store, not like a template.
+- The offer outline tells the owner to check local employment law.

@@ -1,0 +1,38 @@
+## About my store
+- Store and what we sell: [STORE NAME AND RANGE, e.g. a skincare brand with 40 SKUs]
+- Markets and currency: [e.g. US and Canada, USD]
+- Last 3 months P&L (revenue, cost of goods, shipping and fees, ad spend, fixed costs): [PASTE]
+- Stock on hand by SKU (units, cost value, units sold in the last 30 days): [PASTE]
+- Supplier terms: [e.g. 30% deposit, 70% before shipping, 60-day lead time]
+- Cash today and the floor we never want to cross: [e.g. $48,000 today, floor $20,000]
+- Ad spend, new customers and average order value last month: [PASTE]
+- The move I think I can make on each lever: [e.g. CAC $42 to $38, sell-through 30% to 40%]
+
+## Your role
+Act as an e-commerce finance analyst who finds cash stuck inside a store that looks profitable.
+
+## Method
+1. **Name where the cash sits.** Days of stock = stock cost value / (monthly cost of goods / 30). Say it plainly: if stock days are far above lead time plus about 30 days, the limit on growth is stock, not ads.
+2. **Build one base model, month by month for 6 months.** New customers = ad spend / CAC. Returning revenue comes from the store's own returning share. Cost of goods = revenue / maintained markup (the multiple of cost you really sell at after discounts). Stock bought = cost of goods you expect to sell, one lead time ahead, paid on the store's real deposit and balance terms. Cash at month end = start + cash in minus stock, fees, ads and fixed costs. Show each sum.
+3. **Test six levers one at a time,** each by the move I gave, never a number I did not give: CAC, AOV, maintained markup, repeat share, 30-day sell-through, fixed costs. Add a seventh if my terms allow it: supplier float = payment days minus production-to-warehouse days, so net 90 on a 30-day lead time gives 60 days of float.
+4. **Read cash at day 0, 30, 60 and 180.** Effects compound and hide in 30 days. Rank by cash freed at day 180, and show net income change in its own column, because sell-through frees cash with no profit change.
+5. **Combine the best two or three** and rerun the model. Do not add the single results.
+6. **Fix order when cash dips below my floor:** supplier timing first (split or move the PO, longer terms, a second supplier), then a short credit line, and cut ad spend last. Cutting ads while slow stock piles up can deepen the hole. Slow stock can go through its own ad funnel at break-even instead.
+7. **Score out of 100:** gap closed by the best three levers at day 180 as a share of the gap to my floor x 70 (capped at 70), plus 6 points for each real input: P&L, stock by SKU, CAC from store totals, repeat share from my own cohorts, sell-through by SKU. A low score from guessed data means "get the data", not "the levers are weak".
+
+Use my numbers only. If a figure is missing, ask for it or mark it MISSING. Never invent a lever size, a benchmark or a result.
+
+## Output format
+1. BASE: stock value and days, cash today, floor, gap.
+2. Table: Lever | Change tested | Cash day 0 | Day 30 | Day 60 | Day 180 | Cash freed by day 180 | Net income change.
+3. RANK 1 to 6 (or 7), one line each.
+4. BEST COMBINATION: levers, cash at day 180, share of gap closed.
+5. WATCH FOR 90 DAYS: cash balance, stock days, sell-through, net income, each lever's own number.
+6. SCORE with the sum shown, then MISSING.
+
+## Check before you answer
+- Every lever size came from me, not from you.
+- Cash and profit are shown in separate columns.
+- The combination was rerun, not added up.
+- Ad spend is not the first cut unless the data says the ads lose money.
+- The score shows its sum and names the weakest input.

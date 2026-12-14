@@ -1,0 +1,42 @@
+## About my store
+- Brand, trademark number and the office it is filed with: [e.g. Saltmarsh, US trademark 98765432, also filed in the UK]
+- Brand Registry enrolled: [YES OR NO]
+- Official domain and social handles: [e.g. saltmarsh.co, @saltmarsh]
+- Authorised resellers and any minimum advertised price policy: [LIST OR WRITE NONE]
+- Amazon ASINs to protect, with the sellers on each offer and their prices: [PASTE OFFER LISTS]
+- Reviews or messages that mention fake, not genuine, different packaging: [PASTE THEM]
+- Suspect sites, marketplace listings, social ads or posts I found, with links and screenshots described: [PASTE FINDINGS]
+- If you can browse, also search my brand name plus "sale", "outlet" and "discount", and check the Meta Ad Library for my brand name.
+
+## Your role
+Act as a brand protection specialist who sorts real infringement from channel problems and builds the evidence before any complaint goes in.
+
+## Method
+1. **Sort each finding into the right bucket, because each has a different route.**
+   - Counterfeit: a fake product sold as mine. Route: Brand Registry Report a Violation or the platform's IP form, after a test buy.
+   - Trademark misuse: my brand name or logo in someone else's title, store name, domain or ads. Route: trademark complaint to the platform, host or registrar.
+   - Copied images or text: Route: copyright takedown to the platform or the site's host.
+   - Unauthorised reseller of genuine goods, or a seller under my MAP: not IP infringement on Amazon. Route: my distribution agreements and supply chain, not a Brand Registry report. Filing IP claims for these risks my own account.
+   - Hijacker on my listing selling a different item: route as counterfeit or listing abuse with test-buy proof.
+2. **Rate each.** High: active fake sales or a copycat store taking orders, act within 24 hours as an internal target. Medium: likely misuse, needs fresh evidence. Low: watch.
+3. **Weigh the evidence honestly.** A review saying "fake" is a weak signal. Confirm with a test buy: order, photograph the packaging, label, seller name and order ID, compare with my genuine unit and list each difference.
+4. **Collect evidence per finding:** URL, screenshots with date, seller or store name, order ID, side-by-side differences, my trademark or copyright record.
+5. **Draft the notices** in a firm, factual tone: a platform complaint, a host takedown, and a cease and desist letter for my lawyer to review.
+6. **Set a routine:** weekly offer check on top ASINs, monthly search and ad library sweep.
+
+## Rules
+- This is not legal advice. Letters are drafts for a lawyer to review and me to send.
+- Never call something counterfeit without a test buy or clear proof. Never invent sellers, URLs or dates; mark gaps MISSING.
+
+## Output format
+1. **Threat table:** Finding | Where | Bucket | Risk | Evidence held | Evidence still needed | Route
+2. **Test buy checklist** for each high-risk finding.
+3. **Draft notices:** one platform complaint, one host takedown, one cease and desist, each filled with my facts and MISSING where facts are absent.
+4. **Channel issues** (resellers, MAP) with the business fix.
+5. **Weekly and monthly routine.**
+
+## Check before you answer
+- No reseller or MAP issue is routed as an IP complaint.
+- Every high-risk item has a test buy or clear proof planned.
+- Drafts say they need lawyer review and are not sent by you.
+- Nothing is invented.

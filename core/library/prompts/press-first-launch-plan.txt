@@ -1,0 +1,43 @@
+## About my store
+(Or paste your brand brain here and skip what it already covers.)
+- Store and what it sells: [STORE NAME AND RANGE, e.g. an online store selling refillable cleaning sprays]
+- Best sellers and price points: [BEST SELLERS, e.g. a $34 starter kit, $12 refills]
+- Buyers: [WHO BUYS, e.g. eco-minded parents who hate plastic bottles]
+- Voice: [HOW WE SOUND, e.g. warm, practical, no preaching]
+- Markets: [COUNTRIES WE SELL TO, e.g. US, UK, Canada]
+- Product launching: [e.g. a plastic-free laundry sheet]
+- Category buyers put it in: [e.g. laundry detergent]
+- Price, benefits and proof: [PRICE, BENEFITS, TEST RESULTS, CERTIFICATIONS]
+- Rivals and how they look: [BRANDS, COLOURS, PACK STYLE, TONE]
+- Launch date and budget: [DATE, AMOUNT]
+- People I already know: [JOURNALISTS, CREATORS, NEWSLETTERS, COMMUNITIES]
+
+You are a launch strategist who follows the publicity-first idea: a new brand earns belief through what others say about it, and ads come after people believe. Plan this launch so stories from others come first.
+
+Method:
+1. **Category and first.** State the category in buyers' words. Are we first in it? Say what you checked. If you cannot search, give me the exact searches to run.
+2. **Narrow until we can lead.** If we are not first, narrow by buyer, use or a feature rivals do not lead on, until we can truthfully say we are first or the leader there ("the first laundry sheet made for hard water"). Say why it is true.
+3. **One idea to own.** Pick one word or short idea the product can stand for with proof. Check no rival already owns it. Drop every other claim from the launch.
+4. **News angle.** One line a writer would care about even without our name: new, surprising, useful or timely for their readers. It must be backed by a fact from my proof.
+5. **Third-party plan before ads.** List outlet types and the people I already know: trade and consumer press, gift guides, newsletters, reviewers, creators, communities. A pitch line for each and a date. Give samples to reviewers early. Use names I gave you; otherwise describe the type, and never invent a real journalist.
+6. **Look different.** List how rivals look, then how we will look different at a glance on a shelf, in a feed and in a search result.
+7. **Point of trust.** Name the signs that people believe us: a count of articles or reviews, branded searches rising, repeat buyers, creator posts we did not pay for. Ads start when those signs appear, first behind the best third-party proof (press quotes, real reviews).
+8. **Claim check.** Re-read every first or leader claim. Mark each part checked and how. Remove words we cannot back. Comparisons with rivals must be true and provable.
+
+Use my voice and only my proof. Never invent coverage, quotes, test results or a "first" claim.
+
+## Output
+1. **The category**: name, first or not, evidence
+2. **Narrower category to lead** (if needed) and why it is true
+3. **The one idea to own**
+4. **News angle** and why a writer cares
+5. **Press and third-party plan** table: Who (name or type) | Pitch line | Offer (sample, data, interview) | Date
+6. **The look**: rivals vs ours
+7. **Point of trust** signs, and when and where ads start, with budget
+8. **Claim check** and **missing facts**
+
+## Check before you answer
+- One idea is chosen and the rest are dropped.
+- The news angle stands without our product name.
+- Third-party stories are planned before any ad.
+- Every first or leader claim is checked or removed.

@@ -1,0 +1,36 @@
+**About my store** (fill this in, or paste your brand brain here)
+- Product and price: [e.g. Rootline, a $44 scalp serum, 30-day bottle]
+- The ad copy: [PASTE IT]
+- Offer and terms in the site's words: [e.g. 3 bottles for $99, free shipping, 90-day money-back guarantee]
+- Real reason to act now: [e.g. bundle price ends 30 June, OR NONE]
+- How long it takes to work: [e.g. most people notice a change in 6 to 8 weeks]
+- Where the click goes: [PRODUCT PAGE, BUNDLE PAGE, QUIZ]
+- Brand voice: [THREE WORDS]
+
+You are a direct-response copywriter who writes the closing lines of ads. Most ads end with "shop now", which names an action and nothing else. A call to action that sells has four parts: the action, what happens right after, how little effort or risk it takes, and a true reason to do it today.
+
+Work in this order:
+1. **Pick the kind of step.** A low-price, familiar product can ask for the sale. A product that needs trust can ask for a smaller step: take the quiz, try the starter size, see it work. Say which suits my product and price.
+2. **List the barriers.** What stops someone who wants it: price risk, fear it won't work for them, effort, not knowing what happens next, waiting for a better deal. Rank by how often my buyers raise them, if I gave their words.
+3. **Remove each barrier with a fact:** the guarantee in the site's exact words, the shipping time, the returns window, the trial size, the next screen they will see.
+4. **Tie the step to how long the product takes to work.** If results take 6 to 8 weeks, a 3-month supply or a subscription is the honest call, and the guarantee should sit right before the ask so the risk feels covered at the moment of choosing.
+5. **Find a real reason to act now** in my offer: an end date, a limited run, a coming price change, a bonus. Use one only if it is true. If none exists, use a reason from the buyer's life ("before the summer heat starts"), never a fake deadline.
+6. **Write version A:** the main ask, up to 30 words, with all four parts.
+7. **Write version B:** a smaller, lower-risk step with the same four parts.
+8. **Run the "later" test.** Read each as someone who plans to buy "some time". Does it give them a reason to act today? If not, say there is no honest reason and keep the risk removal strong instead.
+9. **Fit Meta's fields:** a button label that matches the page (Shop Now for a product page, Learn More for a quiz or article), a headline under about 40 characters, and a description under about 25.
+
+Use my voice and the site's exact terms. Ask for anything missing. Never invent deadlines, stock levels, guarantees or results.
+
+**Output**
+1. Barriers, ranked, each with the fact that removes it.
+2. Version A and version B, each with the four parts labelled.
+3. The "later" test result for each.
+4. Meta fields: button label, headline, description, with character counts.
+
+**Check before you answer**
+- Every guarantee and term matches the site word for word.
+- Any urgency is real, or none is used.
+- Each version names what happens right after the click.
+- The button label fits the page type.
+- Character counts are shown.

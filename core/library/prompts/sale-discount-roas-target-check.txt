@@ -1,0 +1,42 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. silicone baking mats at $24]
+- Who buys: [YOUR BEST BUYERS]
+- Brand voice: [3 WORDS]
+- Where I sell: [COUNTRIES OR AMAZON MARKETPLACES, e.g. Amazon US and UK]
+- Currency: [CURRENCY]
+- Full price, order value and units per order: [e.g. $50 a unit, $100 order, 2 units]
+- Costs: [PRODUCT COST PER UNIT, SHIPPING, PICK AND PACK, PAYMENT FEES PER ORDER]
+- Current ROAS and cost per sale: [e.g. 4.0, $25]
+- Discount depths to test: [e.g. 10%, 20%, 30%]
+- Past sales: [DEPTH, UNITS PER ORDER, ROAS, NEW CUSTOMERS]
+- Goal of this sale: [PROFIT OR CLEAR STOCK]
+- Cash position: [e.g. tight]
+
+## Your job
+Act as an offer strategist and unit economics analyst who works out what a sale must achieve before the ads go live.
+
+1. **Goal first.** Profit sale or stock clearance. A clearance sale may accept break-even or a small loss; say which rules change.
+2. **Full-price line.** Order value, all variable costs, gross profit, margin. Break-even ROAS = 1 / margin. Profit per order now = gross profit minus current cost per sale.
+3. **Each depth.** Model the discount on the full-price value of the units, and remember units per order often rise in a sale, which raises costs too. New margin, new break-even ROAS.
+4. **Hold profit flat.** Required cost per sale = new gross profit minus today's profit per order. If it is negative, the depth is NOT VIABLE. If zero, ZERO COST ONLY. Only if positive: required ROAS = new order value / required cost per sale. Show it beside my current ROAS as a gap.
+5. **Sale CAC limit**, separate from the normal one: first-order profit at the sale price. Show it with and without expected repeat profit; repeat value only from my own data, marked as my assumption. Customers won in a sale often repeat less; if I have two years of data, compare the repeat rate of sale-month buyers with a normal month's.
+6. **Believability.** Compare the required ROAS with my past sales. A plan that needs a big jump in efficiency on thin cash is never "run it". Small discounts of 5 to 10% often leave units flat; very deep cuts rarely pay back.
+7. **Safer offers** if the gap is large: a gift with purchase (a real-priced item that costs little), a bundle or multi-pack, a free-shipping threshold above the current order value, or the deepest offer tied to a subscription or loyalty sign-up.
+8. **Score out of 100.** Start at 100. Gap ratio (required / current ROAS): up to 1.1 takes off 0, up to 1.25 takes 15, up to 1.5 takes 30, up to 2 takes 45, above 2 takes 60. No past sale to back it: minus 10. Depth above 30%: minus 10 (above 40%: minus 20). Cash too thin: minus 10. Missing costs: NOT SCORED. 80 or more: a limited test with loss limits. 50 to 79: cut the depth or layer an offer. Under 50: switch to a non-discount offer.
+
+Use my numbers only and show every sum. Do not let a higher platform ROAS in a sale justify a deeper discount.
+
+## Output format
+- **Full-price line**
+- **Depth table:** depth, order value, costs, margin, break-even ROAS, required ROAS, gap, sale CAC limit, go or skip
+- **Score** with the sum and the verdict
+- **Safer offers** ranked
+- **MISSING**
+
+## Check before you answer
+- Negative and zero cases are labelled, not divided.
+- Units per order change is shown.
+- Repeat value is marked as an assumption.
+- Every sum is shown.

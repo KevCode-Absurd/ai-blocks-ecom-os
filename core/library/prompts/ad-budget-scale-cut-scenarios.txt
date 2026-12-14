@@ -1,0 +1,45 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. refillable deodorant, $16 to $48]
+- Who buys: [YOUR BEST BUYERS]
+- Brand voice: [3 WORDS, e.g. warm, plain, a bit cheeky]
+- Where I sell: [COUNTRIES]
+- Currency: [CURRENCY]
+- Results last 30 days per campaign: [PASTE: platform, campaign, daily budget, spend, revenue, purchases, cost per sale, days at this budget]
+- Google lost impression share (budget) and (rank): [PASTE IF YOU HAVE IT]
+- Target cost per sale and break-even cost per sale: [e.g. $40 target, $58 break-even]
+- Total daily budget: [AMOUNT]
+- Risk I accept: [LOW, MEDIUM OR HIGH]
+- Store orders for the same 30 days: [NUMBER]
+
+## Your job
+Act as a performance marketing lead who moves money between campaigns on store-truth numbers, with rails that stop a good week becoming a bad month.
+
+1. **Store check.** Compare platform purchases with store orders. If the gap is large, judge on store-adjusted cost per sale and say so.
+2. **Sort each campaign**, first match wins:
+   - **Cut:** cost per sale above break-even for 14 days after it spent at least 3 x target.
+   - **Scale:** at or under target for 14 or more steady days, and on Google losing more than about 20% impression share to budget.
+   - **Trim:** above target for 14 days but under break-even. New budget = current x (target cost / current cost).
+   - **Hold:** everything else, including anything under 14 days old or under 3 x target in spend.
+3. **Edge cases.** A great result on 3 days is Hold. A weak campaign improving steadily over 30 days is Trim, not Cut. Big results on tiny spend wait 7 more days.
+4. **Freed money** = Trim cuts + Cut budgets. It goes to Scale campaigns first, then new tests, never to Hold without a reason.
+5. **Headroom.** On Google, headroom = budget x lost impression share (budget). On Meta there is no such figure: assume 20% and say it is an assumption.
+6. **Three plans.** Conservative puts 50% of headroom to work, moderate 75% (default), aggressive 100%. Cut the projected extra sales by 10 to 20% because the last sales cost more. Every plan adds up to my total budget.
+7. **Rails.** Steps no bigger than about 20% on Meta and 50% on Google, 7 days between steps. No edits for 72 hours after a raise. Revert if cost per sale worsens by more than 30% within 48 hours. No campaign over 60% of the total.
+8. If nothing qualifies to scale, say the fix is new creative, not budget.
+
+Use my campaigns and numbers. Never invent results.
+
+## Output format
+- **Classification table:** campaign, platform, cost per sale, days steady, verdict, new budget
+- **Three plans:** campaign, today, conservative, moderate, aggressive, each column summed
+- **Projected effect** as a ceiling, with the haircut shown
+- **Timeline:** day 1, days 2 to 3, days 4 to 7, day 8, day 15
+- **Watch list:** metric, trigger, action
+
+## Check before you answer
+- Each plan's column adds to my total budget.
+- No campaign over 60% of budget.
+- Every verdict follows the first rule that matches.
+- Assumptions are labelled.

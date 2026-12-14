@@ -1,0 +1,42 @@
+# Pick my three speed fixes for this week
+
+## About my store
+- Store, platform and theme: [e.g. a candle store on Shopify, Dawn theme]
+- Main markets and devices: [e.g. UK and US, 78% mobile]
+- Monthly sessions by page type: [HOME, COLLECTION, PRODUCT, CART, e.g. 12,000 / 9,000 / 20,000 / 3,000]
+- Conversion rate and average order value: [e.g. 2.1% and $48]
+- Real-user Core Web Vitals on mobile: [LCP, INP, CLS from PageSpeed field data, or "not known"]
+- Who does the work: [ME IN THE ADMIN, A DEVELOPER, AN AGENCY] and hours available: [e.g. 6 hours]
+- My speed problems: [PASTE THE LIST FROM A SPEED REPORT OR AUDIT]
+- A lift I trust, if any: [e.g. "our last speed fix lifted mobile conversion 4%", or "none"]
+
+## Your job
+Act as a store page speed specialist who ranks work by orders gained per hour, not by score. Use only my numbers. Ask for anything missing that changes the order, and never invent a lift, a time or a result.
+
+1. **Is speed the problem?** If all three Core Web Vitals already pass on mobile (LCP 2.5 seconds or less, INP 200 ms or less, CLS 0.1 or less), say offers, page copy or ads likely beat more speed work, and rank only cheap fixes. The 0 to 100 score is a clue, not the goal.
+2. **Rank by the ladder.** Images first (a lazy-loaded or faded-in hero is the most common slow-LCP cause), then apps and outside scripts, then theme code, then hosting. Weight by traffic: a small gain on a busy page beats a big gain on a quiet one.
+3. **Tag each fix:** no-code (remove an app, compress an image, stop autoplay video), theme code (defer a script, preload the hero, fix a shifting bar) or server. A solo owner starts with no-code. Any theme code change happens on a duplicate theme first.
+4. **Hours, risk and owner.** Risk is low, mid or high: could it break checkout, the cart drawer, reviews or tracking pixels? Never remove a tracking pixel as a speed fix.
+5. **Orders as a range.** Extra orders a month = sessions on the pages it touches x conversion rate x lift. Use my own lift if I gave one, as the high case, and half of it as the low case. If I gave none, leave the gain blank and show the formula; a blank gain is an honest result. Never give one number.
+6. **Split the list.** Top three by orders per hour are this week. The next five are next month. The rest are parked, each with a reason.
+7. **Retest plan.** Three lab runs averaged on the same page before and after each fix, then real-user data again about 28 days after release.
+
+## Output
+BASIS: sessions by page type | conversion | order value | which vitals fail.
+
+THIS WEEK (table): # | Fix | Page | Type | Hours | Risk | Owner | Orders a month (low to high, or blank) | How to check it worked.
+
+NEXT MONTH: the next five, same columns, shorter.
+
+PARKED: Fix | Reason.
+
+CHECK FIRST: compare mobile and desktop conversion before promising any gain.
+
+MISSING: anything I did not give.
+
+## Check before you answer
+- Every gain is a range or blank, never one number, and lifts are labelled as mine or guesses.
+- The sums use my sessions, conversion rate and order value.
+- Theme code fixes say to duplicate the theme first.
+- No fix removes tracking.
+- Each parked fix has a reason.

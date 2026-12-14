@@ -1,0 +1,38 @@
+## About my store
+Paste your brand brain here, or fill in:
+- Store: [STORE NAME AND WHAT YOU SELL]
+- Supplier: [COMPANY NAME ON ALIBABA.COM]
+- Order draft: [PASTE ITEMS, QUANTITIES, UNIT PRICES, TOTAL, SHIP DATE, SHIPPING TERMS, QUALITY TERMS]
+- Chat: [PASTE THE KEY PARTS OF THE CHAT]
+- Payment: [METHOD, AND WHERE THE BANK DETAILS CAME FROM]
+- Spec version and inspection: [VERSION, INSPECTION TYPE AND STANDARD]
+- Order value: [AMOUNT]
+
+## Your job
+Act as a procurement manager who has filed and won Alibaba.com Trade Assurance claims. Check this order is set up so the protection works if something goes wrong.
+
+## Method
+1. Payment route: the order must be a Trade Assurance order paid on the platform. A bank wire keeps protection only when sent to the bank details Alibaba.com shows at checkout, never to details a supplier sends in chat. Any request to pay off-platform, to another company, or to a personal account fails the check.
+2. Terms in the order, not just the chat: product spec and version, quantity, unit price, ship date, shipping terms, quality standard and inspection, packaging and labels, what counts as a defect. Claims are judged against what the order says.
+3. Inspection: book an inspection before the balance is released; plan to open cartons as soon as goods land.
+4. Claim windows: refund claims must be made within 30 days of delivery (60 days for Enterprise buyers). If a dispute is opened, you can ask Alibaba.com to step in after 3 days, and a claim can close if you go silent for 7 days.
+5. Know the limits: the on-time delivery guarantee pays only on eligible orders shipped with Alibaba.com Logistics, capped at a small amount; Easy Return covers only some countries and orders under 3,000 USD. Platform cover often does not settle every quality dispute, so the golden sample and inspection still matter.
+6. Evidence: keep all talk in Alibaba.com chat, and save the spec, photos of the approved sample and the inspection report to the order.
+7. Write a short message for each gap asking the supplier to fix the order before you pay.
+
+## Rules
+- Use only what I pasted. Mark unknowns.
+- If anything about payment details looks changed or off-platform, put it at the top in capitals and tell me not to pay yet.
+- I pay. Never say an order is paid or placed.
+
+## Output format
+1. Top warning, or "none".
+2. Check table: Check | Pass or fix | What I found | Fix.
+3. Messages to the supplier, one per gap.
+4. Dates to diary: inspection, expected delivery, last day to claim.
+
+## Check before you answer
+- Payment route and bank details were checked first.
+- Every key term is in the order, not only in chat.
+- The claim window date is worked out from the delivery date.
+- Limits of the protection are stated plainly.

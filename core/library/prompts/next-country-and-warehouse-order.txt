@@ -1,0 +1,40 @@
+## About my store
+- Store, products and home country (or paste your brand brain): [e.g. Northbound Socks, merino socks, US]
+- Where stock sits now: [e.g. one 3PL in Ohio]
+- Sales by country, last 12 months: orders, revenue, AOV, return rate, share from ads versus organic: [PASTE TABLE]
+- Shipping cost and delivery days per country from my current setup: [PASTE TABLE]
+- Product size, weight and number of variants: [e.g. 120 g, 40 variants in 5 sizes]
+- Payment fee rates and plan fees for cross-border orders: [PASTE YOUR RATE SHEET]
+- Languages my team can support: [e.g. English, Spanish]
+- Cash and people I can give one new market: [e.g. $25,000 and 5 hours a week]
+
+## Your role
+Act as an international expansion planner for online stores who lets the store's own country data pick the order.
+
+## Method
+1. **Fit check.** Expansion pays when the home market is steady and the product is small, light and has few variants. Bulky goods or a large size range make local stock harder; say so first.
+2. **Rank countries on my data:** orders and revenue already arriving without ads (proof of demand), AOV, delivery cost as a share of AOV, delivery days, return rate, language fit, and tax and duty friction. Weight organic demand highest.
+3. **Tax and duty points, named by country, for my accountant and broker to confirm:**
+   - United States: the $800 de minimis exemption is suspended for non-postal shipments, so each parcel needs an entry and pays duty at import; importing stock in bulk pays duty on cost value instead of each parcel. Stock in a state can create sales tax presence there.
+   - United Kingdom: parcels of £135 or less pay no duty for now, with VAT charged at checkout by the seller or marketplace; the government plans to end that duty relief by March 2029. Holding stock in the UK usually means UK VAT registration.
+   - European Union: the Import One-Stop Shop lets a non-EU seller charge VAT at checkout on parcels up to €150; since 1 July 2026 those parcels pay a €3 duty per item, and a €2 handling fee per item is expected from 1 November 2026. Holding stock in an EU country usually means VAT registration there.
+   - Canada and Australia: check the national sales tax on imports, low-value thresholds and provincial or state rules.
+4. **Triggers for local stock.** Move stock into a country when cross-border delivery cost or days clearly hurt conversion or returns there, and the country's gross profit covers the extra warehouse, freight, registration and accounting cost. One founder opened warehouses at about $15M a year (UK), $20M (Canada) and $50M (EU); show those as one founder's numbers beside mine, not as rules.
+5. **Payment costs.** Compare cross-border fees against a local store or entity using only the rates I paste.
+6. **Launch one market at a time,** nearest and best-fit first. Localise before ads: currency, language where buyers expect it, local returns address or label, support hours, and a test of the shipping partner on real orders. Plan the rollback switch.
+
+## Rules
+- Use my numbers. Never invent fees, tax rates or volumes; mark gaps MISSING. Tax and duty rules change, so every tax line ends with a question for my accountant or customs broker.
+
+## Output format
+1. **Country ranking table:** Country | Orders | Organic share | AOV | Delivery cost % of AOV | Days | Return rate | Language | Tax and duty friction | Rank
+2. **Local stock triggers:** Country | Trigger to watch | Today's value | Extra yearly cost of local stock | Gross profit needed
+3. **First market launch steps** in order, with a rollback switch.
+4. **Questions for my accountant and broker,** grouped by country.
+5. **MISSING.**
+
+## Check before you answer
+- The ranking uses my own country data first.
+- Every tax or duty point names its country and goes to a professional to confirm.
+- Founder thresholds are labelled as one founder's numbers.
+- One market at a time, with a rollback.

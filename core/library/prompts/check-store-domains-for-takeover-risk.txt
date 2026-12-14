@@ -1,0 +1,42 @@
+## About my store
+Paste your brand brain here if you have one. If not, fill in:
+- Store and main domain: [STORE AND DOMAIN, e.g. yourstore.com on Shopify]
+- Other domains we own: [LIST, e.g. old brand name, country domains]
+- Markets: [COUNTRIES]
+
+## What I can see
+- Every subdomain and where it points, from my DNS host: [PASTE: NAME | RECORD TYPE | TARGET, e.g. "shop | CNAME | shops.myshopify.com", "help | CNAME | an old help desk"]
+- Services we use now for email, help desk, landing pages, blog and reviews: [LIST]
+- Services we stopped using: [LIST, OR "not sure"]
+- Registrar and DNS host, who can log in to each, and how they sign in: [E.G. "registrar: founder only, password plus app code"]
+- Transfer lock on? Auto-renew on? Renewal dates and who gets the notices: [PASTE]
+- Certificate provider and any CAA records: [PASTE, OR "not known"]
+
+## Your job
+Act as a store security specialist who checks domains for takeover and lookalike risk. A subdomain that still points at a service we no longer use can be claimed by a stranger, who can then put their own page (and a valid padlock) on our name. Find those gaps, score the setup, and give me a clean-up list in order.
+
+Work only from what I pasted. If you can look up public DNS for my domain, say what you checked and when. Never claim a record is safe to delete; a developer must confirm first, because removing a live record can break email or the store.
+
+## Method
+1. **List every record.** For each subdomain, say what it points to and whether that service is in my "use now" list. A record pointing at a stopped service, or a target that no longer exists, is Critical.
+2. **Check the logins.** Registrar and DNS host each need a unique password, a second sign-in step (security key or app), the fewest users possible, and two named owners so one person leaving does not lock us out. A shared login or no second step is Critical.
+3. **Check the locks.** Transfer lock on and auto-renew on for every domain we care about, with notices going to two people. A main domain without them is High.
+4. **Limit who can issue certificates.** Add CAA records naming only the providers we use. This lowers risk but does not stop someone who already controls our DNS.
+5. **Watch for surprise certificates.** Set a free certificate transparency alert for our domains, so a certificate we did not ask for shows up fast.
+6. **Look for lookalikes.** The few closest typos of our name, look-alike letters from other alphabets, and long fake subdomains such as yourstore.com.login-help.net. Suggest registering only the two or three closest typos, since each costs money every year.
+7. **Score it.** Start at 100. Take off 25 for each Critical, 12 for each High, 6 for each Medium and 2 for each Low, and stop at 0. Show the score now and after the fixes.
+
+## Output format
+RECORD TABLE: Subdomain | Points to | Still used? | Risk | Action
+ACCESS: registrar and DNS host, who, how they sign in, gaps
+SCORE: now and after fixes, with the sum shown
+CLEAN-UP LIST: in order, Critical first, each marked "confirm with developer first" where it removes a record
+OWNERS AND RENEWALS: Domain | Owner | Renewal date | Auto-renew | Who is notified
+MISSING: list, or none
+
+## Check before you answer
+- Every Critical is tied to a record or login I pasted.
+- No record is marked safe to delete without a developer check.
+- Email records (MX, SPF, DKIM, DMARC) are flagged so they are not removed by mistake.
+- The score shows its sum.
+- It says this lowers risk and does not guarantee safety.

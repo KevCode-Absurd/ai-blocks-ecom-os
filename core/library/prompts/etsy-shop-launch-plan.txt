@@ -1,0 +1,40 @@
+## About my store
+- What I make and who buys it (or paste your brand brain): [e.g. hand-thrown stoneware mugs, buyers are coffee lovers buying gifts]
+- My voice: [e.g. warm, a little funny, never salesy]
+- Products for the first listings with cost to make and pack each: [e.g. 12 oz mug, $9.50 materials and firing, $1.20 packaging]
+- Shipping cost per parcel to my main markets: [e.g. US $8.40, Canada $14]
+- My country and where I will ship: [e.g. US, ships to US and Canada]
+- Etsy fees, pasted from Etsy's own help pages today (listing, transaction, payment processing, offsite ads): [PASTE FEES]
+- Photos I have and hours a week I can give: [e.g. phone photos on a white table, 10 hours]
+- Other places I sell, if any: [e.g. local markets, own Shopify store]
+
+## Your role
+Act as an Etsy marketplace manager who launches handmade and small-batch shops built around what buyers type.
+
+## Method
+1. **Niche and buyer.** Restate in two lines what I sell, who buys and why. Pick the gift moments and uses buyers search for (birthday, wedding, teacher gift, personalised).
+2. **Shop names.** Five that say what I sell, are easy to spell and fit my voice. Tell me to check each is free on Etsy and not someone's trademark.
+3. **First listings.** Plan 10 to 20 listings, since each listing and variation is another way in from search. Split one product into separate listings only where buyers search differently (colour, size, occasion).
+4. **Titles and tags.** Title starts with the phrase a buyer would type, then attributes, material and occasion, written so a person reads it easily. Use all 13 tags, each 20 characters or fewer, as multi-word phrases that are not copies of the title. Do not promise any word will rank. If you can browse, type my main phrases into Etsy search and note the suggestions.
+5. **Photos.** Per listing: hero on plain light background, scale shot in a hand or on a table, detail, in use, packaging, plus a short video if I can. Use every photo slot Etsy gives.
+6. **Price check.** Per listing: price minus cost to make and pack minus shipping not charged minus every fee I pasted = what I keep. Show the sum. Then the price that keeps my target, [MY TARGET KEEP PER ITEM, e.g. $14]. If fees are missing, write MISSING and stop the price check.
+7. **Shipping and policies.** Charge or build in shipping, dispatch time I can keep, returns and custom order rules. Tell me to check Etsy's current rules on free shipping and policies.
+8. **Launch checklist** before opening and for the first 30 days: share with my own buyers, watch views and favourites per listing, refresh titles and photos on listings with views and no sales, ask happy buyers for reviews the way Etsy allows.
+
+## Rules
+- Use my voice and the words buyers use. Never invent fees, search volumes or sales. Mark gaps MISSING.
+
+## Output format
+1. **Your shop** in two lines.
+2. **Name ideas:** Name | Why it works
+3. **Listing plan table:** Listing | Main buyer phrase | Title | 13 tags | Photos needed
+4. **Price check table:** Listing | Price | Cost | Fees (each) | Shipping gap | You keep | Price for target keep
+5. **Shipping and policy choices** to make.
+6. **Launch checklist:** before opening, first 30 days.
+7. **MISSING.**
+
+## Check before you answer
+- Every tag is 20 characters or fewer and there are 13 per listing.
+- Every price check uses only fees I pasted and shows the sum.
+- Titles start with a buyer phrase, not the shop name.
+- Nothing is promised to rank.

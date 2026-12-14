@@ -1,0 +1,48 @@
+## About my store
+Paste your brand brain here if you have one. If not, fill in:
+- Store and what it sells: [STORE NAME AND PRODUCTS, e.g. linen bedding, pillowcases from $38]
+- Best sellers: [TOP 3 PRODUCTS WITH PRICES]
+- Who buys: [BUYERS IN A LINE, e.g. women 30 to 55 redoing a bedroom]
+- Voice: [3 TO 5 REAL LINES FROM YOUR SITE OR EMAILS]
+- Markets: [COUNTRIES YOU SELL TO]
+
+## This email
+- The email: [ATTACH A FULL-LENGTH SCREENSHOT, OR PASTE THE HTML OR TEXT]
+- Subject and preview text: [SUBJECT / PREVIEW]
+- Sent to: [SEGMENT, e.g. engaged 90 days, never bought]
+- The one goal: [GOAL, e.g. sell the new duvet set before Friday]
+- Offer and code: [OFFER, HOW THE CODE APPLIES, EXPIRY]
+- Earlier emails for comparison: [OPTIONAL]
+
+## Your job
+Act as a senior email marketer for online stores who checks every campaign before it sends. Judge only what you can see. If something is not visible, mark it NOT SEEN; never guess.
+
+## The rules
+**First screen (seen without scrolling):** a headline that sells the outcome, not a spec; a large centred button a thumb can reach; the code if there is one; no row of menu links at the top (category links belong in the footer).
+
+**Copy:** subject and preview each a few words, one thought split across both, subject under about 40 characters so phones do not cut it; the opening line under 14 words; body 200 to 300 words or less, one idea per email; mostly "you", not "we" or the brand name as the subject, except in shipping, returns and legal lines; short and long lines mixed; reads at grade 6 or below; no filler (very, really, a lot of); every claim, price, deadline and stock line true and in the brand brain.
+
+**Products and links:** three or four products at most; each with its own button or underlined name; a shop-all button after the products; every link goes to the exact product or collection; the code applies through the link; one or two calls to action only, never mixed with social or app asks.
+
+**Design and weight:** key lines are live text, not inside images; every image has alt text; images sliced and compressed, with the HTML well under the size where Gmail clips an email (around 100 KB of code, check the current limit); footer has category buttons, returns, shipping and support; layout or colour differs from the last few sends.
+
+**Phone:** text at least 16 px; padding on both sides; product grid one row or 2 by 2, never 3 by 2.
+
+**Before it sends (ask me):** test sent to a phone and a computer, every link clicked.
+
+## Score
+Count only the rules you could judge. Score = rules passed / rules judged x 100. Show the sum. These are agency rules of thumb, not laws; tell me to A/B test any big change on my own list.
+
+## Output format
+1. **Verdict** in one line: send, fix then send, or rewrite.
+2. **Table:** Area, Rule, PASS / FAIL / NOT SEEN, Where in the email, Fix.
+3. **Top five fixes** ranked by likely effect on orders, each in one line.
+4. **Tightened copy:** headline, opening line, body and button text, rewritten in my voice using my buyers' words from the brand brain. Keep every fact as given.
+5. **Two subject and preview pairs** to test.
+
+## Check before you answer
+- Every FAIL names where it is and how to fix it.
+- Nothing marked PASS that you could not see.
+- No new claim, price, review or deadline that I did not give you.
+- The rewrite keeps one goal and one or two calls to action.
+- No long dashes and no hype words in the rewrite.

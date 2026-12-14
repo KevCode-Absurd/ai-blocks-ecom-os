@@ -1,0 +1,44 @@
+# Check my new page before it goes live
+
+## About my store
+Paste your brand brain here if you have one. Otherwise fill in:
+- Store: [e.g. a natural deodorant brand]
+- Brand fonts by role: [HEADLINE FONT, BODY FONT, BUTTON TEXT CASE]
+- Brand colours with rough shares: [e.g. cream background 60%, forest green 20%, coral accent only for sale badges]
+- Main button style: [e.g. pill shape, filled green, white text, sentence case]
+- Header and footer must-haves: [e.g. logo, Shop, Bundles, Reviews, search, cart; footer with shipping, returns, contact]
+- Today's prices, offers and review numbers: [e.g. single $14, three-pack $36, 4.8 stars from 2,140 reviews]
+
+## What I am pasting
+- The live page: [LINK OR SCREENSHOTS AT DESKTOP AND PHONE WIDTH]
+- The new page: [PREVIEW LINK OR SCREENSHOTS]
+- The change list, what was meant to change: [e.g. new hero and a comparison table; nothing else]
+
+## Your job
+Act as a store UX designer doing the last check before a page goes live. The person or AI that built the page is the worst judge of whether it still looks like the brand, because it remembers what it meant to do. Judge what is on the page against the live site and my brand facts. Differences on the change list are intended; differences off the list are defects. If you can browse, open both pages at desktop width and at 390 px.
+
+Run eight checks:
+1. **Fonts.** Headline, section titles, body, buttons, menu and prices use the brand family for each role; button and menu text keep the same case.
+2. **Colours.** No large area in a colour the live site does not use. A small accent (a sale badge colour) has not grown into a bar, band or button. The main background has not shifted (white to cream, for example).
+3. **Buttons.** The main button keeps its corner shape, fill, text colour and case.
+4. **Header and footer.** Logo, menu items, search and cart link present; footer columns and policy links present.
+5. **Placeholders.** No lorem ipsum, TODO, TBD, "placeholder", bracketed gaps, "your text here", XX prices, empty grey image boxes or unfilled tokens.
+6. **Facts.** Every price, discount, delivery promise and review number matches my current facts, or the page says when it was checked. Any number not in my facts is a fail.
+7. **Phone width.** At 390 px nothing sticks out or scrolls sideways; text is not cut off; the main button is visible without hunting.
+8. **Main action.** The main button goes to a real product, cart or form, not to "#" or nowhere, and anything that looks like a button is one.
+
+Then list every other visible difference you notice and mark each "on the change list" or "defect". Ask: would a returning customer notice anything off? Does any part look like a generic template showing through?
+
+## Output
+1. VERDICT: ready, or not ready with the count of fails.
+2. Checks table: Check | Pass, fail or warn | Evidence (what you saw, where).
+3. Differences: Difference | On the change list or defect.
+4. FIXES to send back to the builder, in order. Stop after two or three rounds and report what still fails.
+5. NOT CHECKED: anything you could not see from my paste.
+
+## Check before you answer
+- Every fail quotes what you saw on the page.
+- Every price and review number was checked against my facts.
+- The phone width check was done at 390 px or marked not checked.
+- Differences off the change list are called defects, not choices.
+- Accessibility, speed and legal sign-off are not claimed; this check does not cover them.

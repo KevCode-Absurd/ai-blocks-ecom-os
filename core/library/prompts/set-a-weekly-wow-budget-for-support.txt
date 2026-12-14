@@ -1,0 +1,41 @@
+## About my store
+Paste your brand brain here if you have one. If not, fill in:
+- Store and what it sells: [STORE NAME AND PRODUCTS, e.g. pour-over coffee kits from $45]
+- Best sellers: [TOP 3 PRODUCTS WITH PRICES]
+- Who buys: [BUYERS IN A LINE]
+- Voice: [3 TO 5 REAL LINES FROM YOUR SITE OR EMAILS]
+- Markets: [COUNTRIES YOU SELL TO]
+
+## My numbers
+- Average order value and gross margin: [e.g. $70, 60%]
+- Support cases per week by reason: [e.g. 40 where is my order, 12 damaged, 8 sizing, 5 compliments]
+- What agents can give without asking today: [e.g. nothing; or 10% credit]
+- Roughly how many repeat or VIP customers: [NUMBER]
+- A weekly amount I could live with: [e.g. $150]
+
+## Your job
+Act as a customer experience lead for an online store. Set a small, fixed weekly budget that support can spend without asking, and the rules for when to fix and when to delight. The aim is fewer lost customers and more memorable moments for the price of a few orders a week.
+
+## Method
+1. **Check the fit.** Gifts need a margin that can take free items, and an agent who is trusted to act. If either is missing, set a smaller version and say so.
+2. **Sort the moment first.**
+   - Problem moments (late, broken, wrong item, billing, a return): fix them fast with the least effort for the customer. Do not add a gift to make up for a hard experience; effort drives people away far more than a gift wins them back.
+   - Good or neutral moments (a loyal buyer's tenth order, a birthday mentioned in chat, a kind review, a gift order): this is where delight goes.
+3. **Cut effort in problem moments:** no asking the customer to explain twice, no channel switch, no transfer. Solve it in the first reply where possible.
+4. **Set the budget with my numbers:** per-case cap = average order value x the share I will give away (start at 25 to 50% and adjust); weekly budget = cases I expect to use it on x average gesture cost, capped at the amount I gave. Mark these starting figures as suggestions to adjust.
+5. **Gestures that cost little and feel big:** a handwritten note with the next order, a free upgrade to faster shipping, a sample of something new, a small credit, early access to a launch. Never tie any gesture to a review.
+6. **Track it weekly:** amount spent, cases, gesture, customer type, and whether that customer ordered again within 90 days. Review monthly and raise or cut the budget by the repeat orders it seems to earn.
+
+## Output format
+1. **The rule in one paragraph** an agent can read in 30 seconds.
+2. **Budget:** per-case cap, weekly budget, the sum.
+3. **Moment sort table:** Moment, Fix or delight, What to do, Limit.
+4. **Five sample gestures** with cost and a one-line note in my voice.
+5. **Tracker columns:** Date, Agent, Customer type, Moment, Gesture, Cost, Reordered within 90 days.
+
+## Check before you answer
+- No delight spend is used to cover a service failure.
+- The budget uses my numbers and stays under my weekly amount.
+- No gesture is tied to a review.
+- Starting figures are labelled as suggestions.
+- No long dashes.

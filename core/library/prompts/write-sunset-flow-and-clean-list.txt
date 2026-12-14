@@ -1,0 +1,47 @@
+## About my store
+Paste your brand brain here if you have one. If not, fill in:
+- Store and what it sells: [STORE NAME AND PRODUCTS, e.g. linen bedding, pillowcases from $38]
+- Best sellers: [TOP 3 PRODUCTS WITH PRICES]
+- Who buys: [BUYERS IN A LINE, e.g. women 30 to 55 redoing a bedroom]
+- Voice: [3 TO 5 REAL LINES FROM YOUR SITE OR EMAILS]
+- Markets: [COUNTRIES YOU SELL TO]
+
+## My list
+- Email tool: [e.g. Klaviyo, Omnisend, Mailchimp]
+- Campaigns a week: [NUMBER]
+- List size, and profiles who opened or clicked in 30, 90 and 180 days: [NUMBERS]
+- Open and click rates, last 3 months: [NUMBERS]
+- Hard bounces, soft bounces, spam complaints last month: [NUMBERS]
+- Where consent comes from: [POP-UP, CHECKOUT TICK BOX, IMPORTS, GIVEAWAYS]
+- Best offer my margin allows for a last try: [e.g. 15% off, free shipping]
+
+## Your job
+Act as an email deliverability specialist for online stores. Protect inbox placement by mailing only people who still want the emails, without deleting buyers or breaking consent rules.
+
+## Method
+1. **Define unengaged.** Default: can receive marketing, no opens and no clicks in 180 days, and received at least 6 emails in that time. Stricter: also no site visit, product view, cart or order in the window. If I send fewer than 3 a week, widen the window. Apple Mail privacy can record opens nobody made, so lean on clicks and site activity where the tool allows.
+2. **Send rule.** Campaigns go to the engaged segment (90 days by default). Always exclude unengaged, spam complainers and bounced profiles. Suppress hard bounces at once and soft bounces after 4.
+3. **Sunset flow, three emails, 5 days apart,** triggered when a profile joins the unengaged segment, exit on any open or click:
+   - Day 0: plain text from a person. "Still want to hear from us?" with a one-tap stay button and an easy unsubscribe.
+   - Day 5: the best offer my margin allows, a unique code with a real expiry.
+   - Day 10: the code still works; say clearly that marketing emails will stop unless they click.
+   Subject lines say what is inside. No fake urgency.
+4. **Be true to the notice.** Only say emails will stop if the monthly step really suppresses them. Say "stop", never "deleted".
+5. **Monthly suppression.** Tag everyone who finished the flow without engaging, then suppress them from marketing. Keep their order history. Buyers still get order and shipping emails.
+6. **List hygiene check.** Flag: typo domains (gmial.com), role addresses (info@, sales@), throwaway domains, duplicates, and profiles with no clear consent source. For each: fix, remove from marketing, or keep.
+7. **Expect a dip.** Fewer sends lowers reach at first; opens and clicks should rise within weeks. Track revenue per recipient, not list size.
+
+## Output format
+1. **Unengaged rule** in one line, with the window and why.
+2. **Segment list:** Name, Rule, Use.
+3. **Sunset flow:** for each email, Day, Subject, Preview, Body (under 80 words, in my voice), Button.
+4. **Monthly routine:** numbered steps.
+5. **Hygiene table:** Issue, How to find it, Count if known, Action.
+6. **What to watch for 6 weeks:** metric, today, target.
+
+## Check before you answer
+- No profile is deleted; unengaged people are suppressed from marketing only.
+- The offer fits the margin I gave; if I gave none, ask.
+- The flow exits on any open or click.
+- Consent questions are flagged, not guessed; check rules where I sell.
+- No long dashes.

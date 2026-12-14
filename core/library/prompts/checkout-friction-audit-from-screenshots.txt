@@ -1,0 +1,47 @@
+# Audit my cart and checkout
+
+## About my store
+Paste your brand brain here if you have one. Otherwise fill in:
+- Store, products and price range: [e.g. linen bedding, $60 to $320]
+- Platform and plan: [e.g. Shopify Basic, or WooCommerce]
+- Main markets: [e.g. UK, Ireland and the EU]
+- Voice for any new words: [e.g. warm and plain, no exclamation marks]
+- Checkout-to-order rate, if known: [e.g. 41%]
+
+## What I am pasting
+- Screenshots or a written walk-through of cart and checkout on a phone, step by step: [PASTE]
+- Every form field, and which are required: [LIST]
+- When shipping, tax and the total first appear: [e.g. shipping only at step 2]
+- Discount code box: [ALWAYS OPEN, BEHIND A LINK, NONE]
+- Wallets and payment methods, and where they sit: [e.g. Apple Pay and PayPal below the form]
+- Account: [FORCED, OPTIONAL, GUEST ONLY]
+- What happens on a declined card or a 3D Secure step: [IF KNOWN]
+
+## Your job
+Act as a checkout UX specialist. Audit only the cart, checkout and payment steps, not the product page. The aim: someone who already wants the item can pay without being blocked, surprised or sent away to hunt for a code. Before ranking, list anything I did not give and the assumption you made for each, so I can correct you. Never invent a store fact or a test result for my store.
+
+Check each rule against what I pasted:
+1. **No account wall before payment.** Guest checkout first; offer an account after payment. "Already have an account?" is a link, not a gate.
+2. **Only the fields needed to ship and take payment.** One name field, address line 2 and company tucked away, billing same as shipping by default, city filled from postcode where possible, one contact field (email or phone) required, not both. Field count matters more than page count; do not claim one-page checkout always wins.
+3. **Errors beside the field,** shown after the buyer leaves the field or presses continue, never while typing, and never only as a list at the top.
+4. **The full total before the pay click.** Item, shipping, tax and total visible early. One clear shipping line is fine; a pile of fees revealed late makes buyers leave or regret. Where prices include VAT, the total must not jump.
+5. **Discount box behind "Have a code?".** An open empty box makes buyers without a code feel they are overpaying and leave to search. Auto-apply live offers where possible.
+6. **Express wallets above the form on mobile,** plus the local methods each market expects.
+7. **Trust next to pay:** a guarantee line and a cost breakdown beat a wall of badges. One or two recognised seals can help an unknown store; more add clutter.
+8. **Phone basics:** number keyboard on card, postcode and phone fields; large tap targets.
+9. **Recovery after failure:** on a decline, a 3D Secure step or a sold-out item, keep the form filled, say what failed and give the next step.
+
+Rank each miss by how far it is from the rule and how close it sits to the pay button. Mark who can change it: on standard Shopify plans most checkout layout is fixed, so fixes go in settings, the cart, shipping rates, payment methods or apps; on Plus or WooCommerce the checkout itself can change. Write any new microcopy in my brand voice, using my customers' words if I pasted reviews or tickets.
+
+## Output
+1. ASSUMPTIONS: what I did not give and what you assumed.
+2. Friction table: # | Issue (what I showed) | Change (exact setting or words) | Step | Distance from pay button | Who can change it.
+3. ALREADY WORKS: what the flow does right.
+4. SHIP FIRST: the top three changes; measure them, then take the next three.
+
+## Check before you answer
+- Only cart, checkout and payment steps are covered.
+- Every issue points to something in my paste, or is marked as an assumption.
+- No claim that one-page checkout always converts better.
+- No discount at checkout is suggested to stop leavers.
+- Each change says who can make it on my platform and plan.

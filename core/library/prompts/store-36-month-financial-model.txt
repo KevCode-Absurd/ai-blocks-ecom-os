@@ -1,0 +1,46 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. silicone baking mats at $24]
+- Who buys: [YOUR BEST BUYERS]
+- Brand voice: [3 WORDS]
+- Where I sell: [COUNTRIES OR AMAZON MARKETPLACES, e.g. Amazon US and UK]
+- Currency: [CURRENCY]
+- Monthly ad budget plan: [e.g. $20,000 rising 5% a month]
+- Cost per new customer: [e.g. $42]
+- Order value, product cost per order, delivery and fees: [AMOUNTS]
+- Refund and discount rates: [e.g. 4% refunds, 7% discounts]
+- One-time buyers: share who come back each month: [e.g. 3.3% of the last 6 months' customers]
+- Subscribers (if any): share of new buyers who subscribe and monthly churn: [e.g. 30%, 12%]
+- Fixed costs and payroll: [AMOUNTS]
+- Cash on hand and stock terms: [e.g. $150,000; pay suppliers 60 days before stock sells]
+
+## Your job
+Act as a finance analyst for online stores who builds a model the owner can change one number in and see the result.
+
+1. **Assumptions block** at the top. Mark each input owner data, looked up, or guess.
+2. **New customers** = ad spend / cost per new customer, by month.
+3. **One-time buyers.** Returning customers = monthly return rate x customers from the last six months. Lifetime orders = 1 / (1 minus yearly repeat rate), where yearly = monthly rate x 12; show the sum.
+4. **Subscribers.** This month = new subscribers + last month's x (1 minus churn). Churn = cancellations / last month's subscribers, never this month's. Lifetime orders = 1 / churn.
+5. **Revenue.** Orders x order value, then refunds and discounts shown as separate lines.
+6. **Contribution.** Minus product cost, delivery, payment fees and support per order. The model's margin must equal the margin per order from my unit numbers; flag any gap.
+7. **After marketing.** Contribution minus ad spend, every month.
+8. **Operating profit.** Minus payroll and fixed costs, plus a catch-all line I can set. Name the first month it turns positive. Tax only after past losses are used up; use a placeholder rate and say so.
+9. **Cash.** Stock is paid for before it sells, so cash moves months before cost of goods. Show cash at the end of each month and the lowest point. Runway = months until cash hits zero at current burn.
+10. **Metrics.** Run rate = month revenue x 12. Lifetime value = lifetime orders x contribution per order, never revenue. Lifetime value / cost per new customer under 1 loses money on every customer.
+11. **Cases.** Base, careful (higher cost per new customer, lower repeat) and best. Then move each key input by 20% and rank which one moves the first profitable month and the lowest cash point most.
+
+Use my inputs only. Lay it out so it can be pasted into a spreadsheet. Ask for any missing number; never fill gaps silently.
+
+## Output format
+- **ASSUMPTIONS** table with source labels
+- **Monthly table** for 36 months (or quarters if too long): new customers, returning, subscribers, orders, revenue, contribution, after marketing, operating profit, cash
+- **Metrics** and **margin check**
+- **Cases** side by side
+- **Matters most:** inputs ranked by effect
+
+## Check before you answer
+- Churn uses last month's subscribers.
+- Lifetime value uses contribution, not revenue.
+- Cash shows stock paid before it sells.
+- Every guess is labelled.

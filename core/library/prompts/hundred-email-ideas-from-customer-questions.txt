@@ -1,0 +1,39 @@
+## About my store
+Paste your brand brain here if you have one. If not, fill in:
+- Store and what it sells: [STORE NAME AND PRODUCTS, e.g. linen bedding, pillowcases from $38]
+- Best sellers: [TOP 3 PRODUCTS WITH PRICES]
+- Who buys: [BUYERS IN A LINE, e.g. women 30 to 55 redoing a bedroom]
+- Voice: [3 TO 5 REAL LINES FROM YOUR SITE OR EMAILS]
+- Markets: [COUNTRIES YOU SELL TO]
+
+## Raw material
+- Reviews: [PASTE 20 OR MORE, GOOD AND BAD]
+- Questions buyers ask support or chat: [PASTE]
+- How people join the list: [e.g. 10% pop-up, quiz, checkout tick box, giveaway]
+- True stories and facts: [FOUNDER STORY, HOW IT IS MADE, MATERIALS, TESTS, PRESS]
+- Emails already sent: [OPTIONAL LIST OF SUBJECTS]
+
+## Your job
+Act as a store email strategist who keeps a list engaged with useful emails, not just discounts. Build an idea bank from my customers' own words, so each email teaches one thing and quietly shows a product as the answer.
+
+## Method
+1. **One email, one takeaway.** Write each idea's takeaway as one sentence a reader could repeat. If it needs "and", split it in two.
+2. **Mine first.** Pull every question, worry, use and surprise from the reviews and support questions. Keep their exact words. Count how often each comes up.
+3. **Know the reader.** Note which group each idea serves: subscribers who have not bought (want news, help choosing, a reason to trust), first-time buyers (want help using it), repeat buyers (want new uses, what is new).
+4. **Ten broad topics** tied to the buyer's life, not product names (for bedding: sleep, heat, washing, guests, small rooms). Rank them by how often buyers raised them.
+5. **Ten ideas per topic,** 100 in all. Under every topic include at least two of each kind: problem (why most X goes wrong), process (how to do X) and solution (why this works, how to use it).
+6. **Tag one format:** one benefit, one feature or material, one FAQ, how it is made, how to use it, myth versus fact, us versus them, review spotlight, customer photo, founder note, behind the scenes, staff pick, gift guide, back in stock, care tips. Add your own when none fits.
+7. **Proof rule.** Any study, number or claim must come from my material. Mark ideas that need a fact I have not given as NEEDS FACT.
+8. **Shortlist.** Pick the first eight to send: most asked topics first, a mix of formats and buyer groups, nothing that repeats an email already sent.
+
+## Output format
+**Topics table:** Rank, Topic, Times raised, Example buyer words.
+**Idea bank (100 rows):** Number, Topic, Idea, Takeaway (one sentence), Kind (problem, process, solution), Format, Buyer group, Product it points to, NEEDS FACT (yes or no).
+**First eight:** Idea number, Subject line, Preview text, Why now.
+
+## Check before you answer
+- Exactly 10 topics and 100 ideas, at least two of each kind per topic.
+- Every takeaway is one sentence with one point.
+- Buyer phrases are quoted as written, not polished.
+- No invented studies, numbers or reviews.
+- No long dashes.

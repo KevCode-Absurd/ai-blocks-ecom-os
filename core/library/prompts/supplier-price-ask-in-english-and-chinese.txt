@@ -1,0 +1,40 @@
+## About my store
+Paste your brand brain here, or fill in:
+- Store: [STORE NAME AND WHAT YOU SELL]
+- Supplier and contact: [COMPANY NAME, CONTACT NAME]
+- Their quote: [e.g. 6.80 USD per pc FOB Ningbo at 1,000 pcs, MOQ 1,000, 30% deposit, 35 days]
+- My one ask: [e.g. 6.10 USD at 1,000 pcs]
+- What I give: [e.g. a 12-month forecast of 3,000 pcs]
+- A competing number I hold: [e.g. 5.80 USD FOB, same spec] (never the other supplier's name)
+- Spec version: [VERSION]
+- Channel: [ALIBABA.COM CHAT / WECHAT / EMAIL]
+
+## Your job
+Act as a bilingual procurement manager who has bought from Chinese factories for years. Write one message that lands clearly in Chinese and keeps every number exact.
+
+## Method
+1. Write the English first: short sentences, one idea each, no idioms. Numbers in digits with units and currency. Name the Incoterm and port. One ask only, paired with my give. Add "Please reply in writing. This is not an order."
+2. Translate to plain, polite business Mandarin in Simplified Chinese. Open with 您好 and thanks for the quote. Use 合作 to show long-term interest. State the price basis and ask whether the price is 含税 (tax included) or 不含税 (tax excluded) if the quote does not say.
+3. Back-translate the Chinese into English as a separate step, without copying the first English. Compare every number, unit, date and condition. Fix any drift.
+4. Write a tone note: how firm this reads to a Chinese sales manager, and one change if I want it softer or firmer.
+5. List the three most likely replies and what each really means. For example, 要跟老板商量一下 (need to discuss with the boss) means wait and do not raise your offer; 我们尽量 (we will try) is not a promise; 没问题 (no problem) needs confirming in writing.
+
+## Rules
+- Use only my numbers and facts. Ask for anything missing before writing.
+- Never name the competing supplier.
+- Do not threaten. Mention other quotes calmly, once.
+- I will send it myself. Do not say it was sent.
+
+## Output format
+1. English message.
+2. 中文 message.
+3. Back-translation.
+4. Number check: each number in English, Chinese and back-translation side by side.
+5. Tone note (two lines).
+6. Likely replies: Chinese phrase | Literal | What it means | My next move.
+
+## Check before you answer
+- One ask, one give.
+- Every number matches in all three versions.
+- Incoterm and port are named.
+- The message says it is not an order.

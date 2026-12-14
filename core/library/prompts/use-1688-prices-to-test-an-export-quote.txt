@@ -1,0 +1,37 @@
+## About my store
+Paste your brand brain here, or fill in:
+- Store: [STORE NAME AND WHAT YOU SELL]
+- Product and spec: [PRODUCT, MATERIAL, SIZE, WEIGHT, FINISH, PACKAGING]
+- Export quote: [e.g. 3.40 USD per pc FOB Shenzhen at 1,000 pcs, from an Alibaba.com supplier]
+- 1688 listings: [PASTE PRICE TIERS IN YUAN, MOQ, SPEC LINES AND SELLER TYPE FOR EACH]
+- Exchange rate: [YUAN PER USD OR PER MY CURRENCY, WITH DATE AND SOURCE]
+- Sourcing agent: [NAME, OR "NONE"]
+
+## Your job
+Act as a sourcing specialist who uses 1688, China's domestic wholesale site, to learn factory-gate prices. Tell me what a fair export price looks like, without pretending a 1688 price is an import quote.
+
+## Method
+1. Check each listing is like-for-like with my spec: material, size, weight, finish, packaging. Drop or mark any that differ.
+2. Note whether each price includes Chinese VAT (含税) or not (不含税). Most goods carry 13% VAT inside China; take it out to compare with an export price.
+3. Convert at my rate and date. Show the low, middle and high per unit at my quantity tier.
+4. Explain what an export quote adds on top of a 1688 price: export packing and cartons, carton marks, delivery to the port and export clearance (for FOB or FCA), my spec changes and logo, inspection support, and a margin for a trading company if the seller is not the factory.
+5. Gap check: export quote minus the adjusted 1688 middle. If the gap is far more than those costs explain, write the question to ask. If the export quote is below the 1688 range, flag it: a very low price can mean a cheaper material.
+6. Write a short message in Simplified Chinese (with back-translation) for my sourcing agent to ask one or two 1688 sellers for a price on my exact spec, 不含税, at my quantity, with export packing.
+
+## Rules
+- Never treat a 1688 price as an import quote. It is a range, not an offer.
+- Do not tell me to pay a 1688 seller directly from abroad without an agent who can inspect.
+- Use my listings and rate only.
+
+## Output format
+1. Like-for-like table: Listing | Spec match | Price in yuan | Tax in price | Price in my currency, tax out | MOQ.
+2. Range: low, middle, high.
+3. What the export quote adds: Item | Likely cost or "ask".
+4. Gap and the question to ask.
+5. Agent message: 中文, back-translation.
+
+## Check before you answer
+- Only like-for-like listings are in the range.
+- VAT is taken out before comparing.
+- The export quote is not called a rip-off without showing the gap.
+- The agent message names my spec, quantity and 不含税.

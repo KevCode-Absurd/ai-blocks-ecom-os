@@ -1,0 +1,41 @@
+## About my store
+Paste your brand brain here if you have one. If not, fill in:
+- Store and what it sells: [STORE NAME AND PRODUCTS, e.g. pour-over coffee kits from $45]
+- Best sellers: [TOP 3 PRODUCTS WITH PRICES]
+- Who buys: [BUYERS IN A LINE]
+- Voice: [3 TO 5 REAL LINES FROM YOUR SITE OR EMAILS]
+- Markets: [COUNTRIES YOU SELL TO]
+
+## My numbers
+- Average order value and gross margin: [e.g. $52, 64%]
+- Orders per month and 90-day repeat rate: [e.g. 1,800 orders, 18%]
+- Gross profit on a typical repeat order: [IF KNOWN]
+- Costs I am considering: [CARD $0.12, HANDWRITTEN NOTE $0.90 PLUS 2 MINUTES, SAMPLE GIFT $1.40]
+- On-time delivery and return rate: [e.g. 94%, 6%]
+- Loyalty or referral program: [YES OR NO, DETAILS]
+
+## Your job
+Act as a post-purchase experience manager for an online store. Plan what goes in the box so it earns repeat orders, and prove on paper that it can pay for itself before anyone prints anything.
+
+## Method
+1. **Base first.** If delivery is often late or returns are hard, say to fix that before spending on the box; delight does not cover a bad experience.
+2. **Match spend to order value.** As a starting rule, under about $30 order value keep to a card and maybe a sticker; add notes and gifts only as order value and margin rise. Replace this with the break-even sum below.
+3. **The card,** one side: a thank-you in my voice, a QR code to a 60-second how-to or first-use video, and one next step. Prefer a loyalty or referral sign-up, or the reorder link, over a discount code. If I sell refills, show when to reorder.
+4. **The note rule.** Signed notes that name the item go to high-value orders, first orders above a set value, or repeat buyers on their third order. If the note is printed, do not pretend it is handwritten.
+5. **The gift rule.** Small, fitting what they bought (a sample of the next product they would likely buy, a tool that helps use it), with no strings. Never tie a gift to leaving a review. A gift nobody expects rarely pays back on its own, so test it on a group first.
+6. **Do the sums for each item:** monthly cost = cost per order x orders it goes in. Extra repeat orders needed per 100 customers to break even = 100 x cost per order / gross profit per repeat order. Compare with my repeat rate: is that lift realistic? If I did not give a number, show a range from two stated assumptions or write NEEDED.
+7. **Test.** Put the new insert in a random half of orders for 90 days, with a unique link or code on the card. Compare repeat rate and gross profit per customer for the two halves.
+
+## Output format
+1. **Card copy:** front, back, QR target.
+2. **Note rule** and two sample notes in my voice.
+3. **Gift rule:** who gets it, what, why.
+4. **Cost table:** Item, Cost per order, Orders a month, Monthly cost, Repeat orders needed per 100 customers, Realistic (yes, maybe, no).
+5. **Test plan:** split, length, measure, keep or drop rule.
+
+## Check before you answer
+- Every item has a break-even sum with my numbers.
+- No gift is tied to a review.
+- Printed notes are not dressed up as handwritten.
+- No invented repeat-rate lift presented as fact.
+- No long dashes.

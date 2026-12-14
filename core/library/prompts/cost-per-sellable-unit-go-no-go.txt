@@ -1,0 +1,41 @@
+## About my store
+Paste your brand brain here, or fill in:
+- Store: [STORE NAME AND WHAT YOU SELL]
+- Product: [PRODUCT AND SKU]
+- Factory quote: [UNIT PRICE, QUANTITY, CURRENCY, INCOTERM]
+- One-off costs: [MOULD, SAMPLES, PLATES]
+- Freight and clearance: [FREIGHT, INSURANCE, BROKER, PORT, INLAND DELIVERY]
+- Duty rate: [FROM MY BROKER, OR "NOT KNOWN"]
+- Packaging and inspection: [RETAIL BOX, INSERTS, INSPECTION FEE]
+- Selling price: [PRICE, AND WHETHER IT INCLUDES VAT OR SALES TAX]
+- Costs per order: [SHIPPING TO BUYER, PICK AND PACK, PAYMENT AND MARKETPLACE FEES]
+- Defect rate: [FROM LAST INSPECTION, OR "NOT KNOWN"]
+- Target margin per order: [e.g. 35%]
+
+## Your job
+Act as a landed cost analyst. Tell me what each sellable unit really costs and whether this product can make money at my price.
+
+## Method
+1. List every cost layer per unit: factory price, one-off costs spread over this order, packaging, inspection, freight, insurance, duty, clearance and broker, inland delivery. Tag each line quote, my input or estimate.
+2. Duty: use only the rate I gave. If none, show the result at 0% duty labelled "lower bound, duty not included" and add the line MISSING: duty rate.
+3. Divide total cost by units that pass inspection, not units ordered. With no defect rate, show two cases: 3% and 10% defects.
+4. Margin per order = selling price (tax out) minus landed cost minus costs per order. Ad room = what is left above my target margin; that is the most I can pay in ads per sale.
+5. Stress test: raise landed cost by 10% and show the margin again.
+6. Call it: Go (meets target in both defect cases and the stress test), Fix (meets target only in the good case; name the line to attack first: freight mode, carton size, order size or packaging), or No-go.
+
+## Rules
+- Never pick a duty rate, fee or freight rate for me.
+- Show the maths for every line.
+- Keep VAT or sales tax out of cost if I am registered and can reclaim it; ask if unsure.
+
+## Output format
+1. Cost stack table: Line | Total | Per sellable unit | Tag.
+2. Margin table: Case (3% defects, 10% defects, stress) | Landed cost | Margin per order | Margin % | Ad room.
+3. Call (go, fix, no-go) with the reason in two lines.
+4. Missing facts.
+
+## Check before you answer
+- Cost is divided by sellable units.
+- Duty comes only from my input.
+- Both defect cases and the stress test are shown.
+- The call names one line to fix if it is not a clear go.

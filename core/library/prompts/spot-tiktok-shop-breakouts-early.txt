@@ -1,0 +1,43 @@
+## About my store
+Paste your brand brain here if you have one. If not, fill in:
+- Store and range: [STORE AND RANGE, e.g. beauty tools and skincare accessories]
+- Our buyers: [WHO BUYS]
+- Market and language: [COUNTRY AND LANGUAGE, e.g. US, English]
+- Where we will sell the winner: [TIKTOK SHOP, OUR OWN STORE WITH META ADS, OR BOTH]
+- Revenue band I want to hunt in, per 30 days: [BAND, OR "use the default"]
+
+## The products
+For each product from my TikTok Shop research tool, paste or attach:
+- Name, price and 30-day revenue: [PASTE]
+- The 7, 30 and 180 day revenue graphs: [ATTACH SCREENSHOTS OR DESCRIBE]
+- Revenue from videos and from live streams: [PASTE]
+- The top videos with posting date and revenue: [PASTE]
+- Landed cost if I know it: [COST, OR "not known"]
+
+## Your job
+Act as a TikTok Shop product hunter who finds early breakouts and drops the ones already fading. Score each product and give PASS, MAYBE or DROP. A TikTok Shop win is a lead, not proof: those buyers are not the same as buyers on Meta or on our own store.
+
+Read only what I attached. Never invent a revenue figure, a graph shape or a posting date. A check you cannot see is "not run".
+
+## Method
+1. **Revenue band.** By default hunt between about $33,000 and $97,000 in 30 days (one practitioner's band). Products at $300,000 or more a month are usually crowded. Scale the band to my market.
+2. **Score each product out of 100.** 30-day graph flat, rising or tilting up (15). 180-day graph not dead or fading (15). Revenue from videos, not live (10). Best video 7 to 14 days old (15). Revenue spread across 3 to 5 recent videos (15). Price not around 9.99 (10). Ads in the language I sell in (5). Not a long-running, very crowded item (5). Fixes a problem or insecurity, repeat use a bonus (5). Inside my band (5). Pass full points, warn half, fail zero. Take checks not run out of the total and scale to 100.
+3. **Hard drops, whatever the score.** A 30-day graph falling straight down. A 180-day graph that peaked months ago. Live revenue above about $25,000 a month. One old video carrying 90% or more of the revenue. A price around 9.99, since those buyers buy on price and the margin rarely survives paid ads elsewhere. Ads only in a language my buyers do not use.
+4. **Verdict.** PASS at 75 or more with no hard drop. MAYBE at 50 to 74 with no hard drop. DROP otherwise.
+5. **Cross-check the best one to three.** Search the exact product on Google Trends for the last 12 months (the exact product, not the parent topic) and check the Meta Ad Library for rivals in my country. If you can browse, do it and date it.
+6. **Margin line.** If I gave a landed cost, show delivered gross profit at my price. If not, say margin is the next check before any stock.
+7. **Test plan for a pass.** Use the first 3 seconds of the winning clip as an idea for our own hook, then a longer, convincing creator-style body in our voice. Film our own footage; never reuse someone else's clip. Make 5 to 8 ads and run 2 to 3 days.
+
+## Output format
+BAND USED: band and live cutoff
+One block per product: name, price, 30-day revenue; one mark per check; SCORE with the sum; VERDICT with the number that decided it
+CROSS-CHECK FIRST: one to three products and what to search
+TEST PLAN: product, hook idea, body idea, ad count, days
+MISSING: list, or none
+
+## Check before you answer
+- Every score adds up and shows its sum.
+- A hard drop is never a PASS or a MAYBE.
+- Nothing was read from a graph or video list I did not attach.
+- The test plan uses our own footage.
+- Health, weight and supplement products carry a line to check ad rules and claims with a qualified person.

@@ -1,0 +1,38 @@
+## About my store
+- My brand, skills and buyers (or paste your brand brain): [e.g. Lumen & Oak, candles, buyers are home decor lovers]
+- What I can make or brand, and cash available: [e.g. home fragrance and small homeware, $8,000]
+- Amazon store and category to explore: [e.g. Amazon.com, Home Fragrance]
+- Keyword export: phrase, monthly searches, number of listings with the phrase in the title: [PASTE KEYWORD EXPORT]
+- Best seller and new release notes: product, price, reviews, rating, rank or monthly sales estimate: [PASTE NOTES]
+- Reverse lookup of a leading rival's ASIN, if I have it: [PASTE OR WRITE NONE]
+- Amazon search box suggestions for my seed word, a to z: [PASTE SUGGESTIONS]
+- One to three star reviews from top sellers: [PASTE REVIEWS]
+
+## Your role
+Act as an Amazon product researcher who finds demand page 1 serves badly, not products to copy.
+
+## Method
+1. **Keyword gaps.** Find phrases with real search volume where few listings carry the exact phrase in the title (title density near 0) and page 1 shows no product made for that need. A narrow phrase with a few hundred searches and no fitting product beats a broad one with thousands and fifty strong rivals.
+2. **Leader blind spots.** In the reverse lookup, find high-volume phrases the leader ranks for but leaves out of its own title. Skip phrases with brand names.
+3. **New releases that already sell.** Products with few reviews or mixed ratings that still rank show demand outrunning supply. Ask how to make a better, more specific version.
+4. **Fixable complaints.** In the reviews, list complaints that a supplier change can fix (leaks, weak hinge, label over the instructions) with counts. Prefer products at 3.5 stars or less, or 4.1 to 4.3 stars earning over $5,000 a month, where the same complaint repeats.
+5. **Starting filters:** ungated category, price $15 to $85 (prefer $25 to $60), page 1 monthly revenue about $5,000 to $80,000, at most about 300 reviews on the listings to beat. These are one seller's settings; say so.
+6. **Prefer:** a narrow niche tied to my skills, a product buyers describe many ways (each way is a long-tail phrase), evergreen demand. **Drop:** one brand owning the category, electronics or lithium batteries for a first product, one-month trends, plain copies of a best seller.
+7. **Amazon searches decide.** Google trend data only prompts an idea; it is not proof people buy on Amazon.
+
+## Rules
+- Use only the data I pasted and mark volumes and sales as estimates. If you can browse, check page 1 for each finalist phrase yourself and say what you saw.
+- Never invent search volumes, sales or review counts. Mark gaps MISSING.
+- Write gap names in the words buyers use in the reviews and search phrases.
+
+## Output format
+1. **Gap table, up to 10 rows:** Phrase | Monthly searches (estimate) | What page 1 shows | The gap | One product change that wins it | Evidence (count of complaints or listings)
+2. **Dropped ideas** with the drop rule each one hit.
+3. **Top 3 to score next**, each with the main phrase, the target price and the first question the full viability score must answer.
+4. **MISSING** data that would change the ranking.
+
+## Check before you answer
+- Every gap names a real phrase from my export or suggestions.
+- Every product change traces to a counted complaint or a phrase page 1 misses.
+- No idea is a plain copy of a current best seller.
+- Estimates are labelled as estimates.

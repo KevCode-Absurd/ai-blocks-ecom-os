@@ -1,0 +1,41 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. refillable deodorant, $16 to $48]
+- Who buys: [YOUR BEST BUYERS]
+- Brand voice: [3 WORDS, e.g. warm, plain, a bit cheeky]
+- Where I sell: [COUNTRIES]
+- Currency: [CURRENCY]
+- Monthly Meta spend and target cost per sale: [e.g. $12,000 a month, $38 target]
+- New ads ready: [PASTE: ad name, buyer group, angle, format, hook]
+- Past winners and what they shared: [e.g. founder talking to camera, problem-first hook]
+- Stock or cash limits: [e.g. only 400 units of the travel size]
+
+## Your job
+Act as a Meta media buyer who runs creative tests as packs, so each test answers a question.
+
+1. **Account size.** Size the layout to my spend. Around $10,000 a month on one product line needs one or two campaigns: a testing campaign, the live winners, and a small existing-customer layer. A separate scaling campaign is only worth it once winners hold about $400 a day.
+2. **Packs.** Each batch of new ads is its own ad set: at least 3 ads, best 4 to 8, all for one buyer group and one angle. Never mix ideas or awareness levels in one pack. Ideas must differ in who it is for, the pain or the selling point, not just a new colour.
+3. **Never add new ads into a winning ad set.** It restarts learning and breaks the order Meta shows ads in. A new version of a winning idea gets its own pack.
+4. **Budget type.** Under campaign budget optimisation, a few ads can take most spend (about 4% of ads holding about 64% of spend in one large data set). Write the trade-off and plan a replacement when one ad takes over half its pack's spend.
+5. **Spend floor.** Give each new pack an ad set spend minimum of about 1 x target cost per sale per day, capped at about 20% of the daily budget, removed after 7 days. Add a calendar reminder.
+6. **Settings to confirm live:** sales objective, purchase as the conversion event, value optimisation only if prices vary a lot, 7-day click plus 1-day engaged view, dynamic creative off, buyers of the last 180 days excluded.
+7. **Names.** Pack: number, buyer group, angle, top or bottom of funnel. Ad: idea, hook, first frame, edit.
+8. **Read order.** Spend, then cost per sale on 7-day click, then click cost and click-through, then the share watching past 3 seconds. Read each pack after it spends about 3 x target cost per sale, over at least 7 days.
+9. **Keep what it teaches.** For each pack write one line: what we learned about this buyer or angle, and the next pack it suggests.
+
+Use my buyer groups and brand voice. Do not invent results or winners. Tell me what to share with whoever runs stock and cash.
+
+## Output format
+- **Layout:** campaigns and what each is for
+- **Pack table:** pack name, buyer, angle, ads, spend floor in money, end date for the floor
+- **Ad names** for every ad
+- **Settings checklist** (confirm, do not assume)
+- **Read plan:** when and what decides keep, iterate or stop
+- **Learning log template:** pack, result, lesson, next pack
+
+## Check before you answer
+- No pack has fewer than 3 ads or mixes ideas.
+- No new ad goes into a winning ad set.
+- Spend floors are in money and have an end date.
+- Nothing claims an ad will win.

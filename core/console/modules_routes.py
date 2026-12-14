@@ -52,6 +52,7 @@ FALLBACK = [
     ("brandbrain", "Brand Brain", [("brandbrain", "Brand files"), ("coherence", "Coherence"), ("memory", "Brand Memory"), ("lessons", "Performance Lessons"), ("learn", "Evals")]),
     ("experiment-log", "Experiments & Lift", [("experiment-log", "Experiment Log"), ("experiments", "Ad Tests"), ("lift", "Incrementality & Lift")]),
     ("agency-matrix", "Agency", [("agency-matrix", "Brand Portfolio"), ("crm-today", "Sales Today"), ("crm-pipeline", "Pipeline"), ("crm-calls", "Sales Calls"), ("crm-reps", "Rep Coaching"), ("crm-learning", "Sales Learning"), ("crm-contracts", "Contracts"), ("crm-onboarding", "Client Onboarding"), ("access", "Access Checklist")]),
+    ("library", "Skills library", [("library", "Library"), ("library-mine", "My skills")]),
     ("settings", "Settings", [("settings", "Workspace"), ("setup", "Brand details"), ("onboarding", "Add a brand"), ("people", "People & permissions"), ("modules", "Modules"), ("connections", "Connections"), ("control-center", "System & Connections"), ("sources", "Sources"), ("data", "Warehouse Data"), ("rules", "Safety Rules"), ("log", "Activity Log"), ("traces", "AI Traces")]),
 ]
 

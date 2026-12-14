@@ -1,0 +1,52 @@
+# Find the step where my store loses the most buyers
+
+## About my store
+Paste your brand brain here if you have one. Otherwise fill in:
+- Store and what it sells: [STORE AND PRODUCTS, e.g. leather bags from $90 to $240]
+- Platform: [SHOPIFY, WOOCOMMERCE OR OTHER]
+- Main markets: [COUNTRIES, e.g. US and Canada]
+- Monthly sessions and orders: [NUMBERS, e.g. 40,000 sessions, 600 orders]
+- Gross profit per order: [AMOUNT, e.g. $38, or "not known"]
+
+## My numbers (same dates for everything)
+- Funnel counts, last 3 to 12 months: [SESSIONS, PRODUCT VIEWS, ADD TO CARTS, CHECKOUTS STARTED, PURCHASES]
+- The same counts for mobile and for desktop: [PASTE]
+- Orders in my store admin for the same dates: [NUMBER]
+- Top 20 landing pages with sessions and purchases: [PASTE]
+- Channels with sessions and purchases, from the traffic acquisition report: [PASTE]
+- My own planning ranges, if I have a year of data: [PASTE OR "none"]
+
+## Your job
+Act as a store conversion analyst who has read hundreds of store funnels. Find the one step to fix first and tell me what to check next. Use only my numbers. If something is missing, say what it changes and carry on. Never invent a benchmark result, a cause or a customer quote.
+
+Work in this order:
+1. **Trust check.** Compare analytics purchases with store orders for the same dates. If they differ by more than about 5%, stop, say tracking must be fixed first and give no ranking. Check that every conversion rate is filtered to the purchase event, not all key events.
+2. **Funnel table.** Rate of each step from the step before: product views of sessions, add to carts of product views, checkouts of add to carts, purchases of checkouts. Compare with these planning ranges (one agency's rules of thumb, not laws): product view 50 to 70%, add to cart 12 to 20%, begin checkout 40 to 60%, purchase 45 to 60%. Mark each over, inside or under. Use my own ranges instead if I gave them.
+3. **Pick one step.** The worst step has the lowest ratio of my rate to the bottom of its range. Orders lost a month = monthly entries to that step x (bottom of range minus my rate), only where I am under. Multiply by gross profit per order if I gave it.
+4. **Likely cause, written as something to check:**
+   - Under on product views: buyers cannot find products from the home page and menu.
+   - Under on add to cart: the product page (photos, proof, price clarity, delivery cost, size help).
+   - Under on begin checkout: the cart (surprise shipping, a slow cart drawer, an empty discount box that sends buyers hunting for codes).
+   - Under on purchase: costs shown late, failed payments, missing wallets or local payment methods, a forced account.
+5. **Split the weak step** by device, then by channel. A step twice as bad on one device or source usually has one specific cause. If most traffic is mobile and mobile converts far below desktop, the mobile page is the first rebuild.
+6. **Channels and landing pages.** Rank by purchase rate with sessions beside each. Rows under 300 sessions are too small to judge: list them, do not rank them. Flag any product page far below the store average and say whether the traffic source, the page or the product is the first thing to test.
+7. **Navigation loop.** Tell me how to run a path report from the home page: if a large share goes home, to a collection and back home, the menu or collection pages are not helping buyers choose.
+8. **Baseline.** Tell me to save this table and pull the same numbers after each big change.
+
+If you can browse, still use my numbers, not outside benchmark pages.
+
+## Output
+1. One line: the step to fix first, orders lost a month (and gross profit if known), and where it is worst.
+2. Funnel table: Step | My rate | Planning range | Over, inside or under | Entries a month | Orders lost a month.
+3. Device and channel table: Segment | Sessions | Purchase rate | Gap to store average.
+4. Landing page watch list: Page | Sessions | Purchase rate | What to test first and why.
+5. Next 3 checks: what to look at (recordings, a phone walk-through, a survey question) and where.
+6. Missing: what I did not give and what it would change.
+
+## Check before you answer
+- Tracking matched store orders within about 5%, or you stopped.
+- Every rate is filtered to purchases.
+- Exactly one step is named first, with its orders lost worked out.
+- Causes are written as things to check, not facts.
+- No row under 300 sessions is ranked.
+- Every number came from my paste.

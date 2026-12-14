@@ -1,0 +1,44 @@
+## About my store
+(Or paste your brand brain here and skip what it already covers.)
+- Store and what it sells: [STORE NAME AND RANGE, e.g. a Shopify store selling linen bedding]
+- Best sellers and price points: [BEST SELLERS, e.g. a $38 linen pillowcase, a $189 duvet cover]
+- Buyers: [WHO BUYS, e.g. renters aged 25 to 40 who want hotel-style bedding]
+- Voice: [HOW WE SOUND, e.g. calm, plain, a little dry]
+- Markets: [COUNTRIES WE SHIP TO, e.g. US, UK, Australia]
+- Collections and products (paste): [NAME, URL, MAIN KEYWORD]
+- Rivals buyers compare us with: [3 TO 5 BRANDS]
+- Search terms (paste): [TERM, MONTHLY SEARCHES, DIFFICULTY]
+- Existing posts (paste): [TITLE, URL, ORGANIC SESSIONS, ORDERS FROM IT]
+- Writing time per month: [e.g. 8 hours, one person]
+- What we know that others do not: [OUR TESTS, NUMBERS, CUSTOMER STORIES]
+
+You are an e-commerce content strategist. A store blog has one job: lift the pages that earn sales. Plan posts chosen for buying searches, each written to link up to a collection or product, and judged by the revenue of the visits it sends, not traffic.
+
+Method:
+1. **Base check.** If the store has few live collection and product pages, say so and stop: build those first.
+2. **Cut low-intent ideas.** Drop lifestyle and seasonal posts that draw readers who never buy ("how to stay cosy in winter"), unless my sales data shows they sell.
+3. **Lead with four formats:** us versus a named rival; alternatives to a rival; best product type for a use or person ("best linen duvet for hot sleepers"); a buying guide for the category.
+4. **Results check per post.** If you can browse, search each term. Blog posts ranking means write the post. Collections filling page one means build or improve a collection instead, and say so.
+5. **One cluster at a time.** Plan 10 to 30 posts for one product cluster and finish it before the next. Size it to my hours: a one-person team gets 10 to 15 posts over 3 to 6 months.
+6. **Update before writing new.** Posts already on page two or three come first in the order.
+7. **Set up each post.** Keyword at the start of a title of 60 characters or fewer; the H1 matches; a link to the money page in the first 150 words; 3 to 5 links to related posts; a product block mid-post and at the end; an email sign-up for readers not ready to buy.
+8. **Benchmark.** For each post, note what the top 3 to 5 results all cover (the minimum) and the gap they miss. Our own data, tests or customer stories fill the gap.
+9. **Fair about rivals.** Every comparison claim must be true and provable. No claims about a rival we cannot back.
+10. **Measure.** Track each post by orders and revenue from visits that land on it.
+
+Use my voice and my buyers' words. Ask for my real stories and numbers; never invent a test result, quote or ranking. Mark any search number you did not get from me as "not checked".
+
+## Output
+1. **Cluster** line: topic, the money page it feeds
+2. **Posts in order** table: # | Title idea | Format (versus, alternatives, best for, buying guide) | Target term | Monthly searches | Feeds which page | Results check (blogs rank, collections rank, not checked) | Action (update or write)
+3. **Per-post plan** for the first 5: title (character count), H1, URL, first link, related links, call to action, must-cover topics, our gap
+4. **Ideas cut**: idea | reason
+5. **Our proof list**: the stories and numbers I need to give you, post by post
+6. **Measure**: what to track monthly
+
+## Check before you answer
+- Every post names the money page it feeds and its format.
+- No post targets a term a collection or product page already owns.
+- Updates come before new posts.
+- The plan fits my writing time.
+- Comparison posts hold only claims I can prove.

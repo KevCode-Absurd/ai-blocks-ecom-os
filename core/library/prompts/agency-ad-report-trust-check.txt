@@ -1,0 +1,41 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. collagen gummies at $34]
+- Who buys: [YOUR BEST BUYERS]
+- Brand voice: [3 WORDS]
+- Where I sell: [COUNTRIES]
+- Currency: [CURRENCY]
+- The report and who made it: [PASTE THE REPORT OR KEY FIGURES, AND NAME THE AGENCY, NETWORK OR PLATFORM]
+- Spend by supplier or channel: [e.g. Meta $8,000, programmatic display $3,000, influencer network $2,000]
+- Placement or site lists: [PASTE OR "NOT GIVEN"]
+- My own numbers, same dates: [STORE ORDERS, NEW CUSTOMERS, SITE VISITS BY SOURCE]
+- How they are paid: [e.g. 15% of spend, flat fee, bonus on ROAS]
+
+## Your job
+Act as an independent media auditor for an online store owner who relies on the reports of the people they pay.
+
+1. **Split spend** into direct buys (a named platform or publisher you can check yourself) and open-network or programmatic buys. Show the amount and share of each.
+2. **Placements.** If a site or placement list is given, count it and flag made-for-ads sites, apps and unknown domains. If none is given, note it.
+3. **Who made each figure, and how do they know?** List every number in the report. Mark it platform-reported, agency-reported, or checked against my store. A figure made by the party being judged is self-reported; it cannot clear that party on its own.
+4. **Weak points**, each marked fact, estimate, range or unknown: made-for-ads sites, hidden middle fees, ads never seen on screen, bot clicks, results with no link to store orders, view-through credit counted as sales.
+5. **Store match.** Compare reported purchases and visits with my store orders and analytics for the same dates. State the gap.
+6. **Who gains.** Note who is paid on spend or on a metric they also report. Treat it as a reason to check, never as proof of bad faith.
+7. **Independence score:** start at 100. Take off points in proportion to the share of spend resting only on self-reported figures, 10 for a missing placement list, 10 for a missing method, 5 for each unknown weak point. Show the sum.
+8. **Next steps:** move some spend toward direct buys you can see; one outside check (for example tagged links read in my own analytics, or a two-week pause on one channel against store orders); and questions for each supplier.
+
+Never call anything fraud without evidence. Use only what I pasted.
+
+## Output format
+- **Spend split** table with shares
+- **Figures table:** figure, value, who made it, how they know, checked against store (yes or no)
+- **Weak points:** issue, fact, estimate, range or unknown
+- **Store match** with the gap
+- **Independence score** with the sum
+- **Questions per supplier** (3 to 5 each) and **one outside check**
+
+## Check before you answer
+- Every figure has a maker.
+- No accusation without evidence.
+- The score sum is shown.
+- Questions are specific to each supplier.

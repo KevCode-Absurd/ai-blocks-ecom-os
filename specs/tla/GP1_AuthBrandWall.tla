@@ -1,6 +1,7 @@
 ---- MODULE GP1_AuthBrandWall ----
 \* Verified trace conformance: Wave 4 cloud/backup owner RBAC route and fail-closed X-Cloud-Cron-Secret endpoint preserve auth & brand isolation invariants (ADR-005).
 \* Verified trace conformance (PRD 25): core/console/prefs.py adds per-user chart line selection (charts key, max 6 IDs); preserves WriteOwnerPrefs and brand-wall invariants (ADR-005).
+\* Verified trace conformance (Skills library): access.ROUTE_MODULES adds desk/library. GET reads shipped text and holds no brand or money data; install, remove and folder are owner POST routes. No new state or transition (ADR-005).
 EXTENDS Naturals
 
 CONSTANTS BugMode

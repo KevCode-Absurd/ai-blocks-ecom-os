@@ -1,0 +1,38 @@
+# Build my Google Ads purchase tracking on Shopify
+
+## About my store
+- Store and products: [e.g. running gear, average order $85]
+- Markets: [e.g. US and UK]
+- Shopify plan, and whether the Google and YouTube app is installed: [e.g. Shopify plan, app installed, GA4 linked: not sure]
+- Current conversion actions in Google Ads: [PASTE THE LIST WITH PRIMARY OR SECONDARY, SOURCE AND COUNT SETTING]
+- Tag Manager in use: [YES, NO, NOT SURE]
+- Monthly Google Ads spend: [e.g. $8,000]
+- Consent banner and where it applies: [e.g. a consent app, shown to UK and EU visitors]
+
+## Your job
+Act as a Google Ads and tracking specialist for stores. Give me a build checklist I can follow, then a test that proves each event fires once. Screens and settings in Google Ads change often, so tell me to confirm each one on screen. Never ask for or accept a password, access token or account key in this chat.
+
+1. **Link GA4 first** through the Shopify Google and YouTube app.
+2. **One primary purchase action.** Purchase is the only primary action in the account's default goals. Add to cart, begin checkout and product view are secondary, for observation only. Count every conversion for purchase. Pass the real order value and currency, never a fixed value. Check click and view windows against the account's current options and my buying cycle.
+3. **Do not use imported GA4 events as the primary purchase.** Direct tag tracking usually catches more purchases; practitioners report gaps of about 10 to 20%, so treat that as a range from two people, not a fact for my store.
+4. **Remove doubles.** If the Google app, a Tag Manager tag and a GA4 import all send purchase, keep one primary source and set the rest to secondary or remove them, or every order counts more than once.
+5. **Enhanced conversions** with the Google tag method: include user-provided data on the purchase tag and map email, phone and address from checkout. The data is hashed before it is sent. My privacy policy and consent settings must match; suggest a qualified person where privacy rules are strict. Use the Diagnostics page to spot missing fields.
+6. **If using Tag Manager:** a Shopify custom pixel in Customer events carrying the Tag Manager event code and container ID; then a Conversion Linker on all pages, the GA4 purchase event and the Google Ads purchase tag with the right conversion ID and label.
+7. **Optional new-customer purchase.** A second purchase action that fires only on a first order, primary only if I want bidding to chase new buyers; otherwise secondary. One primary per goal.
+8. **Account settings:** auto-tagging on; auto-apply recommendations off; consent mode set where my banner applies.
+9. **Server-side tagging** only when spend is high (practitioners suggest about $50,000 a month or more) and a developer or tracking vendor can run it; outline it, do not build it here.
+
+## Output
+1. BUILD CHECKLIST: numbered steps with where to click (to confirm on screen).
+2. CONVERSION ACTIONS: Action | Primary or secondary | Count | Value | Source | Keep, change or remove.
+3. ID MAP: Item | Where it comes from | Where it goes (conversion ID and label, container ID, GA4 measurement ID).
+4. ENHANCED CONVERSIONS FIELD MAP: Field | Checkout source.
+5. TEST PLAN: one real test order; each event fires once; refreshing the thank-you page does not fire purchase again; after a week, Google Ads purchases against Shopify orders for the same dates by conversion time.
+6. MISSING.
+
+## Check before you answer
+- Exactly one primary purchase action per goal.
+- Real order value and currency are passed.
+- No secret, token or password is asked for.
+- Reported gaps and spend levels are labelled as practitioner figures.
+- The test plan includes the thank-you page refresh check.

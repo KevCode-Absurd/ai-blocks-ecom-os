@@ -94,6 +94,9 @@
     "crm-contracts": { js: "screens/crm_contracts.js", deps: CRM_DEPS },
     "crm-onboarding": { js: "screens/crm_onboarding.js", deps: CRM_DEPS },
     access: { js: "screens/access.js", deps: CRM_DEPS },
+    // Skills library
+    library: { js: "screens/library.js", css: "screens/library.css" },
+    "library-mine": { js: "screens/library.js", css: "screens/library.css" },
   };
 
   /* Screens whose first paint reads a lot (the Simulator's vector map is ~860 KB): never warmed on hover, only opened
@@ -107,6 +110,8 @@
   const ICO_EXP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v5.5L5.2 17a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 8.5V3"/><path d="M8 14h8"/></svg>';
   const ICO_BOARD = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="9.5" y="4" width="5" height="11" rx="1.5"/><rect x="16" y="4" width="5" height="7" rx="1.5"/></svg>';
   const ICO_LAUNCH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19c1.5-4 4-7 9-9l4-4 1 1-4 4c-2 5-5 7.5-9 9z"/><path d="M14 10l-4-4M7 14l-2-2M10 17l2 2"/></svg>';
+
+  const ICO_LIB = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M9.5 4v16"/><path d="M14 4.6l4.6 15"/><path d="M3 20h18"/></svg>';
 
   const HUBS = [
     {
@@ -324,6 +329,18 @@
             { id: "access", label: "Access Checklist", hint: "The client access checklist.", keywords: "access checklist bm permissions client" },
           ],
         },
+      ],
+    },
+    {
+      id: "library",
+      label: "Skills library",
+      icon: ICO_LIB,
+      standalone: true,
+      about: "Skills, prompts, agents and workflows for an online store. Pick one, see what it makes, and install it in Claude on this computer.",
+      guide: "skills-library",
+      tabs: [
+        { id: "library", label: "Library", hint: "Pick a job. See what it makes. Install it.", keywords: "skills library prompts agents workflows install download creative image ads video editing photo shoot landing page pdp brand brain email cro seo google meta" },
+        { id: "library-mine", label: "My skills", hint: "What you installed, and your own folders.", keywords: "my skills installed own folder add claude" },
       ],
     },
     {

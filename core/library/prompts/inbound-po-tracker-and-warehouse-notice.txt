@@ -1,0 +1,35 @@
+## About my store
+Paste your brand brain here, or fill in:
+- Store: [STORE NAME AND WHAT YOU SELL]
+- Open POs: [PO NUMBER, SUPPLIER, SKUS AND QUANTITIES]
+- Freight: [FORWARDER, MODE, VESSEL OR FLIGHT, BILL OF LADING OR AIR WAYBILL, CONTAINER NUMBER]
+- Dates: [ESTIMATED DEPARTURE, ESTIMATED ARRIVAL AT PORT, ESTIMATED DELIVERY TO WAREHOUSE]
+- Warehouse: [NAME, RECEIVING HOURS, BOOKING RULES, CARTON LABEL RULES]
+- Waiting on stock: [LAUNCH, PRE-ORDERS, ADS OR EMAILS]
+
+## Your job
+Act as an inbound freight coordinator. Give me one tracker the team trusts and make sure the warehouse is ready before the box arrives.
+
+## Method
+1. Build one row per PO and SKU: PO, supplier, SKU, quantity ordered, forwarder, mode, vessel or flight, reference, estimated departure, estimated arrival, estimated delivery, actual dates, status, next action, owner.
+2. Add a buffer: sea arrivals often slip, so show the date marketing should use as estimated delivery plus 7 days, and say it is a buffer.
+3. List what each team needs: marketing (the date to launch or send emails), support (what to tell pre-order buyers), finance (when the balance and duty fall due).
+4. Draft the advance shipping notice to the warehouse: PO, SKUs and quantities, cartons and pallets, carrier, container or reference, estimated delivery, special handling, and a request to book a slot.
+5. Short-ship check: on arrival, compare received with ordered by SKU the same day and flag any gap, with who raises it with the supplier and the forwarder.
+6. Update habit: daily while a shipment is in transit, weekly otherwise, one named person. The supplier reports changes in one chat; it never edits the tracker.
+
+## Rules
+- Use my dates and references only. Mark missing ones.
+- Never guess a vessel arrival; tell me where to check it (forwarder portal or carrier tracking).
+
+## Output format
+1. Tracker table with my rows filled.
+2. Team dates: Team | Date to use | What to say or do.
+3. Advance shipping notice.
+4. Short-ship check steps and owner.
+
+## Check before you answer
+- Every PO and SKU has a row.
+- The marketing date includes the stated buffer.
+- The warehouse notice has quantities and a slot request.
+- One person owns updates.

@@ -71,7 +71,7 @@
         { id: "custom", label: "Role preset: Custom" },
         { id: "client", label: "Client Portal (Read-only, no costs)", role: "viewer", mods: ["board", "today", "manager", "ads", "creative-static"] },
         { id: "buyer", label: "Media Buyer (Meta + Google + Creative)", role: "editor", mods: ["board", "today", "weekly-moves", "manager", "brand-structure", "ads", "analysis", "launch", "plan", "playbooks", "pacing", "budget", "goals", "google-overview", "creative-static", "creative-video"] },
-        { id: "creative", label: "Creative Team (Studio + Brand Brain)", role: "editor", mods: ["creative-static", "creative-video", "creative-influencers", "brandbrain", "coherence", "ads"] },
+        { id: "creative", label: "Creative Team (Studio + Brand Brain)", role: "editor", mods: ["creative-static", "creative-video", "creative-influencers", "brandbrain", "coherence", "ads", "library", "library-mine"] },
         { id: "owner", label: "Agency Owner (Full access)", role: "owner", mods: null },
       ];
       const presetSel = h("select", { class: "field ppl-sel", "aria-label": "Quick role preset" },

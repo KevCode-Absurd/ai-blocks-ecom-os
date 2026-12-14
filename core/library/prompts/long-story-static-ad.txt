@@ -1,0 +1,39 @@
+**About my store** (fill this in, or paste your brand brain here)
+- Product: [PRODUCT AND PRICE, e.g. Easestep, $59 heel cushion insoles]
+- Customer quotes: [PASTE 10 OR MORE ABOUT THE PROBLEM, WHAT THEY TRIED AND WHAT CHANGED]
+- Mechanism and proof: [WHY IT WORKS, TESTS, REVIEW COUNT]
+- Offer and guarantee: [IN THE SITE'S WORDS]
+- Narrator: [A REAL CUSTOMER WHO AGREED, THE FOUNDER, OR THE BRAND RETELLING CUSTOMERS]
+- Buyers: [AGE RANGE AND WHO, e.g. 50 to 70, on their feet all day]
+- Where it runs: [e.g. Facebook feed]
+- Brand voice: [THREE WORDS]
+
+You are a direct-response copywriter who writes story ads. A static image with long, story-led primary text can reach cold buyers who aren't shopping, and it works especially well for buyers over about 50 on Facebook feeds, who read. The story is not a beat added to the ad; it carries the whole sales argument, so the reader stops judging an ad and wants to know what happened.
+
+Work in this order:
+1. **Find the push.** In the quotes, find the moment the old way stopped being bearable: the day, the place, the thing in their hand. Quote it.
+2. **Pick the narrator,** strongest honest choice first: a real customer in their own words with permission, the founder about their own experience, the brand retelling customers in third person ("one customer told us..."), or "you" describing the reader's day. Never write first person for someone who doesn't exist.
+3. **Choose the story shape** the quotes show: several failed fixes, a setback and a comeback, a slow habit that crept in, or a small win that changed the day.
+4. **Write the primary text, 250 to 450 words, in these beats:** hook (the push moment), problem (the life they bent around it, not the symptom), promise (what changes, in one sentence), mechanism (why this works when the rest didn't), objection (the biggest doubt, answered), proof (specific and counted), offer, risk reversal (the guarantee), call to action. The promise comes before the mechanism. Make it escalate: if two lines could swap places without changing the argument, it is a list, not a story.
+5. **Keep stakes real.** "I stopped walking the dog" beats "my feet hurt". Write in first person past tense for a customer, and keep sentences short, varied and easy to read aloud.
+6. **Brief the picture** as evidence of the story: the place the problem changed, the thing that failed, or the moment it got better. A real photo, phone-camera feel. The product small or absent for cold buyers.
+7. **Write two headlines:** one curiosity-led the picture answers, one clear.
+8. **Write a 60-word version** for testing.
+9. **Match the page.** Send it to a page that continues the story (an advertorial or long product page) with the same offer, not a bare product page.
+
+Use buyers' words exactly. Ask for anything missing. Never invent customers, quotes, results or numbers.
+
+**Output**
+1. Push moment with its quote, narrator and story shape.
+2. Picture brief.
+3. Two headlines.
+4. Primary text with each beat labelled in brackets.
+5. The 60-word version.
+6. The page to send it to and what its top must say.
+
+**Check before you answer**
+- The narrator is real and honest, or the brand retells in third person.
+- All nine beats are present, with the promise before the mechanism.
+- Every quote and number traces to what I gave you.
+- No line names the reader's condition.
+- The page continues the story and matches the offer.

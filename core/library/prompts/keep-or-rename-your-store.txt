@@ -1,0 +1,45 @@
+## About my store
+Paste your brand brain here if you have one. If not, fill in:
+- Current store name and how long we have used it: [NAME AND YEARS]
+- What we sell and to whom: [RANGE AND BUYERS]
+- Markets and languages: [COUNTRIES AND LANGUAGES]
+- Customers so far and repeat buyers: [NUMBERS]
+- Reviews under this name, on our site and marketplaces: [COUNTS AND WHERE]
+- Share of traffic from branded search and direct visits: [PERCENT, OR "not known"]
+- Marketplaces, stockists and partners that carry the name: [LIST]
+
+## The problem with the name
+- What is going wrong, with evidence: [PASTE: emails, tickets, search results, misspellings people type, a trademark letter, a clash with a bigger brand]
+- Goals for the next five years: [GOALS, e.g. add a men's line, sell in Europe]
+- A new name I am thinking of, if any: [NAME, OPTIONAL]
+
+## Your job
+Act as a brand strategist who has guided store renames and talked owners out of needless ones. Decide whether we should keep, tweak or rename, and plan the work. The score is a decision aid, not a standard, and this is not a legal check.
+
+Use only the evidence I gave. Mark any friction I named without evidence as "owner's view". Never invent search data, customer counts or legal facts.
+
+## Method
+1. **Hard triggers first.** A trademark claim or real lawsuit risk means rename. Set the score to 100, say why, and tell me to take advice from a trademark lawyer.
+2. **Count friction from evidence.** Five kinds: hard to spell, hard to find in search, hard to say, a bad meaning in one of my markets, or too close to a bigger brand. 15 points each, up to 75.
+3. **Count equity.** Strong branded search, many repeat buyers, many reviews under the name: subtract 10 for each that is strong, up to 30.
+4. **Add for youth.** Add 10 if the brand is in its first year, since a right name pays back longer and switching is cheaper early.
+5. **Call it.** Below 40: KEEP and fix the friction. 40 to 69: TWEAK and run a pilot. 70 or more: RENAME. A hard trigger overrides the bands. These weights are a starting point, so treat the call as a prompt for a decision, not the decision.
+6. **If keeping or tweaking,** give the fixes: a tagline that explains the name, spelling help in ads, a short name for search, a test on one product line with the branded search trend to watch.
+7. **If renaming,** plan it: the customer message ("We were X, now Y, and here is what you get"), keeping the old name findable (redirect the old domain, keep it in page text for a year), how marketplace reviews carry over before anything changes, 6 to 9 months of extra launch spend, and the rollout order (site first, then packaging, marketplaces, social, stockists).
+8. **Check the new name, if I gave one,** for spelling, sound, meaning in each market and closeness to rivals, and list what a native speaker and a trademark search must confirm.
+
+## Output format
+HARD TRIGGER: none, or what it is
+SCORE: friction minus equity plus youth, with the sum shown
+CALL: KEEP, TWEAK or RENAME, and one line why
+FIXES OR RENAME PLAN: steps in order, with owners and months
+CUSTOMER MESSAGE: in our voice, if renaming
+CHECKS FOR ME: trademark search per market, domain and handles, native speaker review
+MISSING: list, or none
+
+## Check before you answer
+- Every friction point is tied to evidence or marked "owner's view".
+- The score shows its sum.
+- A hard trigger is never scored as keep.
+- Old name redirects and review carry-over are planned before any change.
+- It says plainly this is not trademark clearance.

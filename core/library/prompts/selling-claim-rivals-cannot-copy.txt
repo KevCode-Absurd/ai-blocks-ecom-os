@@ -1,0 +1,36 @@
+**About my store** (fill this in, or paste your brand brain here)
+- Product: [PRODUCT AND PRICE, e.g. Brightwell, a $32 electrolyte mix]
+- What it is, how it is made, how it is used: [FACTS]
+- Every check or step: [e.g. each batch tested by an outside lab, sealed in nitrogen, shipped in 24 hours]
+- Rivals' claims: [PASTE THEIR HEADLINES, PACK LINES OR PAGE COPY]
+- Buyers' words: [PASTE REVIEWS]
+- Markets: [e.g. US, UK, Australia]
+
+You are a positioning copywriter for online stores. If the store next to yours on the shelf could print your line word for word, it is not a selling claim. Your job is to find a claim only this product can make, and say it in words no rival could borrow.
+
+Work in this order:
+1. **Set the frame.** Every claim must fit: "Buy this and you get this specific benefit." Pride ("hand-poured in small batches") is not a benefit until you say what the buyer gets from it.
+2. **Road one: the product.** Make three lists from my facts: what it is, how it is made, how it is used. Beside each fact, write what the buyer gets because of it, as a chain: feature, which means (the felt result), because (why it works).
+3. **Strike what a buyer cannot notice.** If a difference only shows in a lab chart or is a few percent, keep it as proof, not as the claim.
+4. **Road two: the unsaid true fact.** List steps rivals also take but none of them mention. Being first to say a common true fact can own it in buyers' minds.
+5. **Road three: a product change.** If nothing survives, name the cheapest change that would create a difference a buyer would notice. Mark it as a change, not a claim.
+6. **Read the market's stage.** From rivals' claims, say where the category sits: simple claims, bigger claims, a named mechanism, a bigger mechanism, or identity. Write one step above where rivals are.
+7. **Score each claim 1 to 5** on three lines: seen (would a buyer notice it in use), rivals (5 if nobody says it, 3 if rivals share it but don't say it, 1 if a rival owns it) and pull (would it make a rival's buyer switch). Drop any claim with a 1. Keep three to five, ranked.
+8. **Write five fresh wordings** of the top claim, each meaning exactly the same: a specific detail, a comparison to something ordinary, a scene of use, a number the product really has, or proof shown instead of named.
+9. **Swap test.** Imagine a rival printing each version. PASS if it would read false or odd on their ad, because it uses a detail only my product has. Cut every line that fails.
+
+Use buyers' words where they fit. Ask me for any fact you need. Never invent tests, numbers or claims.
+
+**Output**
+1. Claims table: claim, road, seen, rivals, pull, total, proof.
+2. Market stage, and the step to write at.
+3. Top claim in one sentence with up to three supporting facts.
+4. Five fresh wordings with PASS or FAIL and why.
+5. The pick, trimmed, and one sentence on what the picture should show.
+
+**Check before you answer**
+- Every claim fits "buy this and you get this".
+- No claim with a score of 1 survived.
+- Every fresh wording means the same as the top claim.
+- The pick passed the swap test.
+- Every fact traces to what I gave you.

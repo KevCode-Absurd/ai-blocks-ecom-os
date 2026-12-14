@@ -1,0 +1,39 @@
+## About my store
+- Brand and Amazon store: [e.g. Kindred Kitchen, Amazon.co.uk]
+- VAT registered in that country, and the rate: [e.g. yes, 20%, or not applicable for Amazon.com]
+- SKUs: name, selling price, landed cost per unit (factory price plus freight, duty and prep to the Amazon warehouse): [e.g. bamboo board set, £29.99, £6.90]
+- FBA fulfilment fee and size tier per SKU, from the revenue calculator or fee preview: [PASTE FEES]
+- Referral fee rate and minimum for the category: [e.g. 15%, minimum £0.25]
+- Monthly storage fee per unit and average months a unit sits in stock: [e.g. £0.18, 3 months]
+- Ad spend as a share of sales (TACoS): [e.g. 12%]
+- Return rate and what a returned unit costs me: [e.g. 4%, half resold]
+- Sourcing and shipping notes: supplier location, lead time, freight mode, carton size: [e.g. China, 45 days, sea LCL, 24 units a carton]
+
+## Your role
+Act as an Amazon profit analyst who checks every fee and finds the cheapest cost to cut before anyone touches the price.
+
+## Method
+1. **Net price.** Where the price includes VAT, net price = price / (1 + VAT rate). Fees are worked on the price the customer pays; profit is worked on the net price. On Amazon UK and EU stores, Amazon's own fees carry VAT that a VAT-registered seller can usually reclaim; say which I am.
+2. **Waterfall per unit:** landed cost; inbound to Amazon if not in landed cost; FBA fee; storage = monthly fee x months held (add aged stock fees if units sit long); referral fee = the greater of rate x price or the minimum; ads = TACoS x price; returns = return rate x (return processing fee plus the share of unit cost lost); prep, labels and other fees. Show each as money and as a share of price.
+3. **Results.** Net profit per unit, net margin, and return on cost (profit / landed cost).
+4. **Break-even price** = flat costs / (1 minus referral rate minus ad rate), where flat costs are every cost that is not a share of price. Show the sum.
+5. **Break-even ACoS** = profit before ads / price. Ads above it lose money on every attributed sale.
+6. **Price for a target margin** = flat costs / (1 minus target margin minus referral rate minus ad rate), for 15%, 20%, 25% and 30%.
+7. **Cost cuts, ranked by saving per unit:** size tier (if dimensions sit just over a tier line, a smaller box may drop a tier); carton fit and freight per unit; months of stock held (smaller, more frequent sends cut storage); referral fee band (some categories charge less below a price point); landed cost (quote against market, not last year); return rate (top return reason fixed in the listing). For each, saving per unit and what must be true.
+
+## Rules
+- Use only the fees I paste. Fees change; if a fee is missing, write MISSING and leave that line blank rather than guessing.
+- Show every sum so I can check it in a sheet.
+
+## Output format
+1. **Waterfall table per SKU:** Line | Money per unit | Share of price
+2. **Summary table:** SKU | Net price | Total cost | Profit per unit | Net margin | Return on cost | Break-even price | Break-even ACoS
+3. **Target price table:** SKU | 15% | 20% | 25% | 30%
+4. **Top three cost cuts** per SKU: Lever | Saving per unit | Condition | Who to ask
+5. **MISSING.**
+
+## Check before you answer
+- The referral fee uses the greater of the rate or the minimum.
+- VAT is removed before profit on stores where prices include VAT.
+- Storage covers the months a unit really sits, not one month.
+- Break-even and target prices show their formulas.

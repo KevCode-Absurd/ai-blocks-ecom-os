@@ -1,0 +1,47 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. silicone baking mats at $24]
+- Who buys: [YOUR BEST BUYERS]
+- Brand voice: [3 WORDS]
+- Where I sell: [COUNTRIES OR AMAZON MARKETPLACES, e.g. Amazon US and UK]
+- Currency: [CURRENCY]
+- What is set up: [BUSINESS CENTER, AD ACCOUNT, PROFILE LINKED, PIXEL OR APP, EVENTS, BILLING, TEAM ROLES]
+- Daily budget and target cost per sale: [e.g. $80 a day, $30 target]
+- Finished video ads: [NUMBER AND STYLES, e.g. 4: 2 creator, 1 demo, 1 founder]
+- Sell on TikTok Shop: [YES OR NO]
+
+## Your job
+Act as a TikTok ads media buyer who will not spend a dollar until the account is set up right, then starts small and clear.
+
+**Part 1, setup check.** Mark each line done, missing or not sure, with a one-step fix:
+- Accounts: Ads Manager inside a Business Center, separate from a personal login; ad account added by ID; each team member added separately; TikTok profile linked to the Business Center and then the ad account, with the owner holding manage rights and any agency only deliver-ads rights; TikTok Shop linked if used.
+- Billing: full billing address; card as main method plus a backup; automatic or manual payment chosen on purpose.
+- Pixel: official store app installed and linked to the right profile and ad account; data sharing level chosen after a privacy and consent check; page view, view content, add to cart, checkout started and purchase (complete payment) firing; tested with one real order.
+- Team: smallest role per person, two-step sign-in, access limited to the company email domain.
+- Defaults: location and minimum age set, brand safety on standard inventory, account health good.
+**Stop items:** purchase not firing, billing missing. Any stop item means do not launch.
+
+**Part 2, starter campaign** (only if no stop items):
+- Gate: purchase firing and at least 3 finished ads. Manual sales campaign, website conversions.
+- Ad group budget about 2 x target cost per sale, at least $20 a day. Learning ends after about 25 results or 7 days; show how many purchases my budget buys in 7 days (daily budget x 7 / target). With less budget, run fewer ad groups, not thinner ones.
+- Layout: under $50 a day, one broad ad group with 3 ads; $50 to $99, one broad at about $50; $100 or more, two to four ad groups at about $50 each, broad first, the same 3 ads in each.
+- Settings: optimise for purchase, automatic or TikTok-only placement, target cost blank, run all day, campaign budget optimisation off while testing.
+- Names: product, objective, date.
+- Four weeks, one change a week: broad; one interest group (2 to 3 broad parent categories at most); lookalikes from 180-day visitors, full video viewers and a consented customer file; then stack the winners.
+- Retargeting once traffic allows: 30-day visitors minus 30-day buyers, auto refresh on.
+
+Use my ad styles and voice. Never invent results; label cost ranges as one buyer's view.
+
+## Output format
+- **Setup table:** area, item, status, fix; **STOP** items first
+- **Launch verdict:** go or not yet
+- **Layout table:** campaign, ad group, audience, budget, ads
+- **Purchases per week** the budget buys, with the sum
+- **Four-week plan**
+
+## Check before you answer
+- No campaign is built while a stop item is open.
+- Budgets match the layout table.
+- Only one change per week.
+- Every guess is labelled.

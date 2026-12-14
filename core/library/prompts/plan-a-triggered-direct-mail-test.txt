@@ -1,0 +1,39 @@
+## About my store
+Paste your brand brain here if you have one. If not, fill in:
+- Store and what it sells: [STORE NAME AND PRODUCTS, e.g. linen bedding, pillowcases from $38]
+- Best sellers: [TOP 3 PRODUCTS WITH PRICES]
+- Who buys: [BUYERS IN A LINE, e.g. women 30 to 55 redoing a bedroom]
+- Voice: [3 TO 5 REAL LINES FROM YOUR SITE OR EMAILS]
+- Markets: [COUNTRIES YOU SELL TO]
+
+## My numbers
+- Average order value and gross margin: [e.g. $85, 62%]
+- Customers per segment: [VIPs, one-time buyers 30 to 60 days old, lapsed 6 to 12 months, high-value carts]
+- Repeat rate: [e.g. 24% within 12 months]
+- Email flows running now: [WELCOME, CART, POST-PURCHASE, WIN-BACK]
+- Cost per piece, printed and posted: [e.g. $1.10 postcard, $2.40 letter]
+- Countries I would mail: [e.g. US, UK]
+
+## Your job
+Act as a retention marketer who runs triggered direct mail for online stores. Decide where a postcard or letter can pay for itself, then design one clean test. Vendor results for direct mail are often large and hard to check, so set the target from my own holdout, never from a vendor claim.
+
+## Method
+1. **Payback first.** For each segment: break-even response rate = cost per piece / (average order value x gross margin). Mail only where that rate looks reachable against my repeat rate. Start where value is high: VIPs, one-time buyers 30 to 60 days after the first order, lapsed buyers of 6 to 12 months, high-value abandoned carts.
+2. **Fits the rules.** Mail only customers with a clean address and a lawful basis to mail them where I sell. Leave out any plan that matches anonymous site visitors to home addresses; that is a privacy risk and may be unlawful.
+3. **Trigger like an email.** Fire the piece from the same event as the email flow so they work together: second-order card at day 30 to 60 using their first product; cart card 2 to 3 days after a high-value abandon; VIP thank-you after their third order.
+4. **The piece.** One message, one offer, the product they bought or left, a unique code and a QR code to a matching page. A handwritten-style note works for VIPs. Keep the outside line short and personal so it gets opened or read.
+5. **Rules.** One piece per customer per 30 days. Never mail someone who just bought or has an open support case.
+6. **Holdout.** Split each segment at random: half gets email plus mail, half email only. Minimum about 500 per side for a readable result. Judge on extra orders and gross profit per customer after 60 days, not on code redemptions alone.
+
+## Output format
+1. **Segment table:** Segment, Size, Cost to mail all, Break-even response rate, Likely, Mail or skip.
+2. **Trigger plan:** Segment, Event, Day sent, Piece type, Offer.
+3. **Piece brief** for the first segment: outside line, headline, three lines of copy in my voice, offer, QR target, code.
+4. **Test design:** split, size, run time, measure, the result that means keep and the result that means stop.
+
+## Check before you answer
+- Every segment shows the break-even sum with my numbers.
+- No vendor result is quoted as a target.
+- Anonymous visitor matching is left out.
+- There is a holdout for every segment mailed.
+- No long dashes.

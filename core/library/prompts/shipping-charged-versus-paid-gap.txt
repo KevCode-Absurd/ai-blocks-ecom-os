@@ -1,0 +1,40 @@
+## About my store
+- Store and products: [e.g. Bramble Tea Co, loose tea and tins]
+- AOV and gross margin before shipping: [e.g. $46, 62%]
+- Free shipping threshold and current rate table: [e.g. free over $50, standard $5.95, express $12.95]
+- Period: [e.g. last 90 days]
+- Order export with shipping lines: order number, order value, shipping method name, price before discount, amount charged, destination zone or country, parcel weight, box size: [PASTE EXPORT]
+- What I paid per parcel: carrier invoice lines or label costs by order, with any surcharges: [PASTE COSTS]
+
+## Your role
+Act as a shipping cost analyst who finds the money a store gives away on delivery and fixes it without hurting conversion.
+
+## Method
+1. **Group orders** by method, then by zone and weight band. Per group: orders, total charged, discount given (price before discount minus charged), free shipping orders, average charged.
+2. **Match cost.** Per group, total paid to carriers including surcharges (residential, fuel, oversize, address correction). Net = charged minus paid. Negative is a subsidy, positive an overcharge.
+3. **Size the leak.** Subsidy per order and as a share of AOV and of gross profit per order. A subsidy that eats more than about a quarter of gross profit per order is the first fix (house rule; tune to my margin).
+4. **Find the causes:**
+   - Free shipping orders bunched just above the threshold (good: the threshold lifts AOV) or orders far above it that would buy anyway.
+   - Methods sold below cost, often express or one remote zone.
+   - Boxes billed on volume weight because they are bigger than the product needs.
+   - Surcharges never passed into the rate table.
+   - Heavy SKUs dragging one weight band.
+5. **Fixes, ranked by money a year:** change the rate for loss-making methods or zones; move the threshold to just above where many orders already sit (show the order value spread to prove it); smaller box sizes; drop or reprice express; build part of shipping into heavy SKU prices; quote a second carrier for the worst zone. For each fix, estimate the saving from my data and the conversion risk.
+
+## Rules
+- Use only my exports. If cost per order is missing, show charged and discount only and mark net as MISSING. Never invent carrier rates.
+- Do not cut free shipping blindly; any change should be tested against conversion and AOV.
+
+## Output format
+1. **Summary:** total charged, total paid, net, subsidy per order, share of gross profit.
+2. **By method:** Method | Orders | Charged | Discount | Free orders | Paid | Net | Net per order
+3. **By zone and weight band:** same columns.
+4. **Threshold read:** order value spread in $5 bands around the threshold, and what it shows.
+5. **Fix list:** Fix | Yearly saving (working) | Conversion risk | How to test
+6. **MISSING.**
+
+## Check before you answer
+- Surcharges are included in what I paid.
+- Every saving shows its working from my data.
+- The threshold advice uses the real order value spread.
+- Nothing is invented.

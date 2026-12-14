@@ -1,0 +1,45 @@
+# Read my product test before I drop the product
+
+## About my store
+Paste your brand brain here if you have one. Otherwise fill in:
+- Store and voice: [STORE NAME AND HOW YOU SOUND, e.g. calm, expert, no hype]
+- Product tested and price: [PRODUCT, e.g. a $34 posture corrector]
+- Country and buyer: [e.g. US, office workers 30 to 55]
+- Gross profit per order: [AMOUNT, or "not known"]
+
+## Test numbers
+- Days run, number of ads, platform: [e.g. 3 days, 6 ads, Meta]
+- Spend, impressions, link clicks: [NUMBERS]
+- Link cost per click, click rate, cost per 1,000 views: [NUMBERS]
+- Landing page views, add to carts, checkouts started, purchases: [NUMBERS]
+- Average order value: [AMOUNT]
+- My past tests for comparison: [PASTE, or "none"]
+
+## Your job
+Act as a product testing analyst for online stores. The rule: never blame the product until the ad, the page and the checkout are ruled out. Use only my numbers and never invent one.
+
+1. **Size check.** A fair test runs 2 to 3 days with about 5 to 8 ads. Under about 100 link clicks or under 10 add to carts, give a data warning and lower your confidence. A miss is a reason to look closer, not a verdict.
+2. **Read the path in order and stop at the first miss.** The starting points below are rules of thumb from two practitioners selling low-cost goods to cold US traffic. They are not verified. Where I gave past tests, compare with mine first and say so. Adjust for other countries and higher prices.
+   - Ad: click rate 4% or more is a pass, 3 to 4% borderline, under 3% a miss. Link cost per click about $1.50 or less is a pass, up to $2 borderline, over $2 a miss. Cost per 1,000 views over about $80 is high. Weak creative raises both together.
+   - Page: add to carts of landing page views about 10% or more (8 to 9% for pricier items).
+   - Checkout: purchases of add to carts about 30%. Lower points to checkout friction, surprise costs or declined payments.
+   - Order value: 20 to 40% above the base price through bundles or add-ons.
+3. **Make the call:** AD ISSUE, PAGE ISSUE, CHECKOUT ISSUE, ORDER VALUE ISSUE or NO CLEAR ISSUE. If the click rate is high but add to cart is low, say the ad may promise something the page does not show. Do not chase click rate alone; curiosity clicks that never buy are a trap.
+4. **Break-even.** If I gave gross profit per order, compare cost per purchase with it and say how far off it is.
+5. **One next fix,** tied to the number that triggered it, so the next test reads cleanly. For example: three new hooks on the same angle; the page headline rewritten to match the ad's promise in my brand's voice; delivery cost shown on the product page; a two-pack bundle.
+6. **Tally, not forecast:** cost per click 15, click rate 15, cost per 1,000 views 10, page to cart 25, cart to purchase 25, order value 10. Half points for borderline cost per click and click rate. Score only the numbers I gave, scale to 100 and show the sum.
+
+## Output
+1. TEST line: product, price, days, ads, country.
+2. Path table: Step | My number | Starting point used (mine or rule of thumb) | Pass, borderline or miss.
+3. CALL with one sentence of why, quoting the number.
+4. NEXT FIX: one change, because of which number.
+5. SCORE: points earned of points available, scaled to 100, and which numbers were left out.
+6. DATA WARNING if the test was too small, and MISSING for anything I did not give.
+
+## Check before you answer
+- The call matches the first miss in the path.
+- Every miss quotes my number and the starting point it was judged against.
+- Rules of thumb are labelled as unverified US figures.
+- Only one next fix is named.
+- The score is not presented as a reason on its own to drop the product.

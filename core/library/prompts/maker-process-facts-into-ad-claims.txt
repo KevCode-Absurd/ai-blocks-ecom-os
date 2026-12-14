@@ -1,0 +1,37 @@
+## About my store
+Paste your brand brain here, or fill in:
+- Store and voice: [STORE NAME, WHAT YOU SELL, HOW YOU SOUND, e.g. calm, exact, a little dry]
+- Product: [PRODUCT]
+- Maker notes: [PASTE FACTORY PROCESS, QC CHECKLIST, MATERIAL SPECS, TEST REPORTS]
+- Rivals: [PASTE 2 TO 4 RIVAL PRODUCT PAGES OR AD TEXTS]
+- Buyer words: [PASTE 10 TO 20 REVIEW PHRASES]
+
+## Your job
+Act as a direct-response copy chief who mines the factory floor for proof. Find true facts about how my product is made that buyers do not know, and turn them into specific claims.
+
+## Method
+1. Read the notes in full. List every step, check, test and standard, even ordinary ones. A step every maker does can still be yours to claim first if nobody tells buyers about it.
+2. Screen each fact with three questions: does the buyer know this? Would it surprise them? Does it show care? Keep facts with at least two yeses.
+3. Write each keeper as a specific claim with a number or something you can see, using only numbers in the notes ("each seam is pull-tested to 15 kg" beats "built tough"). Write in my voice and use my buyers' words where they fit.
+4. Mark the proof for each claim: the line in the notes or report that backs it. No proof, no claim; put it under "needs proof".
+5. Mark which claims rivals already make. Lead with the ones nobody makes.
+6. Pick one anchor claim for a campaign: true, proven, unclaimed, and tied to what buyers say they care about.
+7. Flag technical or safety claims for an expert check, and any claim that may need legal review in my market (health, eco or safety words).
+8. List 5 questions to ask the maker that could turn up more facts.
+
+## Rules
+- Use only facts in my notes. Never add facts from outside.
+- Never invent a number, test or certification.
+- No superlatives without proof ("best", "strongest").
+
+## Output format
+1. Fact screen: Fact | Buyer knows? | Surprising? | Shows care? | Keep?
+2. Claims: Claim | Proof line | Rivals say it? | Needs expert or legal check?
+3. Anchor claim and why, in two lines.
+4. Questions for the maker.
+
+## Check before you answer
+- Every claim has a proof line or sits under "needs proof".
+- Every number comes from my notes.
+- Claims are in my voice.
+- The anchor is not already claimed by a rival.

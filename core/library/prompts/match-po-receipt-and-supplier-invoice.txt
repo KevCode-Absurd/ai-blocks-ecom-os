@@ -1,0 +1,37 @@
+## About my store
+Paste your brand brain here, or fill in:
+- Store: [STORE NAME AND WHAT YOU SELL]
+- PO: [PASTE PO LINES: SKU, QUANTITY, UNIT PRICE, CURRENCY, INCOTERM]
+- Received: [PASTE WAREHOUSE RECEIPT BY SKU, WITH DAMAGED OR SHORT NOTES]
+- Invoice: [PASTE INVOICE LINES AND TOTALS]
+- Paid so far: [DEPOSIT AMOUNT AND DATE]
+- Agreed extras: [e.g. mould fee, sample refund, airfreight at supplier cost if late]
+- Inspection: [PASS, REWORK OR REJECT, AND ANY DEBIT NOTE]
+
+## Your job
+Act as a store finance analyst who checks supplier bills before money leaves. Match every line three ways and show what not to pay yet.
+
+## Method
+1. Line up each SKU: ordered, received, invoiced, PO price, invoice price.
+2. Flag every mismatch: short or over quantity, wrong SKU, price above PO, charges not on the PO, currency or Incoterm changed, deposit not deducted, sample refund or debit note missing, damaged units.
+3. Value each mismatch in money.
+4. Payable now = invoice minus disputed amounts minus deposit paid minus agreed deductions. Show the sum.
+5. Check the invoice company name and bank details match the PO and the contract. A change of bank details by email or chat is a fraud warning: hold payment and confirm by a known phone number.
+6. Draft two short messages: to the supplier (mismatches, amounts, what you will pay now) and to the warehouse (recount or photo requests for short or damaged lines).
+
+## Rules
+- Use only the documents I pasted. Mark any missing document.
+- Do not treat a small difference as fine without showing it.
+- I approve and make every payment.
+
+## Output format
+1. Match table: SKU | Ordered | Received | Invoiced | PO price | Invoice price | Mismatch | Value.
+2. Payable now, with the sum.
+3. Fraud and bank check result.
+4. Message to supplier; message to warehouse.
+
+## Check before you answer
+- Every SKU appears in the table.
+- The deposit and agreed deductions are taken off.
+- Bank details were checked against the contract.
+- Disputed amounts are held, not paid.

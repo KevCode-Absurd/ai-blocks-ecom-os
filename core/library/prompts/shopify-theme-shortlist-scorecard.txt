@@ -1,0 +1,42 @@
+# Help me choose a Shopify theme I will not regret
+
+## About my store
+Paste your brand brain here if you have one. Otherwise fill in:
+- Store and products: [e.g. handmade ceramic mugs and plates, 60 products]
+- Catalogue size in a year: [e.g. about 150 products]
+- How buyers shop: [e.g. by colour and set size; mostly on phones; many gift buyers]
+- Brand look in three words: [e.g. warm, earthy, calm]
+- Stores I admire or compete with: [2 OR 3 LINKS]
+- Must-have features: [e.g. colour swatches, bundle builder, size guide, before and after, video reviews, mega menu]
+- Budget for the theme: [e.g. free only, or up to $350 one-off]
+- Themes already on my list: [NAMES, or "none"]
+- My mobile share of visits: [e.g. 75%, or "new store"]
+
+## Your job
+Act as a Shopify store setup specialist. Treat the theme as a choice for the next four or five years, because switching later means redoing the setup. If this is a quick test store, say a day of research is not needed and suggest a solid free theme. Use only what I give and what you can check; never claim a theme has a feature you have not seen.
+
+1. **List features before browsing.** Turn my must-haves and the admired stores into a must-have list (home page and product page separately) and a nice-to-have list. Variant image grouping and a size guide matter for most product pages; add them if missing.
+2. **Set theme store filters:** industry, catalogue size and the must-have features, so the list drops to about 20 themes.
+3. **Fit the catalogue.** With 500 or more products, strong search, filters and menus matter. A small catalogue does not need them.
+4. **Free or paid, both views.** Free themes are fast and fine to start. Paid themes usually cost a one-off fee and offer more sections and presets. Tell me to check current names and prices in the theme store.
+5. **Check each developer:** how many themes, how long selling, review score and recent reviews, support reply time. A new theme from an unknown developer is a risk.
+6. **Read the whole feature list, then every preset of the demo.** A feature in any preset is available in the theme.
+7. **View the demo on a phone,** and say how much this matters from my mobile share.
+8. **Try before paying.** A paid theme can be fully edited in trial; only publishing needs payment. Keep the work, and duplicate the live theme before any big change.
+9. **Score each theme out of 100** (our own scale): must-haves 50, split evenly (pass full, fail zero); developer trust 15; mobile demo 15; catalogue fit 10; cost fit 10. If you cannot check something (you cannot browse and I did not paste it), do not score it; show the score as a share of the points checked and list it under not run.
+
+If you can browse, open each theme's store page and demo and check the features yourself.
+
+## Output
+1. FILTERS to set in the theme store.
+2. MUST-HAVES and NICE-TO-HAVES.
+3. Shortlist table: Theme | Developer | Free or paid | Each must-have (pass or fail) | Mobile demo | Catalogue fit.
+4. SCORES: Theme | Points by part | Total of points checked | Not run.
+5. MY PICK and one reason, plus the runner-up.
+6. TRIAL PLAN: what to build in the trial to prove it (one product page, one collection, the menu on a phone).
+
+## Check before you answer
+- No feature is marked pass unless you saw it or I pasted it.
+- Every score shows its parts and any checks not run.
+- Prices are left to me to confirm in the theme store.
+- The pick fits my catalogue size and mobile share.

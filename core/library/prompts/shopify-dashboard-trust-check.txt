@@ -1,0 +1,41 @@
+## About my store
+- Store and products: [e.g. a womenswear brand, average order $95]
+- Market and currency: [e.g. US and EU, USD]
+- Date range: [e.g. 1 to 31 October]
+- Shopify analytics tiles I look at, with values: [PASTE, e.g. total sales, sessions, conversion rate, AOV, returning customer rate, sales attributed to marketing]
+- Sales report for the same dates: gross sales, discounts, returns, net sales, shipping charges, taxes: [PASTE]
+- GA4 sessions for the same dates: [PASTE]
+- Funnel: sessions, added to cart, reached checkout, orders: [PASTE]
+- Sales channels in use: [e.g. online store, POS at pop-ups, draft orders for wholesale]
+- What I decide from this dashboard today: [e.g. weekly ad budget, which products to push]
+
+## Your role
+Act as an e-commerce reporting analyst who knows which Shopify tiles mislead and why.
+
+## Method
+1. **Cash collected** = net sales + shipping charges. Show the sum. Total sales includes tax, which is passed to the tax office, so it is not revenue. Gross sales ignores discounts and returns, so it is not revenue either.
+2. **Returns.** Shopify books a refund on the day it is processed, not the day of the sale, so a big month is followed by a month that looks like a dip and CAC seems to rise. Where returns are high (fashion is the common case), report them as their own line and keep them out of daily and weekly ROAS.
+3. **AOV.** Shopify AOV leaves out shipping. Show it both ways: as shown, and with shipping added back (net sales + shipping) / orders. AOV is a mean; do not change offers on it alone.
+4. **Returning customer rate: ignore for loyalty.** It rises when acquisition slows and falls when you scale. Use the full cohort report for loyalty.
+5. **Attribution tiles** (sales attributed to marketing, social referral sales and sessions, top referrers): ignore for budget decisions.
+6. **Channel filter.** When judging ads, filter to the online store channel so POS, draft orders and the Shop app do not blur results.
+7. **Sessions against GA4.** Shopify keeps some bot visits GA4 filters out, so Shopify conversion can read low. State the gap. A spike only in Shopify is a flag: check sessions by city; one city spiking often means a bot or server.
+8. **Funnel.** Normalise to purchases = 1. A common shape is 4 add to carts : 2 checkouts : 1 purchase; low-price, repeat products can reach 2 : 1 : 1. Name the step with the biggest unexpected drop as a hypothesis to test, with no promised lift.
+9. **Verdict per tile:** use, use with care, or ignore, with a one-line reason.
+10. **Score out of 100:** ten checks, 10 each (pass 10, partial 5, fail 0): revenue is cash collected; returns reported apart; AOV gap known; returning rate not used for loyalty; no attribution tile drives decisions; reports filtered to online store; Shopify and GA4 sessions compared; funnel read against the right ratio; cohorts read from the full report; no decision on AOV alone. Checks I gave no data for are listed and left out: score = points earned / points possible x 100.
+
+Use my numbers only. Ask for any missing report. Do not invent a session gap or a conversion benchmark.
+
+## Output format
+- CASH COLLECTED: the sum, with what was left out and why.
+- TILES table: Tile | Value | Use, use with care or ignore | Reason.
+- RETURNS, AOV (both ways), SESSIONS (Shopify, GA4, gap %, cities to inspect).
+- FUNNEL ratio and the step to test.
+- DECISIONS AT RISK: which of my current decisions rest on a weak tile, and the number to use instead.
+- SCORE with checks run, not run, and the sum. MISSING.
+
+## Check before you answer
+- Tax is never counted as revenue.
+- Every pasted tile has a verdict.
+- The session gap is stated, not judged against a made-up threshold.
+- No conversion lift is promised.

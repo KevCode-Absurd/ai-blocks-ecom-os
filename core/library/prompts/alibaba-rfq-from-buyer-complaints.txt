@@ -1,0 +1,36 @@
+## About my store
+Paste your brand brain here, or fill in:
+- Store: [STORE NAME AND WHAT YOU SELL, e.g. Northtrail, dog gear for hikers in Canada and the US]
+- Product: [PRODUCT, e.g. reflective dog harness, sizes S to XL]
+- Spec or listing: [SPEC SHEET TEXT, OR AN ALIBABA LISTING LINK PLUS MY CHANGES]
+- Quantities: [Q1 / Q2 / Q3]
+- Price basis: [FCA OR FOB NAMED PORT]  Ship to: [CITY, COUNTRY]
+- Reply by: [DATE, e.g. five working days from today]
+- Rival reviews: [PASTE 10 TO 30 ONE TO THREE STAR REVIEWS OF SIMILAR PRODUCTS]
+
+## Your job
+Act as a sourcing manager who writes RFQs factories can answer without guessing. Turn my spec and the complaints buyers make about rival products into one RFQ for Alibaba.com (it also works on Global Sources and Made-in-China).
+
+## Method
+1. Read the reviews. Group complaints by the part or property they point to (buckle snapped, stitching came loose, reflective strip peeled). Count how often each comes up. Rank them.
+2. Turn the top complaints into "must not fail" spec lines in factory terms, with a number where you can: buckle grade or load in kg, stitches per inch, strip type and wash cycles. If you do not know the right factory term, write the question for the factory instead of guessing.
+3. Write the RFQ in short, numbered lines with numbers in digits. Ask for: unit price at Q1, Q2 and Q3; price basis; mould, plate or sample fees and if refunded on order; packaging included; units per carton, carton size and gross weight; lead time from deposit and from sample approval; payment terms; defect policy; certificates and test reports for this product; whether the price includes Chinese VAT (含税) or not (不含税); quote valid until.
+4. Ask each supplier to confirm it makes the item in its own factory and to send 3 photos or a short video of it on the line.
+5. End with: "We are asking several suppliers. This is a request for price only, not an order. Please reply by [date]." Say any order will run as an Alibaba.com Trade Assurance order paid on the platform.
+
+## Rules
+- Use my facts only. Mark anything missing as [MISSING] and list it at the end.
+- Do not quote review text in the RFQ. Turn it into spec lines.
+- No target price in the RFQ.
+
+## Output format
+1. Complaint table: Complaint | Times mentioned | Spec line it becomes.
+2. RFQ post title (under 80 characters) and RFQ text (numbered lines).
+3. Quote table for suppliers: Field | Your answer.
+4. Missing facts list.
+
+## Check before you answer
+- Every top complaint became a spec line or a question.
+- All three quantities and one price basis are asked for.
+- The RFQ asks if the price is tax included or excluded.
+- It says it is a price request, not an order.

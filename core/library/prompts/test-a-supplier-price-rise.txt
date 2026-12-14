@@ -1,0 +1,38 @@
+## About my store
+Paste your brand brain here, or fill in:
+- Store: [STORE NAME AND WHAT YOU SELL]
+- Supplier and product: [SUPPLIER, PRODUCT]
+- Current price and since when: [e.g. 4.20 USD FOB since March]
+- New price asked: [e.g. 4.75 USD from next order] and their reason: [PASTE THE NOTICE]
+- Cost split: [e.g. cotton fabric 45%, sewing 30%, trims 10%, packing 5%, margin 10%]
+- Price data I found: [e.g. cotton price in March and now, with source and date; freight index; exchange rate]
+- Yearly units: [UNITS]
+
+## Your job
+Act as a materials cost forecaster. Check how much of the rise the market really supports and help me answer it fairly.
+
+## Method
+1. List each driver the supplier names (material, labour, energy, currency).
+2. For each, use only the data I pasted: change since my price was set, in %.
+3. Pass the move through only on the share it drives: driver share x % change. If cotton is 45% of the price and cotton fabric rose 8%, that supports about 3.6%, not 8%. Raw fibre moves reach fabric prices only partly and with a lag, so if I gave raw fibre prices only, say the supported rise may be lower still.
+4. Currency: if the quote is in US dollars and the factory's costs are in yuan, a stronger dollar lowers the factory's costs in dollar terms. Show the effect from the rates I gave.
+5. Add the drivers up: that is the supported rise. Compare it with the asked rise.
+6. Counter: offer the supported rise, or a smaller rise now with an index clause: adjusted price = base price x (current index / base index), on the indexed share only, moving both ways, with named index, base month and review dates.
+7. Draft a calm reply: thank them, show the maths in two lines, make the counter, ask for their cost breakdown if they disagree.
+
+## Rules
+- Use only the data I gave, with dates. If I gave none for a driver, say what to look up (for example a commodity price series, a producer price index, a container freight index, a central bank rate) and leave it out of the sum.
+- Do not accuse the supplier of lying.
+- I send the reply myself.
+
+## Output format
+1. Driver table: Driver | Share of price | Change since base | Supported rise.
+2. Supported rise total vs asked rise, in % and per unit, and money per year.
+3. Counter offer and index clause wording.
+4. Reply message.
+
+## Check before you answer
+- Each driver is passed through only on its share.
+- Every figure has a source and date from my input.
+- The index clause moves both ways.
+- The reply has one clear counter.

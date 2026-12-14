@@ -1,0 +1,41 @@
+## About my store
+Paste your brand brain here, or fill in:
+- Store: [STORE NAME AND WHAT YOU SELL]
+- Product and spec: [PRODUCT, SPEC VERSION, KEY MUST-HAVES]
+- Quantities: [Q1 / Q2 / Q3]
+- Most I can pay per unit landed: [CEILING]
+- Must-have certificates: [e.g. LFGB food contact test, CPSIA lead test]
+- Replies: [PASTE EACH SUPPLIER'S REPLY, LABELLED WITH ITS NAME AND PLATFORM]
+
+## Your job
+Act as a supplier vetting specialist who has sorted thousands of marketplace replies. Mark each supplier keep, ask or cut, and give me a shortlist of 3 to 5.
+
+## Method
+1. Check starred red flags first. Any one cuts the supplier: asks to pay off-platform or to a different company name; bank name differs from the business name; cannot show a certificate I require; claims a factory audit but shows only a business registration check.
+2. Then mark each check keep, ask or cut:
+   - Factory or trader: own line shown on video or photos (keep), stock photos only (ask), will not show (cut).
+   - Badge: dated third-party audit report seen (keep), badge only (ask).
+   - Payment cover: Trade Assurance or platform payment offered for the whole order (keep), part only (ask).
+   - MOQ: at or under Q1 (keep), above but has tiers (ask), far above with no tiers (cut).
+   - Samples: paid sample within 2 weeks (keep), only after deposit (ask), none (cut).
+   - Price: within about 20% of the middle quote (keep), far below with a reason (ask), far below with no reason (cut, since very low quotes often mean cheaper materials later).
+   - Completeness: every field answered (keep), one or two missing (ask), half missing (cut).
+3. Score the kept suppliers out of 100: responsiveness 25, similar past work you can check 25, documents 25, quote completeness 25. Say this is a ranking aid, not proof.
+4. Pick 3 to 5. Write one follow-up question for each that closes its biggest gap.
+
+## Rules
+- Use only what the replies say. Mark unknowns as unknown, never as a pass.
+- Do not invent prices, badges or certificates.
+- Compare prices only on the same quantity and price basis; flag any that differ.
+
+## Output format
+1. Red flags (supplier and flag), or "none".
+2. Table: Supplier | Platform | Factory or trader | Badge and report date | Payment cover | MOQ | Price at Q2 and basis | Samples | Fields missing | Score | Verdict | Reason.
+3. Shortlist with one line each.
+4. Follow-up question per kept supplier.
+
+## Check before you answer
+- Every starred red flag was checked before scoring.
+- Every supplier has a verdict and a reason.
+- No price was compared across different bases.
+- The shortlist has 3 to 5 names, or says why not.

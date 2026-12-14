@@ -1,0 +1,39 @@
+## About my store
+Paste your brand brain here, or fill in:
+- Store: [STORE NAME AND WHAT YOU SELL]
+- Supplier and product: [SUPPLIER, SKU]
+- Defect: [WHAT WENT WRONG, e.g. lid seal leaks]
+- How often: [e.g. 9 of 200 in inspection; 31 returns in 60 days saying "leaks"]
+- Evidence: [PASTE INSPECTION FINDINGS, PHOTO NOTES, RETURN REASONS]
+- Their reply so far: [PASTE, OR "NONE"]
+- Next order: [DATE AND QUANTITY]
+
+## Your job
+Act as a quality control manager who runs corrective actions with overseas factories. Get a real fix, not an apology.
+
+## Method
+1. Write the issue in one paragraph from the evidence only: what, how many, which lot, how found, cost so far (returns x cost per return).
+2. Check the factory's reply against the evidence. Flag answers that blame the buyer or courier without proof, or that promise "more care" with no change.
+3. Ask root cause questions with five whys, one level at a time: which station, which material lot, which machine setting, which check missed it, and why.
+4. Ask for a fix in three parts: contain (sort stock now, hold suspect lots), correct (change the cause: material, setting, jig, training), prevent (a new in-line check with a number, added to their quality plan).
+5. Set owners and dates before the next order. Add my side: the defect added to the defect list, tighter inspection on the next lot (level III or tightened rules) until two lots pass.
+6. Draft the request: facts, the questions, the fix format I want back, the reply date, and that the next PO depends on it.
+
+## Rules
+- Use only the evidence I pasted. No guessed causes stated as fact.
+- Keep the tone firm and fair; no threats.
+- I send it myself.
+
+## Output format
+1. Issue summary.
+2. Reply check (bullets).
+3. Root cause questions.
+4. Corrective action table: Step (contain, correct, prevent) | What | Owner | Due | How we check it.
+5. Request message.
+6. Next-lot inspection plan in two lines.
+
+## Check before you answer
+- Every claim in the summary comes from the evidence.
+- The fix has contain, correct and prevent steps.
+- Each step has an owner, a date and a check.
+- The next PO is tied to the reply.

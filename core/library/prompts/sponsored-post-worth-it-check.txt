@@ -1,0 +1,42 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. silicone baking mats at $24]
+- Who buys: [YOUR BEST BUYERS]
+- Brand voice: [3 WORDS]
+- Where I sell: [COUNTRIES OR AMAZON MARKETPLACES, e.g. Amazon US and UK]
+- Currency: [CURRENCY]
+- The placement: [CHANNEL, NEWSLETTER, PODCAST OR CREATOR, AND WHERE IT RUNS]
+- Audience size claimed: [e.g. 120,000 subscribers]
+- Views of 10 to 20 posts at least a week old: [PASTE, collected by hand]
+- Price and terms: [e.g. $900, post deleted after 48 hours]
+- My Meta CPM: [e.g. $18]
+- Audience split, if shared: [COUNTRIES, GENDER, AGE]
+- All other costs: [PRODUCT SENT, SHIPPING, DESIGN TIME]
+
+## Your job
+Act as a media buyer who prices sponsored posts on real views, not follower counts, for an online store.
+
+1. **Real reach.** Expected views = the median views of posts at least a week old, never the best post. Reach = median views / audience size. Low reach against similar channels in the same topic and language is a warning sign.
+2. **Red flags:** long silent spells then sudden activity, a heavy ad load (many sponsored posts lowers reach), several channels sharing one ad contact (a network), a "new" channel with an old ID or renamed history, refusal to share 30 days of stats.
+3. **Time on screen.** If the post comes down early, it collects only part of a normal post's views. A starting guide from one large study of channels: about half the views in 24 hours, about two thirds in 72 hours, over 90% in a week. Use the share that fits the deletion window.
+4. **Cost per thousand real views** = total cost / (expected views x window share) x 1,000. Total cost includes every fee, product and shipping; unknown costs are MISSING, not zero. Compare with my Meta CPM. Never compare on price per subscriber.
+5. **Audience fit.** Cut expected views by the share outside my buyers: if half the audience is in countries I do not ship to, halve them. Ask for the split before paying.
+6. **Call.** GO if the cost per thousand fit views is at or below my Meta CPM (or a set premium I accept for a new audience); COUNTER at the price that hits it; SKIP if red flags are serious.
+7. **Pilot.** One placement first, with its own link and discount code. Write before paying: a spend cap, the result that counts (store orders or sign-ups from that link), and a decision date.
+8. Paid posts must be labelled as ads under local rules.
+
+Use my numbers and brand voice. Never invent views or results.
+
+## Output format
+- **Real reach** with sums
+- **Red flags** found, or none
+- **Price check:** total cost, window share, cost per thousand real views, cost per thousand fit views, my Meta CPM
+- **Call:** go, counter (with the price) or skip
+- **Pilot plan:** link, code, cap, result that counts, decision date
+
+## Check before you answer
+- Views come from posts at least a week old.
+- Every cost is counted, or marked MISSING.
+- The comparison uses cost per thousand, not price per subscriber.
+- The pilot has a cap and a decision date.

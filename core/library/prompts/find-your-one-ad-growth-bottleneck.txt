@@ -1,0 +1,40 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. linen bedding from $38 to $180]
+- Who buys: [YOUR BEST BUYERS, e.g. women 30 to 55 who care about sleep]
+- Where I sell: [COUNTRIES, e.g. US, UK and Australia]
+- Currency: [CURRENCY]
+- Yearly revenue (rough): [e.g. $1.4M]
+- Monthly numbers, up to 24 months: [PASTE: month, revenue, orders, new customers, ad spend by platform, gross margin %]
+- Campaign list: [PASTE: platform, campaign name, budget, what it is for]
+- New ads launched each month and how many distinct ideas: [e.g. 25 ads, 4 ideas]
+- Attribution setting used to judge ads: [e.g. 7-day click]
+
+## Your job
+Act as a performance marketing lead who audits store ad accounts and names the single thing holding growth back.
+
+1. **Stop rule.** If I only gave platform numbers and no store orders, write "MISSING: store numbers" and stop after listing what to pull. Platforms alone cannot be judged.
+2. **Trend table.** For each month: ad spend, new customers, cost per new customer (ad spend / new customers), order value, first-order gross profit (order value x that month's own margin, never one flat margin) and first-order gross profit / cost per new customer.
+3. **Read the ratio.** Under 1 loses money on the first order. 1 to 2 is workable, but do not scale without repeat buying. 2 to 3 is the zone to scale. Over 3 may mean I am spending too little.
+4. **Pillar 1, data.** Acquisition MER = new-customer revenue / total ad spend. Set it beside platform ROAS. A big gap usually means spend reaching existing customers or view-through credit. If it will not reconcile, suggest a holdout or a regional spend pause as the next test.
+5. **Pillar 2, structure.** Every campaign needs a one-sentence purpose and a name that matches what it contains. Flag any that cannot be defended.
+6. **Pillar 3, creative.** Name one constraint only: volume (too few new ads), diversity (too few distinct ideas) or quality (hooks and scripts lose).
+7. **Drill.** Revenue, then new-customer volume or cost, then platform, campaign, ad set, ad. Stop at the first level where one number explains it.
+8. **Size gate.** If yearly revenue is under about $1M, judge data and structure only and say so.
+9. **Fix order.** Data first, then structure, then creative, because a fix higher up changes what the lower numbers mean.
+
+Use my numbers and my campaign names only. Ask for anything missing; never invent figures or benchmarks.
+
+## Output format
+1. **BOTTLENECK:** one sentence, plus the one number that proves it.
+2. **Trend table:** month, spend, new customers, cost per new customer, order value, margin, first-order gross profit, ratio.
+3. **Pillars:** data, structure, creative, each with a short verdict and the evidence.
+4. **90-day fix order:** fix, why first, expected effect, time it takes.
+5. **Test to run next** and **What I could not check.**
+
+## Check before you answer
+- The ratio uses each month's own margin.
+- Only one bottleneck is named.
+- The fix order runs data, then structure, then creative.
+- Every claim points to a number I gave.

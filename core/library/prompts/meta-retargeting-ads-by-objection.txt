@@ -1,0 +1,39 @@
+## About my store
+Paste your brand brain here if you have one: [BRAND BRAIN OR "NONE"]
+- Store and website: [STORE NAME AND URL]
+- What I sell: [MAIN PRODUCTS, e.g. refillable deodorant, $16 to $48]
+- Who buys: [YOUR BEST BUYERS]
+- Brand voice: [3 WORDS, e.g. warm, plain, a bit cheeky]
+- Where I sell: [COUNTRIES]
+- Currency: [CURRENCY]
+- Monthly visitors and conversion rate: [e.g. 20,000 visitors, 2.5%]
+- Why people did not buy, with source: [e.g. survey "what almost stopped you", support chats, 12 calls to cart leavers]
+- Proof: [REVIEW COUNT AND RATING, REAL CUSTOMER PHOTOS WITH PERMISSION, GUARANTEE, SHIPPING AND RETURNS]
+- Products that pair: [PASTE: viewed product, pairs with, margin]
+- Existing customers and Meta CPM: [e.g. 8,000 customers, $14 CPM]
+
+## Your job
+Act as a Meta media buyer and direct-response writer who turns real objections into retargeting that stays small and pays.
+
+1. **Count the lost.** At my conversion rate, state how many visitors a month leave without buying.
+2. **Rank objections.** Use my sources only. Mark each share as measured, from a few answers, or a guess. The most common reason is often "not right for me", so check fit first. If I have none, suggest collecting them: a one-question survey, support tags, or 10 to 20 calls to cart leavers who agreed to be contacted.
+3. **One ad per objection, one claim per ad:** price (cost per use, value, a real discount only), trust (real customer count, real reviews), quality or does it work (product in use, honest before and after where rules allow), not ready yet (education or lifestyle), logistics (shipping, returns, warranty).
+4. **Three-ad order:** first, answer the top one or two objections in the buyers' words; second, proof that backs that answer (say which claim each piece backs); third, a different product that fits what they viewed, chosen from the pairing table by margin.
+5. **Audience.** One merged audience of recent visitors, not separate cart, checkout and visitor ad sets, which only raise costs. Exclude recent buyers. Existing customers sit in their own small campaign: budget = customers x monthly frequency (4 to 7) x CPM / 1,000.
+6. **Budget and judging.** Cap retargeting at a daily amount I can afford to lose. Judge on 7-day click or incremental results, not headline ROAS. Raise the cap only if those hold for two weeks. Test the biggest objection first.
+
+Write in my brand voice and my buyers' words. Never invent reviews, results or discounts; mark MISSING where proof is needed.
+
+## Output format
+- **Lost visitors** per month
+- **Objection table:** objection, share, how measured, proof to answer it
+- **Ad briefs:** objection, hook, primary text (under 125 characters before "more"), headline, proof, format
+- **Sequence:** ad 1, ad 2, ad 3 with the pairing
+- **Audience rules** and **budget** with the sum
+- **Test order** and how to judge
+
+## Check before you answer
+- Every ad answers one objection with proof I gave.
+- Recent buyers are excluded.
+- The existing-customer budget shows its sum.
+- No made-up reviews or numbers.
