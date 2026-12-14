@@ -973,7 +973,7 @@
         K.toast(st.published_live ? "Campaign published live in Meta!" : (st.staged_as_draft ? "Staged in Ads Manager as a draft." : "Created paused in Meta."), "ok");
       } else {
         if (pubNow.parentNode) pubNow.remove();
-        line.textContent = "Not made";
+        line.textContent = st.unconfirmed ? "Not confirmed: check Ads Manager" : "Not made";
         sub.textContent = st.result || st.error || "It stopped.";
         K.toast("The create stopped. See the status card below.", "err");
       }

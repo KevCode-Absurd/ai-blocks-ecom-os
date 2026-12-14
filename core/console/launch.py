@@ -1203,6 +1203,8 @@ def run_queued(root: Path, ticket_id: str, runner, uploads: dict | None = None, 
         if on_step:
             on_step(_label(c["ref"]))
         r = runner.run_call(c["tool"], args, cwd=root)
+        if r.get("unknown"):   # no answer from Meta: it may be there, so the launch stops and nothing is sent again
+            return {"done": False, "steps": done, "why": str(r.get("error")), "unconfirmed": c["tool"]}
         if not r.get("ok"):
             return {"done": False, "steps": done, "why": f"{c['tool']} failed: {r.get('error')}"}
         new = _new_id(r.get("response"), NEW_ID_KEYS.get(c["tool"], ("id",)))
@@ -1459,6 +1461,7 @@ def _run_live_one(root: Path, tid: str, calls: list[dict], account_id: str, runn
                   draft_id=None, name: str = "", publish_live: bool = False, schedule: dict | None = None, by: str = "owner") -> dict:
     """Uploads, then the plan's calls, writing the progress file after every step. Never raises. When publish_live is
     True (explicit user choice in Publish mode), activates the new campaign via ads_activate_entity after all creates."""
+    from core.act import deploy
     from core.memory.episodic_ledger import append_event
     st = _run_start(tid, {"mcp": calls, "after": {"campaign_name": name}})
     if publish_live:
@@ -1500,7 +1503,7 @@ def _run_live_one(root: Path, tid: str, calls: list[dict], account_id: str, runn
             else:
                 st.update(status="created", staged_as_draft=bool(out["staged_as_draft"]), published_live=False, campaign_id=cid)
         else:
-            st.update(status="failed", error=out["why"])
+            st.update(status="failed", error=out["why"], unconfirmed=out.get("unconfirmed"))
     except Exception as e:
         st.update(status="failed", error=f"{str(e)[:300]}" if isinstance(e, (LaunchError, ValueError)) else f"{type(e).__name__}: {str(e)[:300]}")
     if st["status"] == "failed":   # off the queue, so no later run repeats a half-made launch unasked
@@ -1546,7 +1549,7 @@ def _run_live_one(root: Path, tid: str, calls: list[dict], account_id: str, runn
         if st.get("scheduled_auto_pause"):
             st["result"] += f" Auto-pause scheduled for {st['scheduled_auto_pause']['run_at'].replace('T', ' ')}."
     else:
-        st["result"] = (f"Not made: {st['error']}" + (" Made before it stopped, all paused or in the draft: "
+        st["result"] = (f"{'Not confirmed' if st.get('unconfirmed') else 'Not made'}: {st['error']}" + (" Made before it stopped, all paused or in the draft: "
                         + ", ".join(f"{s['label']} {s['id']}" for s in made) + ". Delete them in Ads Manager, or keep them."
                         if made else ""))
     st["finished"] = datetime.now().isoformat(timespec="seconds")
@@ -1558,6 +1561,9 @@ def _run_live_one(root: Path, tid: str, calls: list[dict], account_id: str, runn
     try:
         con = api._rw(root)
         try:
+            if st.get("unconfirmed"):
+                deploy.record_unconfirmed(con, tid, op="launch_new", entity_id=str(st.get("campaign_id") or "new"),
+                                          tool=st["unconfirmed"], why=str(st["error"]), actor="launch")
             append_event(con, ticket_id=tid, event_type="note", actor="launch",
                          payload={"kind": "launch", "status": st["status"], "result": st["result"], "campaign_id": st.get("campaign_id"),
                                   "staged_as_draft": st.get("staged_as_draft"), "calls": len(made), "uploads": len(st["steps"]) - len(made),

@@ -16,6 +16,7 @@ Gates, all in code, in this order:
   4. act.dry_run false in the brand's tuning (true by default: the plan is written, nothing is sent)
 Exactly once: a ticket with an `executed` row is never written again; an API write logs a `note` of kind `intent`
 first, and an intent with no `executed` after it (a crash mid-write) is read back from Meta before anything is sent.
+A connector create whose reply was lost leaves the same open intent (record_unconfirmed), and no route repeats it.
 After the write: `executed` with the before-state, then a read-back from Meta -> an `outcome` event with kind
 `verified` or `readback_mismatch`.
 Undo replays the before-state as its own approved write.
@@ -350,6 +351,18 @@ def open_intent(con, ticket_id: str) -> dict | None:
     return pending
 
 
+CREATE_OPS = {"duplicate_draft", "launch_new"}   # these make a new object, so a second write can make a second one
+CHECK_COPY = "a copy was started earlier and never confirmed; check Ads Manager for it before trying again"
+
+
+def record_unconfirmed(con, ticket_id: str, *, op: str, entity_id: str, tool: str, why: str, actor: str) -> None:
+    """A create sent through the connector got no answer and Meta could not say whether it was made: leave an open
+    intent, the same mark a crash mid-write leaves, so execute() refuses to make it a second time."""
+    append_event(con, ticket_id=ticket_id, event_type="note", actor=actor,
+                 payload={"kind": "intent", "intent_id": uuid.uuid4().hex[:12], "op": op, "entity_id": entity_id,
+                          "route": "connector", "unconfirmed": tool, "why": why[:400]})
+
+
 def _read_fields(expected: dict) -> list[str]:
     return sorted({*expected, "configured_status"} - {"enhancements_on"})
 
@@ -388,6 +401,9 @@ def execute(con, root: Path, prepared: dict, *, dry_run: bool, executor: ApiExec
     rec = {"op": plan["op"], "ticket_id": plan["ticket_id"], "entity_type": plan["entity_type"],
            "entity_id": plan["entity_id"], "entity_name": entity_name, "before": plan["before"], "after": plan["after"]}
     if executor is None:
+        if plan["op"] in CREATE_OPS and open_intent(con, plan["ticket_id"]) is not None:
+            return {"done": False, "why": CHECK_COPY if plan["op"] == "duplicate_draft" else
+                    "this launch was started earlier and never confirmed; check Ads Manager for it before trying again"}
         q = out_dir / "mcp_queue.json"
         items = json.loads(q.read_text(encoding="utf-8")) if q.exists() else []
         items = [i for i in items if i["ticket_id"] != plan["ticket_id"]] + [
@@ -404,8 +420,7 @@ def execute(con, root: Path, prepared: dict, *, dry_run: bool, executor: ApiExec
         if done is not None:
             return done
         if plan["op"] == "duplicate_draft":   # a copy cannot be read back, so a second write could make a second copy
-            return {"done": False, "why": "a copy was started earlier and never confirmed; check Ads Manager for it "
-                                          "before trying again"}
+            return {"done": False, "why": CHECK_COPY}
     intent_id = uuid.uuid4().hex[:12]
     append_event(con, ticket_id=plan["ticket_id"], event_type="note", actor=actor,
                  payload={"kind": "intent", "intent_id": intent_id, "op": plan["op"], "entity_id": plan["entity_id"],

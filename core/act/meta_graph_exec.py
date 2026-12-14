@@ -4,6 +4,9 @@ Called ONLY from `core.act.mcp_runner.run_call` after `check_allowed(tool, args)
 remote Meta Ads MCP server (`https://mcp.facebook.com/ads`) returns a transient server/transport error
 (HTTP 500/502/503/504, timeout, or JSON-RPC -32603) before executing the tool.
 
+A lost reply does not prove the tool did not run. Reads, and writes that set an absolute value (status, budget), are
+safe to send again. A create or a copy is not: `find_created` first looks for the object in the account.
+
 Uses the brand/agency Meta OAuth access token already stored in `.mcp_oauth/meta.json` (which holds
 the exact scopes granted during Facebook Business sign-in) and hits `https://graph.facebook.com/v22.0`
 directly in Python with $0 LLM cost. Tokens are never logged, printed, or returned.
@@ -14,6 +17,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +30,23 @@ _TRANSIENT_MCP_ERR = re.compile(
     r"|ReadTimeout|ConnectTimeout|ConnectError|timed out|RemoteProtocolError",
     re.I,
 )
+# A create whose reply was lost: these also leave open whether Meta made the object (wider than the pattern above,
+# which only decides whether the proxy looks down).
+_LOST_REPLY = re.compile(r"timeout|timed out|ReadError|WriteError|ClosedResource|BrokenResource|EndOfStream"
+                         r"|connection (?:was )?(?:closed|reset)", re.I)
+# The Graph API's own lost replies: the network died after the request left, HTTP 5xx, or Meta's "unknown error" and
+# "try again" codes 1 and 2.
+_GRAPH_LOST = re.compile(r"^Meta Graph API network error: (?!Connect|PoolTimeout)|^Meta Graph API HTTP 5\d\d|\(code [12](?:/\d+)?\)$")
+CREATE_TOOLS = {"ads_create_campaign", "ads_create_ad_set", "ads_create_creative", "ads_create_ad", "ads_duplicate_entity"}
+# tool: (its name argument, its parent argument or None for the ad account, the edge to list, the id keys of its reply)
+_CREATED = {
+    "ads_create_campaign": ("campaign_name", None, "campaigns", ("campaign_id",)),
+    "ads_create_ad_set": ("ad_set_name", "campaign_id", "adsets", ("ad_set_id", "adset_id")),
+    "ads_create_ad": ("ad_name", "ad_set_id", "ads", ("ad_id",)),
+    "ads_create_creative": ("name", None, "adcreatives", ("creative_id",)),
+}
+CHECK_WAITS = (3.0, 12.0)   # seconds before each look for a create whose reply was lost: Meta may still be finishing it
+CLOCK_SLACK_S = 10.0        # how far this computer's clock may run ahead of Meta's when a match is called "new"
 _MCP_COOLDOWN_S = 120.0
 _MCP_UNHEALTHY_UNTIL = 0.0
 
@@ -48,6 +69,16 @@ def reset_mcp_circuit() -> None:
 def is_transient_mcp_error(error: Any) -> bool:
     """True when an MCP failure looks like a Meta MCP proxy/transport outage rather than a business error."""
     return bool(error and _TRANSIENT_MCP_ERR.search(str(error)))
+
+
+def create_may_exist(result: dict[str, Any]) -> bool:
+    """True when a failed create or copy may still have been made: no answer came back, so nobody knows."""
+    err = str(result.get("error") or "")
+    if result.get("ok") or result.get("response") is not None or not err:
+        return False
+    if result.get("via") == "graph_api":
+        return bool(_GRAPH_LOST.search(err))
+    return is_transient_mcp_error(err) or bool(_LOST_REPLY.search(err))
 
 
 def get_oauth_token(root: Path | str) -> str | None:
@@ -197,6 +228,129 @@ def call_tool(
         "cost_usd": 0.0,
         "via": "graph_api",
     }
+
+
+def _created_at(row: dict[str, Any]) -> float | None:
+    """Meta's created_time (2026-12-14T11:53:00+0530) as epoch seconds, or None."""
+    try:
+        return datetime.strptime(str(row.get("created_time") or ""), "%Y-%m-%dT%H:%M:%S%z").timestamp()
+    except ValueError:
+        return None
+
+
+def _parent_of(client: httpx.Client, token: str, tool: str, args: dict[str, Any]) -> tuple[str | None, str | None]:
+    """(the id the new object sits under, or None for the ad account; why it could not be read)."""
+    if tool != "ads_duplicate_entity":
+        key = _CREATED[tool][1]
+        return (str(args[key]) if key else None), None
+    row = args["copy_requests"][0]
+    if row.get("destination_parent_id"):
+        return str(row["destination_parent_id"]), None
+    ok, data, err = _req(client, "GET", str(row["entity_id"]), token, params={"fields": "adset_id"})
+    parent = str(data.get("adset_id") or "") if ok and isinstance(data, dict) else ""
+    return (parent, None) if parent else (None, err or "the source ad's ad set could not be read")
+
+
+def _live_rows(client: httpx.Client, token: str, tool: str, args: dict[str, Any],
+               parent: str | None) -> tuple[list[dict[str, Any]], str | None]:
+    """Every published object that could be this create, read from Meta; (rows, why not) when the list is not complete."""
+    if tool == "ads_duplicate_entity":
+        path, params = f"{parent}/ads", {"fields": "id,created_time,source_ad_id", "limit": "200"}
+    else:
+        name_key, _, edge, _ = _CREATED[tool]
+        acct = str(args.get("ad_account_id") or "").removeprefix("act_")
+        path = f"{parent}/{edge}" if parent else f"act_{acct}/{edge}"
+        fields = "id,name" if tool == "ads_create_creative" else "id,name,status,created_time"
+        name_filter = json.dumps([{"field": "name", "operator": "CONTAIN", "value": str(args[name_key])}])
+        params = {"fields": fields, "limit": "200", **({} if parent else {"filtering": name_filter})}
+    ok, data, err = _req(client, "GET", path, token, params=params)
+    if not ok:
+        return [], err
+    rows = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return [], "Meta's list was not readable"
+    if isinstance(data.get("paging"), dict) and data["paging"].get("next"):
+        return [], "Meta's list was too long to read in full"
+    return [r for r in rows if isinstance(r, dict)], None
+
+
+def _matches(tool: str, args: dict[str, Any], rows: list[dict[str, Any]], since: float) -> tuple[list[dict[str, Any]], bool]:
+    """(the rows that could be this create, whether exactly one of them surely is)."""
+    def new(r: dict[str, Any]) -> bool:
+        at = _created_at(r)
+        return at is not None and at >= since - CLOCK_SLACK_S
+
+    if tool == "ads_duplicate_entity":
+        src = str(args["copy_requests"][0]["entity_id"])
+        ours = [r for r in rows if str(r.get("source_ad_id") or "") == src]
+        # a new ad that does not name its source could be the copy too, so it counts as "cannot tell", never as absent
+        maybe = ours + [r for r in rows if not r.get("source_ad_id") and str(r.get("id")) != src and new(r)]
+    else:
+        name = str(args[_CREATED[tool][0]]).strip()
+        ours = maybe = [r for r in rows if str(r.get("name") or "").strip() == name]
+    fresh = [r for r in maybe if new(r)]
+    return (fresh, True) if len(fresh) == 1 and fresh[0] in ours and str(fresh[0].get("id") or "").isdigit() else (maybe, False)
+
+
+def _drafts_hold(root: Path | str, tool: str, args: dict[str, Any], parent: str | None) -> bool | None:
+    """Whether Ads Manager's draft may hold this create (an ad account in draft mode stages it there, where the live
+    lists above do not show it). None when the draft could not be read in full."""
+    from core.connect import mcp_client
+
+    q: dict[str, Any] = {"ad_account_id": str(args["ad_account_id"]), "object_state": "draft", "limit": 25}
+    if parent:
+        q["object_ids"] = [parent]
+    r = mcp_client.call_tool(root, "meta", "ads_get_ad_entities", q, timeout=12.0, max_retries=0)
+    resp = r.get("response")
+    if not r.get("ok") or not isinstance(resp, dict) or not isinstance(resp.get("ad_drafts"), list) or resp.get("next_cursor"):
+        return None
+    if tool == "ads_duplicate_entity":   # Meta names the copy itself, so anything staged in its ad set may be it
+        return bool(resp["ad_drafts"])
+    return json.dumps(str(args[_CREATED[tool][0]]).strip())[1:-1] in json.dumps(resp["ad_drafts"])
+
+
+def find_created(root: Path | str, tool: str, args: dict[str, Any], *, since: float, client: httpx.Client | None = None,
+                 token: str | None = None) -> dict[str, Any]:
+    """After a create or copy whose reply was lost: is the object in the ad account? Reads only, never raises.
+
+    {"state": "found", "response"}  exactly one match, made since `since` (epoch seconds): use its id, do not send again
+    {"state": "absent"}             not in two live reads some seconds apart, nor in the draft: one more try is safe
+    {"state": "unknown", "why"}     anything else: several matches, an old one with this name, or a list not readable
+    """
+    tok = token or get_oauth_token(root)
+    if not tok:
+        return {"state": "unknown", "why": "there is no Meta sign-in to check with"}
+    own_client = client is None
+    hc = client or httpx.Client(timeout=20.0)
+    try:
+        parent, why = _parent_of(hc, tok, tool, args)
+        if why:
+            return {"state": "unknown", "why": why}
+        for wait in CHECK_WAITS:
+            time.sleep(wait)
+            rows, why = _live_rows(hc, tok, tool, args, parent)
+            if why:
+                return {"state": "unknown", "why": why}
+            hits, sure = _matches(tool, args, rows, since)
+            if sure:
+                oid, status = str(hits[0]["id"]), str(hits[0].get("status") or "PAUSED")
+                if tool == "ads_duplicate_entity":
+                    src = str(args["copy_requests"][0]["entity_id"])
+                    return {"state": "found", "response": {"source_entity_id": src, "copied_entity_id": oid}}
+                keys = (*_CREATED[tool][3], "id")
+                return {"state": "found", "response": {**dict.fromkeys(keys, oid), "status": status, "is_draft": False}}
+            if hits:
+                return {"state": "unknown", "why": "Meta shows something like it, but not clearly this one"}
+        # Meta's draft list covers campaigns, ad sets and ads. A creative is a library item that cannot spend by itself.
+        held = False if tool == "ads_create_creative" else _drafts_hold(root, tool, args, parent)
+        if held is None:
+            return {"state": "unknown", "why": "it is not live, and Ads Manager's drafts could not be checked"}
+        return {"state": "unknown", "why": "a draft like it is in Ads Manager"} if held else {"state": "absent"}
+    except Exception as exc:
+        return {"state": "unknown", "why": f"the check failed ({type(exc).__name__})"}
+    finally:
+        if own_client:
+            hc.close()
 
 
 def _dispatch(client: httpx.Client, token: str, tool: str, args: dict[str, Any]) -> tuple[bool, Any, str | None]:

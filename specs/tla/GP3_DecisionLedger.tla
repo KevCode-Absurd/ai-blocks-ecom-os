@@ -1,6 +1,7 @@
 ---- MODULE GP3_DecisionLedger ----
 \* Verified trace conformance: Wave 3 fast_model_for + Wave 4 zero-LLM direct Python MCP default (`core/connect/mcp_client.py`) preserves MCP write whitelist (`check_allowed`), read-only pull gate (`READ_ONLY_PULL`), and autonomy invariants (ADR-005).
 \* Conformance 2026-12-14: approvals.py writes card, title and 'why' text in the brand's own currency (core/engine/currency.py). Text only: signatures, approver checks, recorded decisions, autonomy modes and the hash chain are unchanged.
+\* Conformance 2026-12-14: a connector create or copy whose reply was lost (mcp_runner.run_call) is looked for in Meta before any second attempt; if that cannot be told it stays unexecuted with an open intent in the ledger (deploy.record_unconfirmed), and ExecuteLive refuses that ticket. Approval, autonomy modes and the hash chain are unchanged. Reviewed by hand, TLC not run.
 EXTENDS Naturals
 
 CONSTANTS BugMode

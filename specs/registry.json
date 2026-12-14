@@ -155,6 +155,7 @@
         "core/test/test_money_rules.py",
         "core/test/test_approvals_channels.py",
         "core/test/test_deploy_once.py",
+        "core/test/test_meta_lost_reply.py",
         "core/test/test_expert.py"
       ],
       "e2e_test": "core/test/e2e/test_gp3_decision_loop_e2e.py",

@@ -1015,6 +1015,9 @@ def _finish_live_one(root: Path, t: dict, runner=None) -> dict:
     def call(tool: str, args: dict) -> dict:
         r = run.run_call(tool, args, cwd=root, model=model)
         steps.append({k: r.get(k) for k in ("ok", "tool", "error", "seconds", "cost_usd")} | {"response": str(r.get("response"))[:2000]})
+        if r.get("unknown"):   # a create with no answer: it may be in Meta, so it is not "not made" and not repeated
+            t["unconfirmed"] = tool
+            raise _Stop(str(r.get("error")))
         if not r.get("ok"):
             raise _Stop(f"{tool} failed: {r.get('error')}")
         return r
@@ -1122,7 +1125,17 @@ def _finish_live_one(root: Path, t: dict, runner=None) -> dict:
         except (OSError, ValueError):
             pass
         done_steps = [x["tool"] for x in steps if x.get("ok")]
-        if steps and not shows:   # a Meta call ran: say what Meta shows now, so the owner knows where it stands
+        if t.get("unconfirmed"):
+            try:
+                con = api._rw(root)
+                try:
+                    deploy.record_unconfirmed(con, tid, op=deploy.OPS[act], entity_id=t["entity_id"], tool=t["unconfirmed"],
+                                              why=str(e), actor="owner_control")
+                finally:
+                    con.close()
+            except Exception as le:
+                t["ledger_error"] = f"{type(le).__name__}: {str(le)[:200]}"
+        elif steps and not shows:   # a Meta call ran: say what Meta shows now, so the owner knows where it stands
             try:
                 acct0 = str(((t.get("calls") or [{}])[0].get("args") or {}).get("ad_account_id") or "")
                 rbf = run.read_status(acct0, t["level"], t.get("new_ad_id") or t["entity_id"], cwd=root, model=model) if acct0 else {}
@@ -1130,7 +1143,8 @@ def _finish_live_one(root: Path, t: dict, runner=None) -> dict:
                 shows = lv.get("effective_status") or lv.get("status")
             except Exception:
                 shows = None
-        t.update(status="failed", result=f"not made: {str(e)[:300]}" + (f" (done before it stopped: {', '.join(done_steps)})" if done_steps else "")
+        head = "not confirmed" if t.get("unconfirmed") else "not made"
+        t.update(status="failed", result=f"{head}: {str(e)[:400]}" + (f" (done before it stopped: {', '.join(done_steps)})" if done_steps else "")
                  + (f" (Meta shows {shows})" if shows else ""), receipt={"steps": steps})
     t["finished"] = datetime.now().isoformat(timespec="seconds")
     _append(root, t)

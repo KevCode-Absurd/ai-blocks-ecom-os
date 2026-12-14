@@ -28,6 +28,10 @@ Fail closed, in code. Only these calls may run; anything else is refused before 
     (ads_activate_entity on the new campaign) is not on this path: a person publishes it in Ads Manager.
   - A call that reached the Meta tool (a reply came back) is never repeated: the retry below is only for a connector
     that had not loaded yet, and a repeated create or finalize would make a second object.
+  - A create or copy whose reply was lost (a timeout, a 5xx) may have been made, so it is never simply sent again: Meta
+    is read first. Found: its id is used. Clearly not there: one more try. Otherwise the result carries "unknown": true
+    and nothing more is sent; the caller tells the owner to check, and logs it with deploy.record_unconfirmed. Reads,
+    and writes that set an absolute value (status, budget, targeting, visibility), are safe to send again.
   - The session gets one built-in tool, ToolSearch (it only loads a tool's schema; connector tools are deferred and
     cannot be called without it), exactly ONE allowed tool (--allowedTools <that full name>) and --permission-mode
     dontAsk, so any other tool is denied, not asked about.
@@ -401,6 +405,26 @@ NOT_READY = re.compile(r"still connecting|tool not available|no such tool|not co
                        r"|not (?:yet )?available|could not find|couldn't find|calls\W{1,4}0(?!\d)", re.I)
 
 
+CHECK_FIRST = "Check Ads Manager, its drafts included, before trying again, or there may be two."
+
+
+def _after_lost_create(cwd, tool: str, args: dict, lost: dict, since: float) -> dict | None:
+    """A create or copy got no answer, so it may have been made. Returns its result if Meta has it, an "unknown" result
+    if that cannot be told, or None when it is clearly not there and may be sent once more."""
+    from core.act import meta_graph_exec
+    seen = meta_graph_exec.find_created(cwd, tool, args, since=since)
+    if seen["state"] == "absent":
+        return None
+    if seen["state"] == "found":
+        return {**lost, "ok": True, "response": seen["response"], "error": None, "recovered": True, "lost_reply": lost.get("error")}
+    return _unconfirmed(tool, lost, seen["why"])
+
+
+def _unconfirmed(tool: str, lost: dict, why: str) -> dict:
+    return {**lost, "ok": False, "unknown": True, "response": None, "lost_reply": lost.get("error"),
+            "error": f"Meta did not answer {tool}, so it may or may not have been made ({why[:160]}). {CHECK_FIRST}"}
+
+
 def run_call(tool: str, args: dict, *, cwd: str | Path | None = None, claude_bin: str | None = None, timeout: int = 180,
              run=None, retries: int = 2, wait_s: float = 8, model: str | None = DEFAULT_MODEL) -> dict:
     """One whitelisted Meta MCP call. Defaults to zero-LLM direct Python MCP (`core.connect.mcp_client`) when
@@ -412,6 +436,8 @@ def run_call(tool: str, args: dict, *, cwd: str | Path | None = None, claude_bin
     if run is None and cwd and mcp_client.is_ready(cwd, "meta"):
         from core.act import meta_graph_exec
 
+        creates = tool in meta_graph_exec.CREATE_TOOLS
+        since = time.time()
         with trace.meter("tool", f"direct_mcp: {tool}", root=cwd, standalone_kind="direct_mcp",
                          via="direct_mcp", tool=tool, args=args) as m:
             if meta_graph_exec.mcp_circuit_open() and meta_graph_exec.get_oauth_token(cwd):
@@ -423,16 +449,26 @@ def run_call(tool: str, args: dict, *, cwd: str | Path | None = None, claude_bin
                 r["tries"] = 1
                 # If Meta's remote MCP edge proxy returns a transient 5xx/timeout before answering,
                 # open a short circuit breaker and execute the exact same whitelisted call via Graph API ($0 LLM).
+                # A create may have gone through all the same, so Meta is read before that second attempt.
                 can_fallback = (
                     not r.get("ok")
                     and r.get("response") is None
-                    and meta_graph_exec.is_transient_mcp_error(r.get("error"))
+                    and (meta_graph_exec.create_may_exist(r) if creates
+                         else meta_graph_exec.is_transient_mcp_error(r.get("error")))
                 )
                 if can_fallback:
                     meta_graph_exec.mark_mcp_unhealthy()
-                    gf = meta_graph_exec.call_tool(cwd, tool, args, timeout=min(float(timeout), 45.0))
-                    if gf.get("ok") or gf.get("error"):
-                        r = {**gf, "tries": 2, "mcp_error": r.get("error")}
+                    known = _after_lost_create(cwd, tool, args, r, since) if creates else None
+                    if known is not None:
+                        r = known
+                    else:
+                        since = time.time()
+                        gf = meta_graph_exec.call_tool(cwd, tool, args, timeout=min(float(timeout), 45.0))
+                        if gf.get("ok") or gf.get("error"):
+                            r = {**gf, "tries": 2, "mcp_error": r.get("error")}
+            if creates and r.get("via") == "graph_api" and meta_graph_exec.create_may_exist(r):
+                # The Graph API was the last route: use the object if it is there, but never send a third time.
+                r = _after_lost_create(cwd, tool, args, r, since) or _unconfirmed(tool, r, "it has not shown up yet")
             via = r.get("via") or "direct_mcp"
             m.set(usd=0.0, ok=bool(r["ok"]), error=r.get("error"),
                   result={"ok": r["ok"], "seconds": r.get("seconds"), "via": via})
