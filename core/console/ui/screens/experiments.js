@@ -108,7 +108,7 @@
       ok(sz.budget_per_arm_inr) && sz.read_on !== "adds_to_cart" ? h("span", null, h("b", null, fmt.inr(sz.budget_per_arm_inr)), " an arm") : null) : null;
     if (sizeEl) K.tip(sizeEl, t.size_line ? t.size_line + " [[suggested-tests]]" : "The budget and days it needs. [[suggested-tests]]");
     const how = t.design && t.design.how ? K.details({ title: t.title, sub: "How to set it up",
-      body: (b) => b.append(h("p", null, t.design.how), t.design.meta ? h("p", { class: "ex-muted" }, t.design.meta) : null) }, "How to set it up") : null;
+      body: (b) => b.append(...[h("p", null, t.design.how), t.design.meta ? h("p", { class: "ex-muted" }, t.design.meta) : null].filter(Boolean)) }, "How to set it up") : null;
     const title = h("h3", null, t.title, t.hypothesis ? K.help({ title: "Hypothesis", body: t.hypothesis }) : null);
     const actions = h("div", { class: "ex-acts" });
     if (kind === "suggested" && !t._draft) {

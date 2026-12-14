@@ -35,7 +35,7 @@
         body(b) {
           input = h("textarea", { class: "field ln-why", rows: "3", maxlength: "400", placeholder: need ? "Why? It goes in the log" : "Why? (optional)", "aria-label": label || "Reason" });
           err = h("p", { class: "ln-err", role: "alert" });
-          b.append(line ? h("p", { class: "ln-modal-t" }, line) : null, input, err);
+          b.append(...[line ? h("p", { class: "ln-modal-t" }, line) : null, input, err].filter(Boolean));
         },
         actions: [
           { label: "Cancel", kind: "line", onClick: () => resolve(null) },
@@ -196,7 +196,7 @@
         return h("div", { class: "ln-gr" }, lab, h("span", { class: "ln-meter" }, h("i", { style: { width: `${(100 * v.passed) / (v.total || 1)}%` } })), h("b", { class: "num" }, `${v.passed}/${v.total}`));
       }));
       const miss = (g.cases || []).filter((c) => c && !c.passed);
-      goldBox.append(ring, bars, miss.length ? h("button", { type: "button", class: "btn text sm ln-miss", onclick: () => missDrawer(miss) }, `${miss.length} missed`) : null);
+      goldBox.append(...[ring, bars, miss.length ? h("button", { type: "button", class: "btn text sm ln-miss", onclick: () => missDrawer(miss) }, `${miss.length} missed`) : null].filter(Boolean));
     }
     function missDrawer(miss) {
       window.UI.drawer({ title: "Missed golden cases", sub: `${miss.length}`, body(b) {

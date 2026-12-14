@@ -183,8 +183,10 @@
     let res = null, sentId = "", close = null;
     const steps = [
       { title: "Open Ads Manager", text: "Open it in a new tab, then come back here.", link: { label: linkLabel || "Open Ads Manager", url: link || ADS_MANAGER },
-        body: (b) => b.append(name ? h("p", { class: "ads-m-name" }, name) : null,
-          h("p", { class: "vr-note" }, "How it works ", K.help("Meta's connector cannot make a rule set, so you make it once in Ads Manager.", { more: "valuerules" }))) },
+        body: (b) => b.append(...[
+          name ? h("p", { class: "ads-m-name" }, name) : null,
+          h("p", { class: "vr-note" }, "How it works ", K.help("Meta's connector cannot make a rule set, so you make it once in Ads Manager.", { more: "valuerules" })),
+        ].filter(Boolean)) },
       { title: "Make the rule set", text: "Add these rules in this order, then save.",
         body: (b) => {
           const host = h("div");
@@ -201,9 +203,13 @@
       { title: "Attach and check", text: "Attach it, then read the result.",
         body: (b, v) => {
           const id = String(v.rule_set_id || "").trim() || sentId;
-          b.append(h("p", { class: "vr-note" }, "Rule set ", h("b", { class: "num" }, id)), extra ? extra() : null, modeLine(d),
+          b.append(...[
+            h("p", { class: "vr-note" }, "Rule set ", h("b", { class: "num" }, id)),
+            extra ? extra() : null,
+            modeLine(d),
             d.warning ? h("p", { class: "vr-note" }, "Meta's note ", K.help(d.warning)) : null,
-            res ? h("p", { class: ["vr-note", !res.ok && "err"], "aria-live": "polite" }, res.ok ? "Done" : "Not done yet", res.detail ? " " : null, res.detail ? K.help(res.detail) : null) : null);
+            res ? h("p", { class: ["vr-note", !res.ok && "err"], "aria-live": "polite" }, res.ok ? "Done" : "Not done yet", res.detail ? " " : null, res.detail ? K.help(res.detail) : null) : null,
+          ].filter(Boolean));
         } });
     close = K.wizard({
       title, steps, review: false, finishLabel: attach ? attachLabel : "Done",

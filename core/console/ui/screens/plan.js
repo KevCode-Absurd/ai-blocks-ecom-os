@@ -1019,7 +1019,7 @@
     if (b.id === "where") whereExtra(extra, b, d);
     if (b.id === "how") howExtra(extra, b);
     const card = K.card({ id: "pn-" + b.id, title: b.title, help: HELP[b.id], span: 6, tools, cls: "pn-card",
-      body: (el) => el.append(...[take, extra, box, sub].filter(Boolean), (b.next || []).length ? h("h3", { class: "pn-h3" }, "Next") : null, next) });
+      body: (el) => el.append(...[take, extra, box, sub, (b.next || []).length ? h("h3", { class: "pn-h3" }, "Next") : null, next].filter(Boolean)) });
     draw();
     return card;
   }
