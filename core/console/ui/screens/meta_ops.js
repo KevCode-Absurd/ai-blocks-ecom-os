@@ -297,16 +297,22 @@
     run([]);
   }
 
-  /* ------------------------------------------------ 4. PAUSED Draft Campaign Builder (Modal) */
+  /* ------------------------------------------------ 4. Campaign Draft & Launch Builder (Modal) */
   function openDraftBuilder(ctx, prefill) {
     const pre = prefill || {};
     const out = h("div", { class: "mg-stack" });
     const offerIn = h("input", { class: "field sm", type: "text", value: pre.offer || "EvergreenHero", placeholder: "Offer or concept" });
     const audIn = h("input", { class: "field sm", type: "text", value: pre.audience || "Broad", placeholder: "Broad, Lookalike, Retargeting" });
     const budIn = h("input", { class: "field sm", type: "number", value: String(pre.daily_budget || 3000), min: "100" });
-    const endIn = h("input", { class: "field sm", type: "date" });
+    const endIn = h("input", { class: "field sm", type: "date", value: pre.end_date || "" });
     const urlIn = h("input", { class: "field sm", type: "text", value: pre.landing_url || "", placeholder: "https://yourstore.com/products/hero" });
     const labIn = h("input", { class: "field sm", type: "text", value: pre.labels || "Concept01_HookA", placeholder: "HookA, HookB" });
+
+    let launchMode = pre.publish_live ? "live" : "paused";
+    let lastPlan = null;
+    let lastWarnings = [];
+    let closeModal = null;
+    let previewTimer = 0;
 
     const payload = () => {
       const labels = labIn.value.split(",").map((s) => s.trim()).filter(Boolean);
@@ -320,36 +326,108 @@
       };
     };
 
-    const fld = (label, input) => h("label", { class: "mg-fld" }, h("span", null, label), input);
-    const previewBtn = h("button", {
-      type: "button", class: "btn line sm",
-      onclick: () => {
-        out.replaceChildren(h("p", { class: "muted" }, "Checking account SOP rules..."));
-        ctx.api("/api/desk/meta-ops/draft/plan", { method: "POST", body: payload() }).then((res) => {
-          const pl = res.plan || {};
-          out.replaceChildren(
-            ...(res.warnings || []).map((w) => h("div", { class: "mg-item red" }, h("strong", null, w))),
-            h("div", { class: "mg-item" },
-              h("div", { class: "mg-item-top" }, h("strong", null, pl.campaign_name || "Draft"), h("span", { class: "mo-chip green" }, "PAUSED only")),
-              h("div", { class: "mg-item-sub" }, `${money(pl.daily_budget)}/day (${pl.budget_level || "CBO"}) · ${pl.attribution_setting || "7d_click"} · ${(pl.ads || []).length} ad(s)`)),
-            h("button", {
-              type: "button", class: "btn primary sm",
-              onclick: () => {
-                ctx.api("/api/desk/meta-ops/draft/build", { method: "POST", body: { ...payload(), confirm_build: true } }).then((built) => {
-                  const okAll = (built.readback_diff || []).every((r) => r.matches);
-                  toast(`Saved PAUSED draft ${built.draft_id}`, "ok");
-                  out.replaceChildren(h("div", { class: "mg-item" },
-                    h("div", { class: "mg-item-top" }, h("strong", null, `Draft ${built.draft_id} saved`), h("span", { class: "mo-chip green" }, okAll ? "PAUSED · Verified" : "Check diff")),
-                    h("div", { class: "mg-item-sub" }, "Paused. Check it in Ads Manager first.")));
-                }).catch((e) => toast(e.message, "err"));
-              },
-            }, "Confirm & Save PAUSED Draft"));
-        }).catch((e) => { out.replaceChildren(h("p", { class: "muted" }, e.message)); });
-      },
-    }, "Preview Plan");
+    const audiencePreset = (raw) => {
+      const s = String(raw || "").toLowerCase();
+      if (s.includes("retarget") || s.includes("bof") || s.includes("mof")) return "retargeting";
+      if (s.includes("lookalike") || s.includes("lal")) return "lookalike";
+      return "broad";
+    };
 
-    modal({
-      title: "New PAUSED Draft Campaign",
+    const openInLaunchStudio = (pl, goLive) => {
+      const p = payload();
+      const plan = pl || lastPlan || {};
+      const endDate = endIn.value || plan.end_date || "";
+      const bp = {
+        title: plan.campaign_name || p.offer,
+        prompt: [p.offer, p.audience, urlIn.value.trim()].filter(Boolean).join(" · "),
+        publish_live: !!goLive,
+        landing_url: urlIn.value.trim(),
+        ad_labels: (p.ads || []).map((a) => a.label).filter(Boolean),
+        campaign: {
+          name: plan.campaign_name || p.offer,
+          objective: plan.objective || p.objective || "OUTCOME_SALES",
+          budget_level: plan.budget_level || "CBO",
+          daily_budget: Number(plan.daily_budget || p.daily_budget) || 3000,
+          end_date: endDate || undefined,
+          schedule: endDate ? { end_date: endDate, end_time: "23:59", auto_pause_on_end: true } : undefined,
+        },
+        adsets: [{ preset: audiencePreset(p.audience) }],
+      };
+      try { sessionStorage.setItem("aib-launch-blueprint", JSON.stringify(bp)); } catch (_) {}
+      if (closeModal) closeModal();
+      if (location.hash === "#launch") dispatchEvent(new HashChangeEvent("hashchange"));
+      else location.hash = "#launch";
+    };
+
+    const savePausedDraft = (pl) => {
+      ctx.api("/api/desk/meta-ops/draft/build", { method: "POST", body: { ...payload(), confirm_build: true } }).then((built) => {
+        const okAll = (built.readback_diff || []).every((r) => r.matches);
+        toast(`Saved PAUSED draft ${built.draft_id}`, "ok");
+        out.replaceChildren(
+          h("div", { class: "mg-item" },
+            h("div", { class: "mg-item-top" }, h("strong", null, `Draft ${built.draft_id} saved`), h("span", { class: "mo-chip green" }, okAll ? "PAUSED · Verified" : "Check diff")),
+            h("div", { class: "mg-item-sub" }, "Saved safely as a PAUSED draft. Launch it live or attach creatives in Launch Studio.")),
+          h("div", { class: "mg-acts" },
+            h("button", { type: "button", class: "btn primary sm", onclick: () => openInLaunchStudio(built.plan || pl, true) }, "Launch Live in Studio"),
+            h("button", { type: "button", class: "btn line sm", onclick: () => openInLaunchStudio(built.plan || pl, false) }, "Edit Draft in Studio")));
+      }).catch((e) => toast(e.message, "err"));
+    };
+
+    const renderPlan = () => {
+      if (!lastPlan) return;
+      const pl = lastPlan;
+      const isLive = launchMode === "live";
+      const chip = isLive
+        ? h("span", { class: "mo-chip accent" }, "Launch LIVE")
+        : h("span", { class: "mo-chip green" }, "PAUSED draft");
+      const actions = isLive
+        ? [
+          h("button", { type: "button", class: "btn primary sm", onclick: () => openInLaunchStudio(pl, true) }, "Open & Launch Live in Studio"),
+          h("button", { type: "button", class: "btn line sm", onclick: () => savePausedDraft(pl) }, "Save PAUSED Draft"),
+        ]
+        : [
+          h("button", { type: "button", class: "btn primary sm", onclick: () => savePausedDraft(pl) }, "Save PAUSED Draft"),
+          h("button", { type: "button", class: "btn line sm", onclick: () => openInLaunchStudio(pl, true) }, "Launch Live in Studio"),
+        ];
+      out.replaceChildren(
+        ...lastWarnings.map((w) => h("div", { class: "mg-item red" }, h("strong", null, w))),
+        h("div", { class: "mg-item" },
+          h("div", { class: "mg-item-top" }, h("strong", null, pl.campaign_name || "Draft"), chip),
+          h("div", { class: "mg-item-sub" }, `${money(pl.daily_budget)}/day (${pl.budget_level || "CBO"}) · ${pl.attribution_setting || "7d_click"} · ${(pl.ads || []).length} ad(s)${pl.end_date ? ` · ends ${pl.end_date}` : ""}`)),
+        h("div", { class: "mg-acts" }, ...actions));
+    };
+
+    const runPreview = () => {
+      clearTimeout(previewTimer);
+      out.replaceChildren(h("p", { class: "muted" }, "Checking account SOP rules..."));
+      ctx.api("/api/desk/meta-ops/draft/plan", { method: "POST", body: payload() }).then((res) => {
+        lastPlan = res.plan || {};
+        lastWarnings = res.warnings || [];
+        renderPlan();
+      }).catch((e) => { out.replaceChildren(h("p", { class: "muted" }, e.message)); });
+    };
+
+    const schedulePreview = () => {
+      clearTimeout(previewTimer);
+      previewTimer = setTimeout(runPreview, 240);
+    };
+    [offerIn, audIn, budIn, urlIn, labIn].forEach((inp) => inp.addEventListener("input", schedulePreview));
+    endIn.addEventListener("change", runPreview);
+
+    const fld = (label, input) => h("label", { class: "mg-fld" }, h("span", null, label), input);
+    const btnPaused = h("button", {
+      type: "button", class: ["mo-tab", launchMode === "paused" && "on"],
+      onclick: () => { launchMode = "paused"; btnPaused.classList.add("on"); btnLive.classList.remove("on"); renderPlan(); },
+    }, "PAUSED Draft");
+    const btnLive = h("button", {
+      type: "button", class: ["mo-tab", launchMode === "live" && "on"],
+      onclick: () => { launchMode = "live"; btnLive.classList.add("on"); btnPaused.classList.remove("on"); renderPlan(); },
+    }, "Launch Live");
+    const modeTabs = h("div", { class: "mo-tabs", role: "group", "aria-label": "Launch status" }, btnPaused, btnLive);
+    const previewBtn = h("button", { type: "button", class: "btn line sm", onclick: runPreview }, "Preview Plan");
+
+    closeModal = modal({
+      title: "New Campaign",
       body(el) {
         el.append(h("div", { class: "mg-stack" },
           h("div", { class: "mg-grid2" },
@@ -360,12 +438,13 @@
             fld("Landing Page URL", urlIn),
             fld("Ad Labels (comma-separated)", labIn)),
           h("div", { class: "mg-bar" },
-            h("span", { class: "muted", style: { fontSize: "12px" } }, "Follows account SOP · always saved PAUSED"),
+            h("div", { class: "mg-bar-l" }, modeTabs),
             previewBtn),
           out));
       },
       actions: [{ label: "Close", kind: "text" }],
     });
+    runPreview();
   }
 
   /* ------------------------------------------------ 5. Inline Concept Concentration Strip (Static Ads) */

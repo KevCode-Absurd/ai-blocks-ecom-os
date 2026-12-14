@@ -175,7 +175,7 @@
       h("option", { value: "all", selected: S.cols === "all" || null }, "Columns: All 14 Metrics"));
     colSel.addEventListener("change", () => { S.cols = colSel.value; draw(d); });
     const sweepBtn = window.MetaGuard ? window.MetaGuard.sweepButton(S.ctx) : null;
-    const createBtn = h("button", { type: "button", class: "btn primary sm am-create", onclick: () => window.MetaGuard && window.MetaGuard.openDraftBuilder(S.ctx) }, "+ New Draft");
+    const createBtn = h("button", { type: "button", class: "btn primary sm am-create", onclick: () => window.MetaGuard && window.MetaGuard.openDraftBuilder(S.ctx) }, "+ New Campaign");
     const extraCount = [S.show !== "delivery", S.cols !== "core", Boolean(S.by), d.mode === "publish"].filter(Boolean).length;
     const advControls = h("div", { class: "am-toolbar", style: { marginTop: "6px" } },
       show,

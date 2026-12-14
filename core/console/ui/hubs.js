@@ -181,10 +181,10 @@
       label: "Launch Studio",
       icon: ICO_LAUNCH,
       standalone: true,
-      about: "Build and stage paused Meta campaigns, plan next tests, and run your playbooks.",
+      about: "Build and launch Meta campaigns (paused draft or live), plan next tests, and run your playbooks.",
       guide: "launch",
       tabs: [
-        { id: "launch", label: "Launch Studio", hint: "Build paused Meta campaigns safely.", keywords: "launch studio create campaign paused draft meta" },
+        { id: "launch", label: "Launch Studio", hint: "Build paused or live Meta campaigns safely.", keywords: "launch studio create campaign paused live publish draft meta" },
         { id: "plan", label: "Plan Next", hint: "Next tests to run, with briefs.", keywords: "plan next creative brief client brief" },
         { id: "playbooks", label: "Playbooks", hint: "Reusable Meta playbooks.", keywords: "playbooks rules templates scaling testing" },
       ],

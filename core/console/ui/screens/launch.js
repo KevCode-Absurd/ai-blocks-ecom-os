@@ -2523,7 +2523,7 @@
       save();
     }
 
-    // Check for 1-click blueprint handoff from Plan next
+    // Check for 1-click blueprint handoff from Plan next, Levers, or Quick Campaign modal
     let bp = null;
     try { const rawBp = sessionStorage.getItem(STUDIO_KEY); if (rawBp) { bp = JSON.parse(rawBp); sessionStorage.removeItem(STUDIO_KEY); } } catch (e) { bp = null; }
     if (bp && bp.campaign) {
@@ -2534,10 +2534,17 @@
         ads: [],
         setup: { optimization_goal: D.setup.optimization_goal },
       };
+      if (bp.publish_live && D.mode === "publish") S.publishLive = true;
+      if (bp.landing_url) S.auto.destinationUrl = bp.landing_url;
       S.auto.note = bp.prompt || bp.title || "";
       S.studio.prompt = bp.prompt || bp.title || "";
       S.dirty = true;
-      K.toast(`Loaded blueprint: ${bp.title || bp.campaign.name}. Add creatives to launch.`, "ok");
+      K.toast(
+        bp.publish_live
+          ? `Loaded ${bp.title || bp.campaign.name} ready to publish live. Add or pick creatives to launch.`
+          : `Loaded blueprint: ${bp.title || bp.campaign.name}. Add creatives to launch.`,
+        "ok"
+      );
     }
 
     renderAutoView(autoHost, manualWrap);

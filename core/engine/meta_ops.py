@@ -2599,7 +2599,8 @@ def plan_draft_campaign(root: Path, payload: dict[str, Any]) -> dict[str, Any]:
     utm_tpl = str(sop.get("utm_template") or "utm_source=meta&utm_medium=paid&utm_campaign={{campaign.name}}&utm_content={{ad.id}}")
 
     promo_kws = [k.upper() for k in (hr.get("promo_keywords") or DEFAULT_PROMO_KEYWORDS)]
-    is_promo = any(k in camp_name.upper() or k in offer.upper() for k in promo_kws)
+    promo_haystack = f"{offer} {audience}".upper()
+    is_promo = any(k in promo_haystack for k in promo_kws)
     warnings: list[str] = []
     if is_promo and not end_date:
         warnings.append("Promo keyword detected with no end_date set. Add an end date before building.")
