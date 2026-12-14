@@ -40,6 +40,8 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
+from core.engine.currency import brand_currency, symbol
+
 STAGES = ("proposed", "approved", "executing", "done", "rejected")
 LEVELS = ("manual", "assist", "auto")
 DEFAULT_LEVEL = "assist"
@@ -232,10 +234,10 @@ def _entity(payload: dict | None) -> str:
 
 # ------------------------------------------------------------------ the contract
 
-def _explain(card: dict, own: dict | None) -> dict | None:
+def _explain(card: dict, own: dict | None, root=None) -> dict | None:
     try:
         from core.orchestrator import explain
-        return explain.merge(explain.from_card(card), own)
+        return explain.merge(explain.from_card(card, root), own)
     except Exception:
         return own
 
@@ -271,7 +273,7 @@ def post_card(root, *, agent: str, kind: str, title: str, why: str = "", module:
         st = _load(root)
         existing = next((c for c in st["cards"] if dedupe_key and c.get("dedupe_key") == dedupe_key), None)
         ex = _explain({"title": title, "why": why, "kind": kind, "payload": payload, "money_at_stake": money,
-                       "confidence": confidence}, explain)
+                       "confidence": confidence}, explain, root)
         if existing is not None:
             new = {"title": title, "why": str(why or ""), "payload": payload, "money_at_stake": money,
                    "confidence": confidence}
@@ -481,9 +483,10 @@ def propose(root, by: str = ORCH) -> dict:
 def view(root, *, money: bool = True) -> dict:
     """GET desk/board: the cards and the level, read only (no pull, no orchestrator run)."""
     st = _load(root)
-    cards = [c if c.get("explain") else {**c, "explain": _explain(c, None)} for c in list_cards(root)]  # older cards
+    cards = [c if c.get("explain") else {**c, "explain": _explain(c, None, root)} for c in list_cards(root)]  # older cards
     if not money:
-        cards = [{**c, "money_at_stake": None, "explain": _no_money(c.get("explain")),
+        sym = symbol(brand_currency(root))
+        cards = [{**c, "money_at_stake": None, "explain": _no_money(c.get("explain"), sym),
                   "payload": {k: v for k, v in (c.get("payload") or {}).items() if k not in MONEY_KEYS}} for c in cards]
     counts = {s: sum(1 for c in cards if c.get("stage") == s) for s in STAGES}
     agents: dict[str, int] = {}
@@ -514,12 +517,13 @@ def view(root, *, money: bool = True) -> dict:
             "last_propose": st.get("last_propose"), "mode": mode, "exists": board_path(root).exists()}
 
 
-def _no_money(ex: dict | None) -> dict | None:
-    """The explanation for someone who may not see money: no rupee amounts, no revenue or profit outcomes."""
+def _no_money(ex: dict | None, sym: str = "₹") -> dict | None:
+    """The explanation for someone who may not see money: no amounts in any common currency or the brand's own
+    (`sym`, e.g. "AED "), no revenue or profit outcomes."""
     if not ex:
         return ex
     import re
-    cur = re.compile(r"[₹$€£]\s?[\d,]+")
+    cur = re.compile(r"(?:₹|[A-Z]{0,2}\$|€|£|¥|" + re.escape(sym.strip()) + r")\s?[\d,]+")
     out = {**ex, "outcomes": {**(ex.get("outcomes") or {}), "revenue": "", "profit": ""}}
     for k in ("evidence", "steps", "pros", "cons"):
         out[k] = [x for x in ex.get(k) or [] if not cur.search(str(x))]

@@ -25,6 +25,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from core.engine.currency import brand_currency
+
 PREVIEW_SECRET = "preview-only"
 PREVIEW_BASE = "https://your-approvals-address"
 LABEL = {"email": "Email", "slack": "Slack", "whatsapp": "WhatsApp", "teams": "Teams"}
@@ -140,7 +142,8 @@ def batch_preview(root: Path, items: list[tuple[dict, str]], cfg: dict, env: dic
     from core.act import notify
     if not items:
         return None
-    cards = [notify.card(t, why) for t, why in items]
+    cur = brand_currency(root)
+    cards = [notify.card(t, why, cur) for t, why in items]
     msg = notify.email_batch(cards, cfg.get("brand_name") or root.name, "00000000", PREVIEW_SECRET, notify.public_url(cfg, env or {}))
     return {**msg, "to": _mask(cfg.get("email_to") or "") or None, "numbers": {str(i): c["ticket_id"] for i, c in enumerate(cards, 1)}}
 
@@ -353,9 +356,10 @@ def overview(root) -> dict:
     env_rows = [{"channel": c, "name": n, "what": w, "for": f, "set": bool(env.get(n))} for c, keys in ENV.items() for n, w, f in keys]
     ready = {c: all(r["set"] for r in env_rows if r["channel"] == c and r["for"] in ("send", "approve"))
              or (c == "email" and bool(env.get("SMTP_URL")) and bool(env.get("APPROVAL_LINK_SECRET"))) for c in ENV}
+    cur = brand_currency(root)
     cards = []
     for t, why in items:
-        c = notify.card(t, why)
+        c = notify.card(t, why, cur)
         cards.append({"ticket_id": c["ticket_id"], "title": c["title"], "why": c["why"], "route_why": why, "money": c["money"],
                       "previews": previews(c, cfg, env)})
     decided = {}

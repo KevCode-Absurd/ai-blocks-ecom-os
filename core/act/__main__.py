@@ -27,6 +27,7 @@ from datetime import date
 from pathlib import Path
 
 from core.act import approvals, autonomy, deploy, early_read, launch_defaults, notify, reconcile, refresh, structure
+from core.engine.currency import brand_currency
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -90,7 +91,7 @@ def main(argv=None) -> int:
             _p(autonomy.current(con))
         elif a.cmd == "card":
             t = _tickets(root)[a.rest[0]]
-            c = notify.card(t, "preview")
+            c = notify.card(t, "preview", brand_currency(root))
             cfg = {"link_base_url": "https://approvals.example", "slack_channel_id": "C0PREVIEW"}
             e = {"APPROVAL_LINK_SECRET": "preview"}
             _p({"card": c, "slack": notify.slack(c, cfg["slack_channel_id"]),
@@ -233,7 +234,7 @@ def serve(root: Path, port: int) -> None:
                             pass
                 elif u.path == "/whatsapp":
                     r = approvals.handle_whatsapp(con, body, dict(self.headers), e["WHATSAPP_APP_SECRET"],
-                                                  cfg.get("whatsapp_approver_hashes", []), _tickets(root))
+                                                  cfg.get("whatsapp_approver_hashes", []), _tickets(root), root)
                     if r.get("status") != 401:
                         approvals.note_whatsapp_inbound(root, body)   # opens the 24-hour window for reply buttons
                 elif u.path == "/approve":

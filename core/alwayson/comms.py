@@ -36,6 +36,8 @@ import re
 from datetime import date, timedelta
 from pathlib import Path
 
+from core.engine.currency import brand_currency, whole
+
 WEIGHTS = {"impact": 0.35, "brand": 0.15, "urgency": 0.25, "confidence": 0.25}
 TASK = "owner_comms"
 
@@ -161,12 +163,13 @@ def collect(root: Path, con=None) -> list[dict]:
     run = _read(root / "outputs" / "act" / "daily_run.json", {}) or {}
     full = _read(root / "outputs" / "act" / "tickets.json", []) or []
     by_id = {t.get("ticket_id"): t for t in (full if isinstance(full, list) else full.values()) if isinstance(t, dict)}
+    cur = brand_currency(root)
     done = decided_ids(root, [e.get("ticket_id") for e in run.get("tickets") or []])
     for e in run.get("tickets") or []:
         t = by_id.get(e.get("ticket_id"))
         if not t or e.get("route") not in ("ask_owner", "view_only") or t["ticket_id"] in done:
             continue
-        c = notify.card(t, e.get("why", ""))
+        c = notify.card(t, e.get("why", ""), cur)
         r = media_buyer_rubric(t, c)
         facts = _ticket_facts(t, c, brand)
         facts["raised_on"] = run.get("day")
@@ -261,7 +264,7 @@ def _write_schema() -> dict:
         "opening": {"type": "string"}, "items": {"type": "array", "items": explain.ITEM_SCHEMA}}}
 
 
-def template_text(it: dict) -> dict:
+def template_text(it: dict, cur: str = "INR") -> dict:
     """The rules version of one item (core/orchestrator/explain shape), used when no model is reachable or an item
     stays flagged. A media-buyer ticket already carries its explanation on the card."""
     from core.orchestrator import explain
@@ -275,7 +278,7 @@ def template_text(it: dict) -> dict:
         ex["summary"] = c.get("why") or f.get("why") or ""
         ex["confidence"] = explain.confidence((it.get("rubric") or {}).get("confidence"))
         if f.get("money_at_stake_per_day"):
-            ex["outcomes"]["profit"] = f"About {explain.inr(f['money_at_stake_per_day'])} a day at stake."
+            ex["outcomes"]["profit"] = f"About {whole(f['money_at_stake_per_day'], cur)} a day at stake."
         if it.get("you_do_it"):
             ex["steps"] = ["Make this change yourself in Ads Manager."]
         elif it.get("needs_yes"):
@@ -295,7 +298,8 @@ def write(root: Path, items: list[dict], context: dict, *, caller=None, checker=
     from core.engine import ai_writer
     from core.orchestrator import explain
     from core.runtime.data_block import data_block
-    drafts = {it["id"]: template_text(it) for it in items}
+    cur = brand_currency(root)
+    drafts = {it["id"]: template_text(it, cur) for it in items}
     texts = dict(drafts)
     out = {"opening": "", "texts": texts, "model": "", "checked": False, "flagged": [], "error": None}
     if not items:
@@ -304,14 +308,14 @@ def write(root: Path, items: list[dict], context: dict, *, caller=None, checker=
                 "needs_yes": it["needs_yes"], "you_do_it": it.get("you_do_it", False),
                 "confidence_score": (it.get("rubric") or {}).get("confidence"), "facts": it["facts"],
                 "rules_draft": drafts[it["id"]]} for it in items]
-    prompt = (explain.EXPLAIN_RULES + "\n\n" + OPENING
+    prompt = (explain.explain_rules(cur) + "\n\n" + OPENING
               + "\n\nCONTEXT (yesterday and today, for the opening)\n"
               + data_block("context", json.dumps(context, ensure_ascii=False, default=str))
               + "\n\nITEMS (in priority order)\n" + data_block("items", json.dumps(payload, ensure_ascii=False, default=str))
               + "\n\nReturn JSON: {\"opening\": str, \"items\": [{\"id\", " + ", ".join(f'"{f}"' for f in explain.AI_FIELDS)
               + "}]} with one entry per item id, same order.")
     schema = _write_schema()
-    data, model, err, _errs = ai_writer.ask_json(root, TASK, explain.VOICE, prompt, caller, 12000, 480, schema)
+    data, model, err, _errs = ai_writer.ask_json(root, TASK, explain.voice(cur), prompt, caller, 12000, 480, schema)
     out["model"] = model
     if not isinstance(data, dict):
         out["error"] = err or "no reply"
@@ -341,7 +345,7 @@ def write(root: Path, items: list[dict], context: dict, *, caller=None, checker=
                + "\n\nTHE CHECK FLAGGED THESE ITEMS\n" + data_block("flags", "\n".join(f"- {i}: {w}" for i, w in flagged.items()))
                + "\n\nRewrite only these items so every number is in their FACTS or draft, the ask and the risk are "
                  "clear, and it reads like a person. Return {\"opening\": \"\", \"items\": [...]} with only these items.")
-        d2, _m2, _e2, _x = ai_writer.ask_json(root, TASK, explain.VOICE, fix, caller, 8000, 300, schema)
+        d2, _m2, _e2, _x = ai_writer.ask_json(root, TASK, explain.voice(cur), fix, caller, 8000, 300, schema)
         for x in (d2 or {}).get("items") or [] if isinstance(d2, dict) else []:
             i = str(x.get("id"))
             if i in flagged and not explain.bad_numbers(x, facts_by.get(i, {})):

@@ -879,10 +879,12 @@ def actions(root: Path) -> dict:
                 tids,
             ).fetchall():
                 dec_map[str(tid)] = str(ev_t)
+        from core.engine.currency import brand_currency
+        cur = brand_currency(root)
         items = []
         for r in run_tickets:
             t = tk.get(r["ticket_id"], {"ticket_id": r["ticket_id"], "action": r.get("action")})
-            c = notify.card(t, r.get("why", ""))
+            c = notify.card(t, r.get("why", ""), cur)
             dec = dec_map.get(str(r["ticket_id"]))
             ev = t.get("evidence") or {}
             items.append({"ticket_id": r["ticket_id"], "action": t.get("action"), "level": t.get("level"),

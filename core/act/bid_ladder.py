@@ -18,6 +18,8 @@ from datetime import date, timedelta
 
 import pandas as pd
 
+from core.engine.currency import whole
+
 DEFAULTS = {"min_purchases_28d": 30, "headroom": 1.15, "cap_step_pct": 10, "deliver_ok": 0.9, "deliver_low": 0.5,
             "sale_bid_cap_discount": 0.9}
 
@@ -57,7 +59,7 @@ def _sale_window(calendar: pd.DataFrame | None, today: date):
 
 
 def tickets(con, breakeven_roas: float, today: date, margin_mode: str, calendar: pd.DataFrame | None = None,
-            k: dict | None = None) -> list[dict]:
+            k: dict | None = None, cur: str = "INR") -> list[dict]:
     k = {**DEFAULTS, **(k or {})}
     until = today - timedelta(days=1)
     d = daily(con, until)
@@ -89,16 +91,16 @@ def tickets(con, breakeven_roas: float, today: date, margin_mode: str, calendar:
             cap = round(be_cpa * k["sale_bid_cap_discount"])
             out.append({**base, "proposed_bid_strategy": "LOWEST_COST_WITH_BID_CAP", "proposed_bid_amount": cap,
                         "switches_strategy": True, "ends_on": str(sale.e),
-                        "bid_change_text": f"Bid cap ₹{cap:,} for {sale.event_name}",
+                        "bid_change_text": f"Bid cap {whole(cap, cur)} for {sale.event_name}",
                         "why": f"Confirmed sale {sale.event_name} ({sale.s} to {sale.e}): a bid cap at 90% of the "
-                               f"break-even cost per purchase (₹{be_cpa:,.0f}) buys the cheap sale traffic and stops overpaying. "
+                               f"break-even cost per purchase ({whole(be_cpa, cur)}) buys the cheap sale traffic and stops overpaying. "
                                "Set back to the previous strategy when the sale ends.",
                         "undo_text": "Undo puts the previous strategy back; it is also set back automatically when the sale ends."})
             continue
         if strat == "LOWEST_COST_WITHOUT_CAP":
             if n28 >= k["min_purchases_28d"] and roas28 >= breakeven_roas and be_cpa:
                 out.append({**base, "proposed_bid_strategy": "COST_CAP", "proposed_bid_amount": round(be_cpa),
-                            "switches_strategy": True, "bid_change_text": f"Move to a cost cap of ₹{be_cpa:,.0f}",
+                            "switches_strategy": True, "bid_change_text": f"Move to a cost cap of {whole(be_cpa, cur)}",
                             "why": f"Proven: {n28:.0f} purchases and ROAS {roas28:.2f} over 28 days (break-even "
                                    f"{breakeven_roas:.2f}). A cost cap at the break-even cost per purchase keeps Meta from "
                                    "buying unprofitable sales as the budget grows."})
@@ -118,5 +120,5 @@ def tickets(con, breakeven_roas: float, today: date, margin_mode: str, calendar:
                 continue
             out.append({**base, "proposed_bid_strategy": "COST_CAP", "proposed_bid_amount": round(new),
                         "cap_step_pct": pct, "switches_strategy": False,
-                        "bid_change_text": f"Move the cost cap from ₹{cap:,.0f} to ₹{new:,.0f}", "why": why + "."})
+                        "bid_change_text": f"Move the cost cap from {whole(cap, cur)} to {whole(new, cur)}", "why": why + "."})
     return out

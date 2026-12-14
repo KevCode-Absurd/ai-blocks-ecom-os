@@ -39,6 +39,8 @@ from email import policy
 from email.utils import parseaddr
 from pathlib import Path
 
+from core.engine.currency import brand_currency
+
 LOOKBACK_DAYS = 14
 TTL_S = 72 * 3600          # the emails say "Replies work for 72 hours"
 MAX_PER_POLL = 50
@@ -292,11 +294,11 @@ def _titles(root: Path, numbered: dict) -> dict:
     tk = _load(Path(root) / "outputs" / "act" / "tickets.json", [])
     tk = tk.get("tickets", tk) if isinstance(tk, dict) else tk
     by_id = {t.get("ticket_id"): t for t in (tk if isinstance(tk, list) else []) if isinstance(t, dict)}
-    out = {}
+    cur, out = brand_currency(root), {}
     for cid in numbered.values():
         if cid in by_id:
             try:
-                out[cid] = notify.card(by_id[cid])["title"]
+                out[cid] = notify.card(by_id[cid], cur=cur)["title"]
             except Exception:
                 out[cid] = cid
     return out

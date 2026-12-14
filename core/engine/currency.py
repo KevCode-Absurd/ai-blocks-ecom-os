@@ -21,6 +21,8 @@ DEFAULT = "INR"
 SYMBOLS = {"INR": "₹", "USD": "$", "EUR": "€", "GBP": "£", "AUD": "A$", "CAD": "C$", "SGD": "S$", "AED": "AED ",
            "JPY": "¥"}
 MINUS = "−"
+WORDS = {"INR": "rupee", "USD": "dollar", "EUR": "euro", "GBP": "pound", "AUD": "dollar", "CAD": "dollar",
+         "SGD": "dollar", "AED": "dirham", "JPY": "yen"}
 
 
 def code(cur) -> str:
@@ -32,6 +34,20 @@ def code(cur) -> str:
 def symbol(cur) -> str:
     c = code(cur)
     return SYMBOLS.get(c, c + " ")
+
+
+def word(cur) -> str:
+    """One unit in words: "rupee", "dollar"; an unknown code stays the code."""
+    c = code(cur)
+    return WORDS.get(c, c)
+
+
+def whole(v, cur=DEFAULT) -> str:
+    """A whole amount in full ("$1,234"), the way Board cards, approvals and briefs write money."""
+    try:
+        return f"{symbol(cur)}{float(v):,.0f}"
+    except (TypeError, ValueError):
+        return "unknown"
 
 
 def _read_yaml(p: Path) -> dict:

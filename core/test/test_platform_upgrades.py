@@ -238,7 +238,7 @@ def test_webhook_bridge_slack_and_whatsapp_signature_verification(tmp_path, monk
     monkeypatch.setattr(
         approvals,
         "handle_whatsapp",
-        lambda con, b, h, sec, appr, tix: {"ok": True, "status": 200, "handled": 1},
+        lambda con, b, h, sec, appr, tix, root=None: {"ok": True, "status": 200, "handled": 1},
     )
     st_wa_ok, body_wa_ok, _ = webhook_bridge.handle_whatsapp_webhook(clients, "acme", wa_body, {"X-Hub-Signature-256": wa_sig})
     assert st_wa_ok == 200 and json.loads(body_wa_ok.decode("utf-8"))["handled"] == 1

@@ -362,6 +362,7 @@
       money: numOr(c.money_at_stake != null ? c.money_at_stake : c.gp_at_stake),
       per: /month|mo\b|30/.test(per) ? "month" : /day/.test(per) ? "day" : /week/.test(per) ? "week" : "",
       result: typeof res === "string" ? res : (res && typeof res === "object" && typeof (res.result || res.summary) === "string" ? (res.result || res.summary) : ""),
+      ask: c.explain && c.explain.headline ? String(c.explain.headline).trim() : "",
       at: timeOf(c.created_at || c.posted_at || c.at || c.ts),
       history: hist.filter((e) => e && typeof e === "object").map((e) => ({
         at: timeOf(e.at || e.ts || e.time || e.when), by: String(e.by || e.actor || e.who || ""),
@@ -434,6 +435,11 @@
       const named = m.who === "kit" && m.name !== "you" ? { whoN: m.name } : {};
       if (/comment|note/.test(e.type) || (!e.to && e.note)) {
         if (e.note) say(m.who, `On “${clip(c.title, 50)}”: ${clip(e.note, 120)}.`, e.at, k, named);
+        return;
+      }
+      if (!e.to && e.type === "posted") {     // a new card: its plain headline when it has one, asked as a question or stated
+        const ask = c.ask ? clip(c.ask, 140) : t, q = /\?$/.test(ask);
+        say(crew, q ? `${ask}${c.money ? stake(c) + "." : ""}` : `Proposed: ${ask}${stake(c)}.`, e.at, k, { to: "you" });
         return;
       }
       if (!e.to) return;

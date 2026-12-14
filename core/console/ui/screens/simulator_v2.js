@@ -1138,6 +1138,8 @@
       const leakCluster = clusters.filter((c) => (c.avg_roas || 0) < be).sort((a, b) => (b.spend || 0) - (a.spend || 0))[0];
       const leakNodes = nodes.filter((n) => (n.roas || 0) < be);
       const leakSpend = leakNodes.reduce((s, n) => s + (+n.spend || 0), 0);
+      // No losing cluster: the weak ads' own ROAS, weighted by spend
+      const leakRoas = leakCluster ? leakCluster.avg_roas : leakSpend > 0 ? leakNodes.reduce((s, n) => s + (+n.roas || 0) * (+n.spend || 0), 0) / leakSpend : null;
 
       // 3. Launch Next: highest ROAS under-scaled pocket (Hidden Gem)
       const medSpend = nodes.map((n) => +n.spend || 0).sort((a, b) => a - b)[Math.floor(nodes.length * 0.5)] || 10000;
@@ -1163,7 +1165,7 @@
             <div class="sim2-dna-eyebrow"><span><i class="sim2-dot bad"></i>2 · What didn't work</span><b class="num sim2-neg">${esc(inr(leakSpend))} below b/e</b></div>
             <div class="sim2-dna-title">${esc(leakCluster ? leakCluster.label : `${leakNodes.length} underperforming creatives`)}</div>
             <div class="sim2-dna-meta">
-              <span>Pocket ROAS <b class="sim2-neg">${esc(roas1(leakCluster ? leakCluster.avg_roas : 0))}</b></span>
+              <span>Pocket ROAS <b class="sim2-neg">${esc(leakRoas == null ? "—" : roas1(leakRoas))}</b></span>
               <span>Break-even <b>${esc(roas1(be))}</b></span>
               <span>Affected <b>${leakNodes.length}</b></span>
             </div>

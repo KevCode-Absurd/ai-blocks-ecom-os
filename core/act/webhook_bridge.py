@@ -209,7 +209,7 @@ def handle_whatsapp_webhook(
 
     con = open_db(root / "warehouse.duckdb", read_only=False)
     try:
-        res = approvals.handle_whatsapp(con, body, headers, app_secret, approver_hashes, tickets)
+        res = approvals.handle_whatsapp(con, body, headers, app_secret, approver_hashes, tickets, root)
     finally:
         con.close()
 

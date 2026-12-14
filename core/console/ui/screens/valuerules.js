@@ -107,7 +107,7 @@
       h("td", null, h("b", null, r.label), h("small", { class: "vr-dim" }, `${DIM[r.dimension] || r.dimension} · ${r.level === "adset" ? "this ad set" : r.level === "account" ? "whole account" : "its campaign"}${r.value_kind && r.value_kind !== "ROAS" ? " · " + r.value_kind : ""}`)),
       h("td", { class: ["n", "num", "vr-adj", r.adj > 0 ? "up" : "down"] }, pct(r.adj)),
       h("td", { class: "n num" }, fmt.inr(r.spend)),
-      h("td", { class: "n num" }, ok(r.purchases) ? (+r.purchases).toFixed(r.purchases % 1 ? 1 : 0) : "—"),
+      h("td", { class: "n num" }, ok(r.purchases) ? fmt.num(Math.round(+r.purchases)) : "—"),
       h("td", { class: "n num" }, `${x2(r.roas)} vs ${x2(r.base_roas)}`),
       h("td", { class: "n num" }, `${x2(r.true_ratio)} (${x2(r.lo90)}–${x2(r.hi90)})`),
       h("td", null, K.chip(c[0], c[1])));
@@ -333,7 +333,7 @@
           h("td", null, h("b", null, r.label), h("small", { class: "vr-dim" }, DIM[r.dimension] || r.dimension)),
           h("td", { class: ["n", "num", "vr-adj", r.adj > 0 ? "up" : "down"] }, pct(r.adj)),
           h("td", { class: "n num" }, sh2(r.share)),
-          h("td", { class: "n num" }, ok(r.purchases) ? (+r.purchases).toFixed(r.purchases % 1 ? 1 : 0) : "n/a"),
+          h("td", { class: "n num" }, ok(r.purchases) ? fmt.num(Math.round(+r.purchases)) : "n/a"),
           h("td", { class: "n num" }, ok(r.true_ratio) ? `${x2(r.true_ratio)} (${x2(r.lo90)} to ${x2(r.hi90)})` : "n/a"),
           h("td", null, K.chip(c[0], c[1])),
           tagged ? h("td", null, t ? K.chip(t[0], t[1]) : null, ok(r.universal) && r.tag !== "as_universal" ? h("small", { class: "vr-dim" }, `account ${pct(r.universal)}`) : null) : null,

@@ -28,7 +28,7 @@ import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from core.engine import desk_common
+from core.engine import currency, desk_common
 
 STEP = 0.20            # one budget move = 20% of the campaign's daily spend
 WIN_POAS = 1.15        # profit after ads is clearly positive
@@ -90,6 +90,7 @@ def window_days(v, default: int = 7) -> int:
 def budget_moves(root: Path, today: date | None = None, profit=None, budget_of=None, days: int = 7) -> dict:
     """Budget moves judged on profit after ads over the last `days` days (the owner picks the window)."""
     root = Path(root)
+    unit = currency.word(currency.brand_currency(root))
     days = window_days(days)
     frm, to = _window(today, days)
     if profit is None:
@@ -133,22 +134,22 @@ def budget_moves(root: Path, today: date | None = None, profit=None, budget_of=N
         for lo in losers[:2]:
             x = step(lo)
             gain = x * 7 * (best["poas"] - lo["poas"])
-            moves.append(mk(lo, "shift_out", x, f"Profit after ads {lo['poas']:.2f} per rupee spent (break-even is 1.00). "
+            moves.append(mk(lo, "shift_out", x, f"Profit after ads {lo['poas']:.2f} per {unit} spent (break-even is 1.00). "
                             f"Move {_money(x)} a day to {best['campaign']}, which returns {best['poas']:.2f}.", gain, best["campaign_id"]))
-            moves.append(mk(best, "shift_in", x, f"Returns {best['poas']:.2f} per rupee after product cost. Takes {_money(x)} a day "
+            moves.append(mk(best, "shift_in", x, f"Returns {best['poas']:.2f} per {unit} after product cost. Takes {_money(x)} a day "
                             f"from {lo['campaign']}.", 0, lo["campaign_id"]))
     elif losers:
         for lo in losers[:2]:
             x = step(lo)
-            moves.append(mk(lo, "reduce", x, f"Profit after ads {lo['poas']:.2f} per rupee spent over {days} days, and no campaign is "
+            moves.append(mk(lo, "reduce", x, f"Profit after ads {lo['poas']:.2f} per {unit} spent over {days} days, and no campaign is "
                             f"clearly making profit to move it to. Cut 20% and read again in 3 days.", x * 7 * (1 - lo["poas"])))
     elif winners:
         w = winners[0]
         x = step(w)
-        moves.append(mk(w, "scale", x, f"Returns {w['poas']:.2f} per rupee after product cost over {days} days with "
+        moves.append(mk(w, "scale", x, f"Returns {w['poas']:.2f} per {unit} after product cost over {days} days with "
                         f"{w['purchases']:.0f} purchases. Add 20% and watch it hold for 3 days.", x * 7 * (w["poas"] - 1) * 0.7))
     return {"from": frm, "to": to, "days": days, "breakeven_roas": profit.get("breakeven_roas"), "campaigns": rows, "moves": moves,
-            "rule": f"Winner: profit after ads {WIN_POAS:.2f}+ per rupee with 3+ purchases. Loser: under {LOSE_POAS:.2f}. "
+            "rule": f"Winner: profit after ads {WIN_POAS:.2f}+ per {unit} with 3+ purchases. Loser: under {LOSE_POAS:.2f}. "
                     f"One move is 20% of a day's spend. Campaigns under {int(MIN_SPEND_SHARE * 100)}% of spend are left alone."}
 
 

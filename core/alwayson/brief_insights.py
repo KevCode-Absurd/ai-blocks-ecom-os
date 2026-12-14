@@ -27,6 +27,8 @@ from __future__ import annotations
 from datetime import date, timedelta
 from pathlib import Path
 
+from core.engine.currency import brand_currency, whole
+
 MAX_ACTIONS = 10
 BOARD_PREFIX = "brief:"
 
@@ -117,6 +119,7 @@ def actions(root: Path, y: date, be: float | None, *, open_entities: set | None 
     w = _wh(root)
     if w is None:
         return []
+    cur = brand_currency(root)
     a, z, pa, pz = _window(y)
     skip = set(open_entities or ())
     try:
@@ -228,7 +231,7 @@ def actions(root: Path, y: date, be: float | None, *, open_entities: set | None 
         add("placement_drain", "campaign", f"{cid}:{pub}:{pos}", f"{cname} · {where}",
             f"Exclude {where} in \"{cname}\": {sp / acct * 100:.0f}% of spend at ROAS {ro:.2f}",
             f"Remove {where} from the ad sets of this campaign (Advantage+ placements off for it).",
-            f"It spent ₹{sp:,.0f} in 7 days at under half of break-even ({be:.2f}).",
+            f"It spent {whole(sp, cur)} in 7 days at under half of break-even ({be:.2f}).",
             m, _conf(pur), {"campaign": cname, "placement": where, "spend_7_days": sp, "sales_7_days": val,
                             "purchases_7_days": pur, "roas_7_days": ro, "break_even_roas": be,
                             "share_of_account_spend_pct": sp / acct * 100, "profit_after_ads_lost_per_month": m})
@@ -246,7 +249,7 @@ def actions(root: Path, y: date, be: float | None, *, open_entities: set | None 
         add("fading_campaign", "campaign", cid, cn(cid),
             f"\"{cn(cid)}\" is fading: ROAS {ro:.2f} this week, {pro:.2f} the week before",
             "Refresh its creative: brief 2-3 new ads on its best angle and check frequency.",
-            f"Same spend (₹{sp:,.0f} against ₹{psp:,.0f}), {(1 - ro / pro) * 100:.0f}% less return.{sale_note}",
+            f"Same spend ({whole(sp, cur)} against {whole(psp, cur)}), {(1 - ro / pro) * 100:.0f}% less return.{sale_note}",
             m, _conf(pur) - (2 if sale_note else 0), {"sale_days_week_before": s_prev, "sale_days_this_week": s_now,"campaign": cn(cid), "spend_7_days": sp, "sales_7_days": val, "roas_7_days": ro,
                             "spend_week_before": psp, "sales_week_before": pval, "roas_week_before": pro,
                             "roas_drop_pct": (1 - ro / pro) * 100, "break_even_roas": be,

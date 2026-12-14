@@ -267,10 +267,9 @@ def save_recipient(root: Path, rec_payload: dict) -> dict:
 
 def _fmt_money(root: Path, val: float, sign: bool = False) -> str:
     try:
-        return cur_mod.fmt_money(val, root, sign=sign)
-    except Exception:
-        s = "+" if sign and val > 0 else ("−" if val < 0 else "")
-        return f"{s}₹{abs(val):,.0f}"
+        return cur_mod.fmt_money(val, cur_mod.brand_currency(root), sign=sign)
+    except (TypeError, ValueError):
+        return "unknown"
 
 
 def _warehouse_yesterday_snapshot(root: Path) -> dict:
@@ -292,6 +291,10 @@ def _warehouse_yesterday_snapshot(root: Path) -> dict:
     }
     if not wh.exists():
         return out
+    from core.console.api import breakeven      # the brand's own number, the same one every screen shows
+    be = breakeven(root)
+    if be:
+        out["breakeven_roas"] = round(float(be), 2)
 
     try:
         from core.memory.warehouse import open_db
@@ -300,14 +303,6 @@ def _warehouse_yesterday_snapshot(root: Path) -> dict:
         return out
 
     try:
-        # Break-even ROAS from brand config / warehouse
-        try:
-            r_be = con.execute("SELECT avg(breakeven_roas) FROM main.daily_summary WHERE breakeven_roas > 0").fetchone()
-            if r_be and r_be[0]:
-                out["breakeven_roas"] = round(float(r_be[0]), 2)
-        except Exception:
-            pass
-
         r_max = con.execute("SELECT max(date) FROM main.meta_daily_insights WHERE level='account' AND spend > 0").fetchone()
         latest_day = str(r_max[0])[:10] if (r_max and r_max[0]) else None
         if not latest_day:

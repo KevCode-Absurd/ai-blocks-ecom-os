@@ -35,23 +35,18 @@ import re
 import time
 from pathlib import Path
 
+from core.engine.currency import brand_currency, symbol, whole
+
 CHANNELS = ("slack", "teams", "whatsapp", "email")
 LINK_TTL_S = 72 * 3600
 
 
-def inr(x) -> str:
-    try:
-        return f"₹{float(x):,.0f}"
-    except (TypeError, ValueError):
-        return "unknown"
-
-
-def _money(t: dict, stake) -> str:
+def _money(t: dict, stake, cur: str = "INR") -> str:
     """The money line in the goal's own terms: revenue first when the brand's goal puts revenue first."""
     rev = t.get("revenue_at_stake_per_month")
     if t.get("goal_first") in ("revenue", "orders") and rev:
-        return f"About {inr(rev)} of revenue a month" + (f" ({inr(stake)} of gross profit)" if stake else "")
-    return f"About {inr(stake)} of gross profit a month at stake" if stake else ""
+        return f"About {whole(rev, cur)} of revenue a month" + (f" ({whole(stake, cur)} of gross profit)" if stake else "")
+    return f"About {whole(stake, cur)} of gross profit a month at stake" if stake else ""
 
 
 
@@ -75,9 +70,9 @@ def _pct(x) -> str:
     return f"{v:.0f}%" if v >= 10 else f"{v:.1f}%".replace(".0%", "%")
 
 
-def _per_rupee(x) -> str:
+def _per_one(x, cur: str = "INR") -> str:
     try:
-        return f"{inr(float(x))[:1]}{float(x):.2f}"
+        return f"{symbol(cur)}{float(x):.2f}"
     except (TypeError, ValueError):
         return "?"
 
@@ -96,7 +91,7 @@ HAPPENS = {
 SURE = {"low": "Not sure yet: worth testing, not worth a big change.", "medium": "Fairly sure.", "high": "Sure: the numbers are clear."}
 
 
-def plain(t: dict) -> dict:
+def plain(t: dict, cur: str = "INR") -> dict:
     """Title, reason, detail lines and 'what happens' in plain words. Falls back to the ticket's own text."""
     ev = t.get("evidence", {}) or {}
     a = t.get("action")
@@ -112,7 +107,7 @@ def plain(t: dict) -> dict:
                           "A test shows whether cutting them back makes more money.")
         for c in cells:
             out["detail"].append(f"{_who(c['cell'])}: {_pct(c.get('spend_share'))} of spend, {_pct(c.get('value_share'))} of sales, "
-                                 f"{_per_rupee(c.get('roas'))} back for every ₹1")
+                                 f"{_per_one(c.get('roas'), cur)} back for every {symbol(cur)}1")
         if t.get("test"):
             out["detail"].append("How the test works: the agent copies your main ad set for new customers without these groups, "
                                  "splits the budget 50/50 with the original for 21 days, then compares cost per order and store sales.")
@@ -123,23 +118,23 @@ def plain(t: dict) -> dict:
             out["why"] = (f"You launch about {float(n):.0f} new ads a month, yet your 10 best ads take {_pct(top)} of spend. "
                           "Fresh ads in the styles that work keep costs from creeping up.")
     if ev.get("roas_window") is not None and ev.get("breakeven_roas"):
-        out["detail"].append(f"Last {ev.get('window_days', 7)} days: {_per_rupee(ev['roas_window'])} back for every ₹1 spent. "
-                             f"You need {_per_rupee(ev['breakeven_roas'])} to break even.")
+        out["detail"].append(f"Last {ev.get('window_days', 7)} days: {_per_one(ev['roas_window'], cur)} back for every {symbol(cur)}1 spent. "
+                             f"You need {_per_one(ev['breakeven_roas'], cur)} to break even.")
     if ev.get("spend") is not None:
-        out["detail"].append(f"Spent {inr(ev['spend'])} for {ev.get('purchases', 0):.0f} orders.")
+        out["detail"].append(f"Spent {whole(ev['spend'], cur)} for {ev.get('purchases', 0):.0f} orders.")
     return out
 
 
-def card(t: dict, route_reason: str = "") -> dict:
-    """The channel-neutral card for one ticket."""
+def card(t: dict, route_reason: str = "", cur: str = "INR") -> dict:
+    """The channel-neutral card for one ticket, its money in the brand's currency (core/engine/currency.brand_currency)."""
     ev = t.get("evidence", {}) or {}
     act = str(t.get("action", "")).replace("_", " ")
     name = t.get("entity_name") or t.get("entity_id") or ""
     change = {
         "pause": f"Pause “{name}”",
         "restart": f"Switch “{name}” back on",
-        "scale": f"Raise “{name}” from {inr(t.get('current_daily_budget'))} to {inr(t.get('proposed_daily_budget'))} a day",
-        "reduce": f"Lower “{name}” from {inr(t.get('current_daily_budget'))} to {inr(t.get('proposed_daily_budget'))} a day",
+        "scale": f"Raise “{name}” from {whole(t.get('current_daily_budget'), cur)} to {whole(t.get('proposed_daily_budget'), cur)} a day",
+        "reduce": f"Lower “{name}” from {whole(t.get('current_daily_budget'), cur)} to {whole(t.get('proposed_daily_budget'), cur)} a day",
         "bid_strategy": f"{t.get('bid_change_text') or 'Change the bid strategy'} on “{name}”",
         "duplicate_draft": f"Copy “{name}” as a paused draft",
         "launch_test": f"Set up a test from “{name}” as a paused draft",
@@ -161,12 +156,12 @@ def card(t: dict, route_reason: str = "") -> dict:
     if ev.get("roas_window") is not None and ev.get("breakeven_roas"):
         facts.append(f"{ev.get('window_days', 7)}-day ROAS {float(ev['roas_window']):.2f} against break-even {float(ev['breakeven_roas']):.2f}")
     if ev.get("spend") is not None:
-        facts.append(f"spend {inr(ev['spend'])}, {ev.get('purchases', 0):.0f} purchases")
+        facts.append(f"spend {whole(ev['spend'], cur)}, {ev.get('purchases', 0):.0f} purchases")
     if t.get("days_overdue"):
         facts.append(f"{t['days_overdue']} days overdue under your rules")
     if t.get("sim_note"):
         facts.append(t["sim_note"])
-    pl = plain(t)
+    pl = plain(t, cur)
     c = {
         "ticket_id": t.get("ticket_id"),
         "title": pl["title"] or change,
@@ -175,7 +170,7 @@ def card(t: dict, route_reason: str = "") -> dict:
         "detail": pl["detail"] or facts,
         "happens": pl["happens"],
         "sure": pl["sure"],
-        "money": _money(t, stake),
+        "money": _money(t, stake, cur),
         "margin_tier": ev.get("margin_mode"),
         "undo": undo,
         "override": "You can override this rule; your reason is kept." if t.get("override_allowed") else "",
@@ -183,7 +178,7 @@ def card(t: dict, route_reason: str = "") -> dict:
     }
     try:   # PRD 21: the full explanation (context, numbers, pros and cons, how sure, outcomes) on every channel
         from core.orchestrator import explain
-        c["explain"] = explain.from_ticket(t, c, route_reason)
+        c["explain"] = explain.from_ticket(t, c, route_reason, cur)
     except Exception:
         pass
     return c
@@ -416,7 +411,7 @@ def send(root: Path, t: dict, route_reason: str, env: dict, *, dry_run: bool = T
     """Render the ticket's card for the brand's channel. Dry run (default) writes it to the outbox only. By email the
     card goes as a numbered batch of one (reference token in the subject and Message-ID), so a plain reply works."""
     cfg = load_config(root)
-    c = card(t, route_reason)
+    c = card(t, route_reason, brand_currency(root))
     if not dry_run and cfg.get("channel"):     # going out for real: the communications agent's human version
         from core.orchestrator import explain
         explain.humanize(root, [c])
@@ -707,7 +702,8 @@ def send_batch(root: Path, items: list[tuple[dict, str]], env: dict, *, dry_run:
     secret = env.get("APPROVAL_LINK_SECRET") or ("dry-run" if dry_run else "")
     if not secret:
         raise ValueError("APPROVAL_LINK_SECRET is missing from .env")
-    cards = [card(t, why) for t, why in items]
+    cur = brand_currency(root)
+    cards = [card(t, why, cur) for t, why in items]
     if not dry_run and cfg.get("channel") == "email":   # going out for real: the communications agent's human version
         from core.orchestrator import explain
         explain.humanize(root, cards)

@@ -19,6 +19,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from core.act import notify
+from core.engine.currency import brand_currency
 from core.memory.episodic_ledger import append_event
 
 SLACK_MAX_AGE_S = 300
@@ -91,11 +92,11 @@ def note_whatsapp_inbound(root, body: bytes) -> bool:
     return True
 
 
-def why_text(tickets: dict, ticket_id: str) -> str:
+def why_text(tickets: dict, ticket_id: str, cur: str = "INR") -> str:
     t = tickets.get(ticket_id)
     if not t:
         return f"{ticket_id} is not in the current run."
-    c = notify.card(t)
+    c = notify.card(t, cur=cur)
     checks = [CHECK_WORDS.get(x["rule"]) or x["reason"] for x in (t.get("validator") or {}).get("checks", [])
               if x["status"] == "PASS"]
     lines = [f"*Why the agent suggests: {c['title']}*", c["why"]]
@@ -174,7 +175,7 @@ def save_reject_reason(root, ticket: dict | None, ticket_id: str, kind: str, not
     from datetime import date
     from core.memory import agent_memory as mem
     label = dict(REJECT_REASONS).get(kind, "No reason picked")
-    title = notify.card(ticket)["title"] if ticket else ticket_id
+    title = notify.card(ticket, cur=brand_currency(root))["title"] if ticket else ticket_id
     why = label + (f": {note.strip()}" if note and note.strip() else "")
     out = {"label": label, "why": why}
     mem.record_episode(root, key=f"reject-reason:{ticket_id}", date=date.today(), kind="decision",
@@ -209,7 +210,7 @@ def handle_slack(con, body: bytes, headers: dict, secret: str, approvers: list[s
     act = (payload.get("actions") or [{}])[0]
     ticket_id, aid = act.get("value", ""), act.get("action_id", "")
     if aid == "aib_why":   # Slack ignores a button's HTTP reply body: the answer goes back through response_url,
-        txt = why_text(tickets, ticket_id)   # only to the person who tapped, and the card stays as it is
+        txt = why_text(tickets, ticket_id, brand_currency(root) if root else "INR")   # only to the person who tapped, and the card stays as it is
         return {"ok": True, "status": 200, "message": txt, "response_url": payload.get("response_url", ""),
                 "slack_reply": {"response_type": "ephemeral", "replace_original": False, "text": txt}}
     if user not in approvers:
@@ -219,7 +220,7 @@ def handle_slack(con, body: bytes, headers: dict, secret: str, approvers: list[s
         return {"ok": False, "status": 400, "message": "unknown button"}
     r = record(con, ticket_id, decision, f"slack:{user}", "slack", root=root)
     if r["ok"] and ticket_id in tickets:      # what the serve step posts to response_url: the card, buttons gone
-        r["slack_reply"] = notify.slack_after(notify.card(tickets[ticket_id]), decision, user,
+        r["slack_reply"] = notify.slack_after(notify.card(tickets[ticket_id], cur=brand_currency(root) if root else "INR"), decision, user,
                                               dry_run=_dry_run(root), action=tickets[ticket_id].get("action"))
         r["response_url"] = payload.get("response_url", "")
         if decision == "rejected" and payload.get("trigger_id"):   # ask why, in a small form
@@ -247,7 +248,7 @@ def whatsapp_signature_ok(app_secret: str, headers: dict, body: bytes) -> bool:
     return hmac.compare_digest(good, sig)
 
 
-def handle_whatsapp(con, body: bytes, headers: dict, app_secret: str, approver_hashes: list[str], tickets: dict) -> dict:
+def handle_whatsapp(con, body: bytes, headers: dict, app_secret: str, approver_hashes: list[str], tickets: dict, root=None) -> dict:
     if not whatsapp_signature_ok(app_secret, headers, body):
         return {"ok": False, "status": 401, "message": "bad WhatsApp signature"}
     data = json.loads(body)
@@ -261,7 +262,7 @@ def handle_whatsapp(con, body: bytes, headers: dict, app_secret: str, approver_h
                     continue
                 verb, ticket_id = reply.split(":", 1)
                 if verb == "why":
-                    out.append({"ok": True, "status": 200, "message": why_text(tickets, ticket_id)})
+                    out.append({"ok": True, "status": 200, "message": why_text(tickets, ticket_id, brand_currency(root) if root else "INR")})
                     continue
                 if hashed(m.get("from", "")) not in approver_hashes:
                     out.append({"ok": False, "status": 403, "message": "number not on the approver list"})
@@ -397,7 +398,8 @@ def handle_email_reply(con, root, raw: bytes, cfg: dict, secret: str, now: float
         tickets = {t.get("ticket_id"): t for t in (full if isinstance(full, list) else full.values()) if isinstance(t, dict)}
     except (OSError, ValueError):
         pass
-    titles = {tid: notify.card(tickets[tid])["title"] for tid in batch["tickets"].values() if tid in tickets}
+    cur = brand_currency(root)
+    titles = {tid: notify.card(tickets[tid], cur=cur)["title"] for tid in batch["tickets"].values() if tid in tickets}
     parsed = comms.read_reply(root, reply_text(msg), batch["tickets"], titles)
     if "error" in parsed:
         return {"ok": False, "status": 400, "message": parsed["error"]}

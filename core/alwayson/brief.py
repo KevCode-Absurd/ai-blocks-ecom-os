@@ -24,6 +24,8 @@ import json
 from datetime import date, timedelta
 from pathlib import Path
 
+from core.engine.currency import brand_currency
+
 ASK_ROUTES = ("ask_owner",)
 VIEW_ROUTES = ("view_only",)
 
@@ -96,12 +98,13 @@ def _tickets(root: Path) -> tuple[list[dict], list[dict]]:
     run = _read(Path(root) / "outputs" / "act" / "daily_run.json", {}) or {}
     full = _read(Path(root) / "outputs" / "act" / "tickets.json", []) or []
     by_id = {t.get("ticket_id"): t for t in (full if isinstance(full, list) else full.values()) if isinstance(t, dict)}
+    cur = brand_currency(root)
     ask, view = [], []
     for e in run.get("tickets") or []:
         t = by_id.get(e.get("ticket_id"))
         if not t:
             continue
-        c = notify.card(t, e.get("why", ""))
+        c = notify.card(t, e.get("why", ""), cur)
         c["action"] = t.get("action")
         (ask if e.get("route") in ASK_ROUTES else view if e.get("route") in VIEW_ROUTES else []).append(c)
     return ask, view

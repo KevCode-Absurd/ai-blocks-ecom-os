@@ -30,6 +30,7 @@ import time
 from datetime import date, datetime
 from pathlib import Path
 
+from core.engine.currency import brand_currency
 from core.orchestrator import board, feedback
 from core.orchestrator.board import AUTO_ACTOR, LEDGER, ORCH
 
@@ -267,9 +268,9 @@ def on_ledger_decision(root, ticket_id: str, decision: str, actor: str, why: str
 def _money(root, v) -> str:
     try:
         from core.engine import currency
-        return currency.fmt_money(float(v or 0), Path(root))
-    except Exception:
-        return f"₹{float(v or 0):,.0f}"
+        return currency.fmt_money(float(v or 0), currency.brand_currency(root))
+    except (TypeError, ValueError):
+        return "unknown"
 
 
 META_KEYS = ("action", "level", "entity", "facts", "undo", "route", "route_why", "budget_now", "budget_after",
@@ -312,6 +313,7 @@ def sync_meta(root) -> dict:
         full = {}
     routes = {str(t.get("ticket_id")): t.get("why") or "" for t in run.get("tickets") or [] if isinstance(t, dict)}
     deploy = {str(t.get("ticket_id")): t.get("deploy") or {} for t in run.get("tickets") or [] if isinstance(t, dict)}
+    cur = brand_currency(root)
     live = {str(i["ticket_id"]) for i in items}
     stale = [c for c in board.list_cards(root, "proposed") if board.is_ledger_card(c) and c["ticket_id"] not in live]
     led = _ledger(root, list(live) + [c["ticket_id"] for c in stale])
@@ -322,7 +324,7 @@ def sync_meta(root) -> dict:
         if tid in full:
             try:
                 from core.orchestrator import explain
-                kw["explain"] = explain.from_ticket(full[tid], None, routes.get(tid, ""))
+                kw["explain"] = explain.from_ticket(full[tid], None, routes.get(tid, ""), cur)
             except Exception:
                 pass
         c = board.post_card(root, **kw)
@@ -670,7 +672,7 @@ def write_explanations(root, limit: int = 12) -> dict:
             if (c.get("explain") or {}).get("written_by", "rules") in ("rules", "")][:limit]
     if not todo:
         return {"written": 0}
-    items = [{"id": c["id"], "draft": c.get("explain") or explain.from_card(c),
+    items = [{"id": c["id"], "draft": c.get("explain") or explain.from_card(c, Path(root)),
               "facts": {"title": c.get("title"), "why": c.get("why"), "agent": c.get("agent"), "kind": c.get("kind"),
                         "money_at_stake": c.get("money_at_stake"), "confidence": c.get("confidence"),
                         "payload": {k: v for k, v in (c.get("payload") or {}).items() if isinstance(v, (int, float, str, list))}}}

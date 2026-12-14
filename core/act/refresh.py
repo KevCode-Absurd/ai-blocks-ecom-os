@@ -20,6 +20,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from core.act import autonomy, bid_ladder, deploy, early_read, launch_defaults, notify, reconcile, structure
+from core.engine.currency import brand_currency
 from core.engine.workspace import AGENT_DIR  # the brand's pack version (core/pack/versions.py)
 
 REPO = Path(__file__).resolve().parents[2]
@@ -116,7 +117,7 @@ def _run(root: Path, today: date | None = None, do_sync: bool = True, send: bool
         if cp.exists():
             import pandas as pd
             cal = pd.read_csv(cp)
-        ladder = bid_ladder.tickets(con, be, today, margin_mode, cal) if be else []
+        ladder = bid_ladder.tickets(con, be, today, margin_mode, cal, cur=brand_currency(root)) if be else []
         sys.path.insert(0, str(AGENT_DIR))
         import validators
         signal = (json.loads((root / "outputs/signal-qa/signal.json").read_text(encoding="utf-8"))
