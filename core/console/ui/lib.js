@@ -1311,7 +1311,7 @@
      #hashes redirect there (AIB_HUBS.canonical). */
   const ORDER = [
     // 1. Command (ungrouped top: the brand, the Board where every proposal waits, Atlas)
-    "brand-overview", "board", "chat",
+    "brand-overview", "board", "bottleneck", "chat",
     // 2. Growth Channels (Meta, Google, Launch Studio, Creative, SEO, Landing Pages, Retention, Mix)
     "today", "google-overview", "launch", "creative-static", "seo-geo", "lp-builder", "ret-overview", "mix",
     // 3. Intelligence (Profit & Costs, Brand Brain, Simulator, Forecast, Experiments)
@@ -1340,7 +1340,7 @@
   const MOBILE_PRIMARY = new Set([...(window.AIB_NAV_FIRST || []), "brand-overview", "today", "board", "chat"]);   // the town look adds "town"
   const SHORT_LABELS = {
     "brand-overview": "Overall", today: "Meta", brandbrain: "Brain", coherence: "Coherence", "experiment-log": "Tests",
-    founder: "Founder", "founder-stock": "Stock", manager: "Ads", board: "Board", analysis: "Analysis", "agency-matrix": "Agency",
+    founder: "Founder", "founder-stock": "Stock", manager: "Ads", board: "Board", bottleneck: "Bottleneck", analysis: "Analysis", "agency-matrix": "Agency",
     "google-overview": "Google", "google-keywords": "Keywords", "google-audit": "G-Audit",
     launch: "Launch", "creative-static": "Creative", "seo-geo": "SEO", "lp-builder": "Pages",
     "ret-overview": "Retention", "ret-email": "Email", "ret-flows": "Flows", "ret-messages": "SMS",

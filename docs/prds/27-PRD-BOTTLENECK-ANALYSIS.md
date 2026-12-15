@@ -53,7 +53,9 @@ Net sales                       = gross sales − discounts − returns − tax 
 How each level picks the branch: every node is a formula, so the change splits exactly.
 
 - Products (sessions × CVR × AOV): log split. Share of a part = ln(now/before) of that part ÷ ln(now/before) of revenue. The parts add up to 100%.
-- Sums (net sales lines, sources): each part's money change ÷ the total change.
+- Net sales lines: net sales = gross sales × (1 − discount rate − return rate − tax rate + shipping rate). The log split first divides the change between gross sales and the kept share; the kept share then splits by how much each rate moved. So a discount line only shows as a drag when the discount rate rose, not when discounts grew with sales.
+- Sums (sources): each part's money change ÷ the total change.
+- No GA4 sessions: gross sales = orders × order value, and orders = Meta link clicks × orders per Meta click.
 - Ratios down a funnel: each step's rate change, as a log share of the end-to-end rate.
 
 The path picks the part with the biggest share in the direction of the change. A part under 15% of the change never becomes the path.

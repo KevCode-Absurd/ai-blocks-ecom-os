@@ -317,7 +317,7 @@ def _orders_duck(d: Data, inp: Path) -> None:
             con.execute("""CREATE TEMP TABLE x AS SELECT ts, order_id, cid, um AS s, coalesce(price, 0) + coalesce(disc, 0) AS gross,
                 coalesce(disc, 0) AS disc, coalesce(refund, 0) AS returns, 0.0 AS tax, 0.0 AS ship, coalesce(units, 0) AS units
                 FROM l WHERE NOT coalesce(cancelled, false)""")
-        rows = con.execute(f"""WITH r AS (SELECT *, row_number() OVER (PARTITION BY cid ORDER BY ts, order_id) AS rn,
+        rows = con.execute("""WITH r AS (SELECT *, row_number() OVER (PARTITION BY cid ORDER BY ts, order_id) AS rn,
                 TRY_CAST(substr(ts, 1, 10) AS DATE) AS day FROM x)
             SELECT day, CASE WHEN cid IS NULL THEN 'unknown' WHEN rn = 1 THEN 'new' ELSE 'returning' END AS seg,
                 CASE
@@ -544,8 +544,8 @@ def _meta_tree(parent: Node, a: dict, b: dict, a_cnt: float, b_cnt: float, what:
     spend = Node("meta_spend", "Meta spend", FMT_MONEY, ma["spend"], mb["spend"], help="What you spent on Meta in the window.")
     ctr = Node("meta_ctr", "Click-through rate", FMT_RATE, ma["link_clicks"] / ma["impressions"], mb["link_clicks"] / mb["impressions"],
                help="Link clicks ÷ impressions.")
-    cpm = Node("meta_cpm", "Cost per 1,000 views (CPM)", FMT_MONEY, ma["spend"] / ma["impressions"] * 1000,
-               mb["spend"] / mb["impressions"] * 1000, sign=-1, help="Spend ÷ impressions × 1,000. Higher CPM means fewer clicks for the same spend.")
+    cpm = Node("meta_cpm", "CPM", FMT_MONEY, ma["spend"] / ma["impressions"] * 1000,
+               mb["spend"] / mb["impressions"] * 1000, sign=-1, help="Cost per 1,000 views: spend ÷ impressions × 1,000. Higher CPM means fewer clicks for the same spend.")
     _product_split(clicks, [spend, ctr, cpm])
     parent.children.append(clicks)
     parent.kind = "link"
@@ -634,7 +634,7 @@ def _orders_tree(orders: Node, a: dict, b: dict) -> None:
         spend = Node("meta_spend", "Meta spend", FMT_MONEY, ma["spend"], mb["spend"], help="What you spent on Meta in the window.")
         ctr = Node("meta_ctr", "Click-through rate", FMT_RATE, ma["link_clicks"] / ma["impressions"], mb["link_clicks"] / mb["impressions"],
                    help="Link clicks ÷ impressions.")
-        cpm = Node("meta_cpm", "Cost per 1,000 views (CPM)", FMT_MONEY, ma["spend"] / ma["impressions"] * 1000,
+        cpm = Node("meta_cpm", "CPM", FMT_MONEY, ma["spend"] / ma["impressions"] * 1000,
                    mb["spend"] / mb["impressions"] * 1000, sign=-1, help="Spend ÷ impressions × 1,000.")
         _product_split(clicks, [spend, ctr, cpm])
         return
@@ -663,7 +663,7 @@ def _cvr_tree(cvr: Node, a: dict, b: dict) -> None:
     kids = [Node(i, lbl, FMT_RATE, fa[n] / fa[dn], fb[n] / fb[dn], help=hp) for i, lbl, n, dn, hp in step]
     # store orders per tracked purchase closes the product exactly (GA4 purchases are not store orders)
     ta, tb = sa / (fa["purchase"] / fa["sessions"]), sb / (fb["purchase"] / fb["sessions"])
-    kids.append(Node("cvr_track", "Store orders per tracked purchase", FMT_RATE, ta, tb,
+    kids.append(Node("cvr_track", "Tracking match", FMT_RATE, ta, tb,
                      help="Store orders ÷ GA4 purchases. If this moves, tracking changed, not shoppers."))
     _product_split(cvr, kids)
 
@@ -1105,8 +1105,39 @@ def h_spend_cut(c: Ctx) -> Hyp:
         if ra is not None and rb is not None and rb > 0 and ra / rb < 0.9:
             loop = "ROAS also fell, so this may be a loop: conversion fell, then spend was pulled."
         return Hyp("spend_cut", "Spend was cut", "holds", f"{why}Meta spend moved {_p(_pct(ma['spend'], mb['spend']))}. {loop}".strip(),
-                   fix, "1 to 2 weeks to rebuild", 10, 0.9)
+                   fix, "1 to 2 weeks to rebuild", 10, 0.9 if logs else 0.6)
     return Hyp("spend_cut", "Spend was cut", "killed", "Meta spend did not fall.", fix, "1 to 2 weeks to rebuild", 10)
+
+
+def h_spend_results(c: Ctx) -> Hyp:
+    """Spend pulled because results got worse: ROAS fell in the window before or across the two windows."""
+    title = "Results got worse, so spend was pulled"
+    fix = "Find what broke results first (conversion, offer or tired ads), fix it, then raise spend again in 20% steps."
+    ma, mb = c.a["meta"], c.b["meta"]
+    ra, rb = _div(ma["value"], ma["spend"]), _div(mb["value"], mb["spend"])
+    if ra is None or rb is None or not rb:
+        return Hyp("spend_results", title, "cant", "No Meta purchase value to compute ROAS.", fix, "1 to 3 weeks", 14)
+    if ra / rb < 0.9:
+        return Hyp("spend_results", title, "holds", f"ROAS went from {rb:.2f} to {ra:.2f}, so the cut may have followed weaker results.",
+                   fix, "1 to 3 weeks", 14, 0.7)
+    return Hyp("spend_results", title, "killed", f"ROAS held ({rb:.2f} before, {ra:.2f} now), so the cut was a choice, not a reaction to results.",
+               fix, "1 to 3 weeks", 14)
+
+
+def h_sale_over(c: Ctx) -> Hyp:
+    """A sale ended and spend was planned down with it."""
+    title = "A sale ended and spend was planned down"
+    fix = "Nothing broke. Plan the next push: a new offer or a new product drop, with spend set ahead of it."
+    before, now = c.sales_in(c.wb), c.sales_in(c.wa)
+    if before and not now:
+        return Hyp("sale_over", title, "holds", f"{before[0]} ran in the window before and has ended.", fix, "Until the next sale", 21, 0.95)
+    da, db = _div(c.a["disc"], c.a["gross"]), _div(c.b["disc"], c.b["gross"])
+    if da is not None and db is not None and db - da > 0.03:
+        return Hyp("sale_over", title, "holds", f"Discounts went from {db * 100:.1f}% to {da * 100:.1f}% of gross sales, so a sale likely ended.",
+                   fix, "Until the next sale", 21, 0.6)
+    if not c.d.calendar:
+        return Hyp("sale_over", title, "cant", "No sales calendar, and the discount rate did not drop.", fix, "Until the next sale", 21)
+    return Hyp("sale_over", title, "killed", "No sale ended between the two windows.", fix, "Until the next sale", 21)
 
 
 def h_fatigue(c: Ctx) -> Hyp:
@@ -1185,6 +1216,23 @@ def h_code(c: Ctx) -> Hyp:
     return Hyp("code", "A discount code spread", "killed", f"Orders with a discount held ({_p(db, False)} before, {_p(da, False)} now).", fix, "Instant", 2)
 
 
+def h_disc_depth(c: Ctx) -> Hyp:
+    """Each discounted order got a bigger discount (deeper offer), as against more orders using one."""
+    title = "The discount got deeper"
+    fix = "Go back to the old discount depth, or set a floor price on the offer."
+    def depth(w: dict[str, Any]) -> float | None:
+        share = _div(w["disc_orders"], w["orders"])   # gross sales of discounted orders, by their share of orders
+        return _div(w["disc"], w["gross"] * share) if share and w["disc_orders"] >= 10 else None
+    da, db = depth(c.a), depth(c.b)
+    if da is None or db is None:
+        return Hyp("disc_depth", title, "cant", "Too few discounted orders to compare.", fix, "Instant", 2)
+    if da - db > 0.03:
+        return Hyp("disc_depth", title, "holds", f"Discounted orders gave away {db * 100:.1f}% of their value before and {da * 100:.1f}% now.",
+                   fix, "Instant", 2, 0.7)
+    return Hyp("disc_depth", title, "killed", f"Discounted orders gave away about the same share ({db * 100:.1f}% before, {da * 100:.1f}% now).",
+               fix, "Instant", 2)
+
+
 def h_tax_region(c: Ctx) -> Hyp:
     return Hyp("tax_region", "More sales came from a taxed region", "holds" if (c.a["tax"] - c.b["tax"]) > 0 else "killed",
                f"Tax in the price moved {_p(_pct(c.a['tax'], c.b['tax']))} while gross sales moved {_p(_pct(c.a['gross'], c.b['gross']))}.",
@@ -1224,14 +1272,14 @@ LIBRARY: dict[str, list[Callable[..., Hyp]]] = {
     "upt": [h_bundle, h_stockout, h_band],
     "aur": [h_mix, h_price, h_band],
     "aov": [h_bundle, h_mix, h_price, h_band],
-    "disc": [h_code],
+    "disc": [h_code, h_disc_depth],
     "returns": [h_returns],
     "tax": [h_tax_region],
     "ship": [h_shipping],
-    "meta_spend": [h_spend_cut],
+    "meta_spend": [h_spend_cut, h_spend_results, h_sale_over],
     "meta_cpm": [h_fatigue, h_targeting, h_objective, h_quality],
-    "meta_ctr": [h_fatigue],
-    "meta_clicks": [h_spend_cut, h_fatigue],
+    "meta_ctr": [h_fatigue, h_offer, h_objective],
+    "meta_clicks": [h_spend_cut, h_fatigue, h_spend_results],
     "sessions": [h_bots, h_spend_cut],
     "orders": [h_spend_cut, h_offer],
 }
@@ -1246,7 +1294,7 @@ def hypotheses(c: Ctx, node: Node) -> list[Hyp]:
         elif "direct" in lbl or "organic" in lbl or "referral" in lbl:
             fns = [h_direct, h_bots]
         elif "meta" in lbl:
-            fns = [h_spend_cut, h_fatigue]
+            fns = [h_spend_cut, h_fatigue, h_spend_results]
         else:
             fns = [h_bots, h_direct]
     else:
@@ -1419,6 +1467,25 @@ def analyse(root: Path, compare: str = "week", customers: str = "all", today: da
     return res
 
 
+def _moved(n: Node) -> str:
+    """How far a lever moved, for the sentence: points for a share of gross sales, percent for the rest."""
+    if n.fmt == FMT_PCT and n.now is not None and n.before is not None:
+        pts = (n.now - n.before) * 100
+        return f" ({'+' if pts >= 0 else '−'}{abs(pts):.1f} pts)"
+    return f" ({_p(n.pct)})" if n.pct is not None else ""
+
+
+def _mid(label: str) -> str:
+    """A label inside a sentence: lowercase the first word unless it is a name or a short form (Meta, CPM, GA4)."""
+    first, _, rest = label.partition(" ")
+    if first[:1].isupper() and (first[1:2].isupper() or first in _NAMES):
+        return label
+    return (first[:1].lower() + first[1:] + (" " + rest if rest else ""))
+
+
+_NAMES = {"Meta", "Google", "Email", "SMS", "Shopify", "Instagram", "Facebook", "TikTok", "YouTube"}
+
+
 def _sentence(tree: Node, path: list[Node], driver: Node | None, drove: str | None, season: dict[str, Any], yoy: bool) -> str:
     pct = tree.pct
     if pct is None:
@@ -1431,19 +1498,19 @@ def _sentence(tree: Node, path: list[Node], driver: Node | None, drove: str | No
         parts = [f"Net sales {'rose' if pct > 0 else 'fell'} {_p(abs(pct), False)} vs {vs}."]
     if pct < 0 and leaf:
         share = leaf.impact / tree.impact if abs(tree.impact) > 1e-9 else None
-        moved = f" ({_p(leaf.pct)})" if leaf.pct is not None else ""
+        moved = _moved(leaf)
         if share and share > 1.05:
             tail = ", more than the whole fall (other levers moved up)."
         elif share and share > 0:
             tail = f", {round(share * 100)}% of the fall."
         else:
             tail = "."
-        parts.append(f"Most of it traces to {leaf.label.lower()}{moved}{tail}")
+        parts.append(f"Most of it traces to {_mid(leaf.label)}{moved}{tail}")
     if pct >= 0 and driver is not None and driver is not tree:
-        parts.append(f"Driven by {driver.label.lower()}.")
+        parts.append(f"Driven by {_mid(driver.label)}.")
     if pct >= 0 and leaf:
-        moved = f" ({_p(leaf.pct)})" if leaf.pct is not None else ""
-        parts.append(f"The biggest drag is {leaf.label.lower()}{moved}.")
+        moved = _moved(leaf)
+        parts.append(f"The biggest drag is {_mid(leaf.label)}{moved}.")
     if drove:
         parts.append(f"Mostly {drove} customers.")
     if season.get("verdict") in ("seasonal", "both", "structural"):

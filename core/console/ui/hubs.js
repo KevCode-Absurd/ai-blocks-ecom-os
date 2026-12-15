@@ -50,6 +50,7 @@
     "seo-research": { js: "screens/seo_research.js", css: "screens/seo_research.css" },
     "seo-aeo-board": { js: "screens/aeo_board.js", css: "screens/aeo_board.css" },
     "weekly-moves": { js: "screens/weekly_moves.js", css: "screens/weekly_moves.css" },
+    bottleneck: { js: "screens/bottleneck.js", css: "screens/bottleneck.css" },
     "seo-geo": { js: "screens/seo_geo.js", css: "screens/seo_geo.css" },
     "seo-launch": { js: "screens/seo_launch.js", css: "screens/seo_launch.css" },
     "seo-audit": { js: "screens/seo_audit.js", css: "screens/seo_audit.css" },
@@ -101,7 +102,7 @@
 
   /* Screens whose first paint reads a lot (the Simulator's vector map is ~860 KB): never warmed on hover, only opened
      on click. */
-  const NO_PREFETCH = new Set(["simulator", "oracle", "agent-os", "agency-matrix", "brand-structure", "founder-stock", "coherence", "seo-audit", "seo-aeo-board", "seo-launch", "seo-research", "weekly-moves"]);
+  const NO_PREFETCH = new Set(["simulator", "oracle", "agent-os", "agency-matrix", "brand-structure", "founder-stock", "coherence", "seo-audit", "seo-aeo-board", "seo-launch", "seo-research", "weekly-moves", "bottleneck"]);
 
   /* ------------------------------------------------------------------ Places (hubs) and their tabs */
   /* Tonsky icon discipline: one unique silhouette per hub (no repeated magnifying glass or 2x2 grid). */
@@ -110,6 +111,8 @@
   const ICO_EXP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v5.5L5.2 17a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 8.5V3"/><path d="M8 14h8"/></svg>';
   const ICO_BOARD = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="9.5" y="4" width="5" height="11" rx="1.5"/><rect x="16" y="4" width="5" height="7" rx="1.5"/></svg>';
   const ICO_LAUNCH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19c1.5-4 4-7 9-9l4-4 1 1-4 4c-2 5-5 7.5-9 9z"/><path d="M14 10l-4-4M7 14l-2-2M10 17l2 2"/></svg>';
+
+  const ICO_NECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16l-6 7v6l-4 3v-9z"/></svg>';
 
   const ICO_LIB = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M9.5 4v16"/><path d="M14 4.6l4.6 15"/><path d="M3 20h18"/></svg>';
 
@@ -131,6 +134,17 @@
         { id: "agent-os", label: "Agents", hint: "Which agent does what, and when.", keywords: "agents roster models schedules specialists orchestrator comms" },
         { id: "agent", label: "Always-on", hint: "The always-on agent and its schedule.", keywords: "always on agent watchers schedule digest runs timers" },
         { id: "approvals", label: "Approval channels", hint: "How cards reach you for a yes.", keywords: "approvals email slack whatsapp outbox digest channels reply" },
+      ],
+    },
+    {
+      id: "bottleneck",
+      label: "Bottleneck",
+      icon: ICO_NECK,
+      standalone: true,
+      about: "Why net sales moved, traced down a tree of formulas to the one lever that changed, with three likely causes each checked, the fix and the time it needs.",
+      guide: "bottleneck",
+      tabs: [
+        { id: "bottleneck", label: "Bottleneck analysis", hint: "Why net sales moved, and the one lever to fix.", keywords: "bottleneck analysis revenue down why diagnose tree net sales sessions conversion rate order value aov new returning seasonal structural hypotheses fix root cause" },
       ],
     },
     {
@@ -571,7 +585,7 @@
      section of its own opens its place's section. */
   const GUIDE_AT = {
     analysis: "analysis", connections: "connections", experiments: "experiments", launch: "launch", playbooks: "playbooks",
-    valuerules: "valuerules", "weekly-moves": "weekly-moves", today: "overview", manager: "screen-ads-manager", plan: "plan-next",
+    valuerules: "valuerules", "weekly-moves": "weekly-moves", bottleneck: "bottleneck", today: "overview", manager: "screen-ads-manager", plan: "plan-next",
     learn: "screen-learning", coherence: "coherence-loop", "brand-structure": "structure", onboarding: "add-brand",
     "founder-stock": "screen-stock", mix: "screen-mix", simulator: "screen-simulator",
   };
