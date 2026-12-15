@@ -31,7 +31,13 @@
     const testBtn = h("button", { type: "button", class: "btn line sm", disabled: !c.can_test || null, title: c.connected ? (why || `Send one test message to you on ${c.label}`) : whyShort,
       "aria-describedby": why ? `chn-why-${c.id}` : null }, "Send test");
     if (c.can_test) testBtn.addEventListener("click", () => test(c, api, testBtn));
-    const setup = K && K.setup ? K.setup.button(c.id, c.connected ? { label: "Edit", kind: "text", onDone: reload } : { onDone: reload }) : null;
+    // not connected: Set up is the one action. Connected: Send test stays visible, Edit and Use for approvals sit in ⋯
+    const setup = K && K.setup && !c.connected ? K.setup.button(c.id, { onDone: reload }) : null;
+    const items = [
+      c.connected && K && K.setup ? { label: "Edit", onClick: () => K.setup.open(c.id, { onDone: reload }) } : null,
+      c.in_use ? null : { label: "Use for approvals", onClick: () => onPick(c.id) },
+    ].filter(Boolean);
+    const more = items.length ? K.rowMenu(items, `More for ${c.label}`) : null;
     return h("article", { class: ["chn", c.connected && "ok", c.in_use && "use"] },
       h("header", { class: "chn-h" }, svg(ICO[c.id] || ""), h("b", null, c.label),
         h("span", { class: "grow" }),
@@ -44,8 +50,7 @@
       c.connected && (c.notes || []).length ? h("p", { class: "chn-small" }, "One more step", K.help((c.notes || []).join(" "))) : null,
       h("div", { class: "chn-act" },
         setup,
-        c.in_use ? null : h("button", { type: "button", class: "btn text sm", onclick: () => onPick(c.id) }, "Use for approvals"),
-        h("span", { class: "grow" }), testBtn),
+        h("span", { class: "grow" }), c.connected ? testBtn : null, more),
       why ? h("p", { class: "chn-why", id: `chn-why-${c.id}` }, whyShort, c.connected ? K.help(why) : null) : null);
   }
 

@@ -339,7 +339,7 @@
             class: "field sm",
             type: isEmail ? "email" : "password",
             autocomplete: isEmail ? "off" : "new-password",
-            placeholder: k.set ? "Already set — leave blank to keep" : `Paste ${k.name}`,
+            placeholder: k.set ? "Already set: leave blank to keep" : `Paste ${k.name}`,
           });
           secretInputs[k.name] = inp;
           return h("label", { class: "src-fl" },
@@ -387,7 +387,7 @@
     routes();
     return h("section", { class: "card src-add", id: "src-add", "aria-label": "Connect any source" },
       h("div", { class: "card-h" }, h("h2", null, "Connect any source"),
-        K.help("Every source is optional and modular. Connect whatever your brand uses (Meta, Shopify, WooCommerce, Custom API, Metabase, Google Sheet COGS, Shiprocket, Delhivery, Stock, or CSV) — keys go straight to this brand's private local .env.")),
+        K.help("Every source is optional. Connect what your brand uses (Meta, Shopify, WooCommerce, Custom API, Metabase, Google Sheet COGS, Shiprocket, Delhivery, Stock, or CSV). Keys go straight to this brand's private local .env.")),
       h("div", { class: "src-addg" },
         h("div", { class: "src-form" },
           h("label", { class: "src-fl" }, h("span", null, "Source type"), kSel),
@@ -401,16 +401,15 @@
   function uploadPanel(ctx, reload) {
     const tgtSel = h("select", { class: "field", "aria-label": "Upload type" },
       h("option", { value: "cogs_csv" }, "Product costs / COGS (.csv)"),
-      h("option", { value: "shipments_csv" }, "Shipping & RTO export — Shiprocket, Delhivery, or any courier (.csv)"),
+      h("option", { value: "shipments_csv" }, "Shipping & RTO export: Shiprocket, Delhivery, or any courier (.csv)"),
       h("option", { value: "orders_csv" }, "Store orders export (.csv)"),
       h("option", { value: "stock_csv" }, "Inventory / Stock levels (.csv)"),
-      h("option", { value: "channel_spend_csv" }, "Other ad channel spend — Google / TikTok / Influencers (.csv)"),
-      h("option", { value: "custom_csv" }, "Any other custom dataset — Razorpay / Amazon / Retail / KPIs (.csv)"),
+      h("option", { value: "channel_spend_csv" }, "Other ad channel spend: Google / TikTok / Influencers (.csv)"),
+      h("option", { value: "custom_csv" }, "Any other custom dataset: Razorpay / Amazon / Retail / KPIs (.csv)"),
       h("option", { value: "brand_logo" }, "Brand logo (.svg, .png, .webp)"));
     const fileIn = h("input", { class: "field", type: "file", accept: ".csv,.svg,.png,.webp,.jpg,.jpeg" });
     const btn = h("button", { type: "button", class: "btn line sm" }, "Upload file");
-    const statusEl = h("p", { class: "src-p muted", style: { marginTop: "6px" } },
-      "Drop any CSV or brand logo directly from your computer — Shipments exports have customer PII stripped automatically.");
+    const statusEl = h("p", { class: "src-p muted", style: { marginTop: "6px" } }, "Customer details in shipment exports are removed.");
     btn.addEventListener("click", async () => {
       const f = fileIn.files && fileIn.files[0];
       if (!f) { window.UI.toast("Choose a file to upload first.", "warn"); return; }
@@ -425,7 +424,7 @@
         }
         const r = await ctx.api("/api/sources/upload", { method: "POST", body: payload });
         const infoTxt = r.rows != null ? `${fmt.num(r.rows)} rows saved to ${r.path}` : `Saved to ${r.path}`;
-        window.UI.toast(infoTxt + (r.note ? " — " + r.note : ""), "ok", { ms: 6000 });
+        window.UI.toast(infoTxt + (r.note ? ". " + r.note : ""), "ok", { ms: 6000 });
         statusEl.textContent = "✓ " + infoTxt + ". Click Refresh in the top bar (or Full Sync) to load it into the warehouse.";
         fileIn.value = "";
         if (target === "brand_logo") location.reload();
@@ -438,7 +437,7 @@
     });
     return h("section", { class: "card src-up", id: "src-upload", "aria-label": "Quick file upload" },
       h("div", { class: "card-h" }, h("h2", null, "Quick upload (CSV or brand logo)"),
-        K.help("Upload COGS sheets, Shiprocket/Delhivery shipments reports, store exports, or your brand logo right from the app—no folder hunting.")),
+        K.help("COGS sheets, Shiprocket or Delhivery shipment reports, store exports, or your brand logo.")),
       h("div", { class: "src-up-grid" },
         h("label", { class: "src-fl" }, h("span", null, "What are you uploading?"), tgtSel),
         h("label", { class: "src-fl" }, h("span", null, "Choose file"), fileIn),
@@ -451,10 +450,32 @@
     const pre = (ctx.params || [])[0] === "add" ? (ctx.params || [])[1] : null;   // #sources/add/<kind>, e.g. from Shipping
     const add = asCard(addPanel(d, ctx, reload, d.add.kinds.some((k) => k.id === pre) ? pre : null), "add", 12);
     const up = asCard(uploadPanel(ctx, reload), "upload", 12);
-    const toAdd = () => { add.scrollIntoView({ block: "start", behavior: "smooth" }); add.querySelector("select")?.focus({ preventScroll: true }); };
+    // first time (no source in use): adding a source is the whole page. After that the sources and the flow lead, and
+    // adding and uploading fold under them, as do the charts, the Claude apps and the admin detail.
+    const first = !d.sources.some((e) => e.used);
+    const addBody = h("div");
+    const addBox = first ? null : K.disclose({ summary: "Add a source or upload a file", open: !!pre, body: addBody });
+    const moreBody = h("div");
+    let moreDrawn = false;
+    const more = K.disclose({ summary: "Charts, Claude apps and admin", meta: `${d.admin.env.filter((k) => k.set).length} of ${d.admin.env.length} keys set`, body: moreBody });
+    more.addEventListener("toggle", () => {
+      if (!more.open || moreDrawn) return;
+      moreDrawn = true;
+      K.layout(moreBody, "sources-more", [statusCard(d), rowsCard(d), checksCard(d),
+        asCard(connectorsPanel(d.connectors, ctx, reload), "apps", 4), asCard(adminPanel(d.admin), "admin", 12)]);
+    });
+    const toAdd = () => {
+      if (addBox) addBox.open = true;
+      add.scrollIntoView({ block: "start", behavior: "smooth" }); add.querySelector("select")?.focus({ preventScroll: true });
+    };
     el.replaceChildren(takeaway(d, toAdd));
-    K.layout(el, "sources", [add, up, flow(d), statusCard(d), rowsCard(d), checksCard(d), table(d),
-      asCard(connectorsPanel(d.connectors, ctx, reload), "apps", 4), asCard(adminPanel(d.admin), "admin", 12)]);
+    if (first) K.layout(el, "sources-first", [add, up, flow(d), table(d)]);
+    else {
+      K.layout(el, "sources", [table(d), flow(d)]);
+      K.layout(addBody, "sources-add", [add, up]);
+      el.append(addBox);
+    }
+    el.append(more);
     if (pre) requestAnimationFrame(() => add.scrollIntoView({ block: "start" }));
   }
 

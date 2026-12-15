@@ -119,10 +119,12 @@
       actions.append(h("span", { class: "ex-state" }, h("i", { class: "ex-dot draft", "aria-hidden": "true" }), "Draft saved"));
       const go = h("button", { type: "button", class: "btn line sm", "data-role": "editor" }, "Mark running");
       go.addEventListener("click", () => post(go, "/api/desk/experiments/status", { id: t.id, status: "running" }, "Marked running"));
-      const drop = h("button", { type: "button", class: "btn text sm", "data-role": "editor" }, "Drop");
-      drop.addEventListener("click", () => post(drop, "/api/desk/experiments/status", { id: t.id, status: "dropped" }, "Dropped"));
+      // one primary action; dropping the draft is the rarer choice, so it lives in the row's ⋯ menu. PRD 26.
+      const more = K.rowMenu([{ label: "Drop this draft", hint: "Removes the plan. Nothing in Meta changes.", danger: true,
+        onClick: () => post(more, "/api/desk/experiments/status", { id: t.id, status: "dropped" }, "Dropped") }], "More for this draft");
+      more.setAttribute("data-role", "editor");
       K.tip(go, "Set it up in Meta first, then mark it running. The readout starts today.");
-      actions.append(go, drop);
+      actions.append(go, more);
     } else if (kind === "running") {
       const fin = h("button", { type: "button", class: "btn line sm", "data-role": "editor" }, "Mark finished");
       fin.addEventListener("click", () => finish(t));

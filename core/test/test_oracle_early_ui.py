@@ -122,6 +122,8 @@ const UI = { h, s: (t, a, ...k) => h("svg:" + t, a, ...k), fmt,
   dates: { add: (d) => d }, api: () => Promise.reject(new Error("use ctx.api")) };
 const K = { pageInfo() {}, help: () => h("i", { class: "k-help" }), tip: (el) => el, toast() {},
   skeleton: (el) => el.replaceChildren(h("div", { class: "sk" })),
+  // PRD 26: the views sit in the path title; the stub lists them as buttons so the test can see them
+  views(opts, val, onChange) { const el = h("div", { class: "k-views-mark" }, opts.map((o) => { const b = h("button", { "aria-pressed": String(o.value === val) }, o.label); b.addEventListener("click", () => onChange(o.value)); return b; })); return { set() {}, get: () => val, el }; },
   emptyState(el, o) { const n = h("div", { class: "k-empty" }, h("h3", null, o.title || ""), o.hint ? h("p", null, o.hint) : null); if (el) el.replaceChildren(n); return n; },
   takeaway(o) { takeaways.push({ status: o.status, say: o.say, headline: o.headline ? o.headline.text : null, numbers: o.numbers.map((n) => [n.label, n.value]) });
     return h("div", { class: "k-take" }, o.numbers.map((n) => h("div", null, n.label, " ", n.value)), o.status); },

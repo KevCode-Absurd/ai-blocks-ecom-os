@@ -221,9 +221,8 @@
       status = +o.blended_mer >= +d.breakeven_roas ? "Above break-even MER" : "Below break-even MER";
     }
 
+    // the tiles carry the numbers; the line under them only says what is missing
     const sayParts = [];
-    if (ok(o.store_revenue)) sayParts.push(`Store sold ${fmt.inr(o.store_revenue)}`);
-    if (ok(o.total_ad_spend)) sayParts.push(`on ${fmt.inr(o.total_ad_spend)} total ad spend`);
     if (d.google_state === "not_connected") sayParts.push("Google Ads not connected yet");
     else if (d.google_state === "ga4_only") sayParts.push("GA4 Search active (Google Ads not linked)");
 
@@ -236,7 +235,7 @@
       loading: false,   // the pulse is read on demand (checkBtn), so the numbers never wait on it
       verdict,
       status,
-      say: sayParts.join(" · ") || "Store sales, ad spend and profit in one view.",
+      say: sayParts.join(" · ") || null,
       metricsKey: "brand-overview",
       catalog: resolvedCatalog,
       defaults: [
@@ -258,13 +257,6 @@
 
   function channelsCard(d) {
     const rows = d.channels || [];
-    const gState = d.google_state || "not_connected";
-    const gChip = gState === "connected"
-      ? K.chip("Google Ads connected", "good")
-      : gState === "ga4_only"
-        ? K.chip("GA4 Search only", "attention")
-        : K.chip("Google Ads not connected", "neutral");
-
     const tbl = h("table", { class: "led bov-tbl" },
       h("thead", null, h("tr", null,
         h("th", { scope: "col" }, "Channel"),
@@ -328,7 +320,7 @@
       title: "Channel Comparison Matrix",
       span: 12,
       help: "Store, Meta, Google Ads and GA4 side by side. Channels not connected stay blank.",
-      tools: [gChip, h("a", { class: "btn line sm", href: "#mix" }, "Channels mix ->")],
+      tools: [h("a", { class: "btn text sm", href: "#mix" }, "Channels mix ->")],
       body: h("div", null, h("div", { class: "bov-tw" }, tbl), strip),
     });
   }
@@ -656,10 +648,8 @@
       return lines.join("\n");
     };
 
-    const copyAuditBtn = h("button", {
-      type: "button",
-      class: "btn line xs",
-      onclick: async () => {
+    const copyAuditBtn = K.rowMenu([
+      { label: "Copy brief", hint: "Leaks, winners and what waits, as text", onClick: async () => {
         const text = buildAuditBrief();
         try {
           await navigator.clipboard.writeText(text);
@@ -667,8 +657,9 @@
         } catch {
           UI.toast("Could not copy automatically.", "warn");
         }
-      },
-    }, "Copy Brief");
+      } },
+      { label: "Funnel spend", hint: "Spend and profit by funnel stage", onClick: () => { location.hash = "#brand-structure"; } },
+    ], "More");
 
     const auditBanner = h("div", { class: "bov-audit-bar" },
       h("div", { class: "bov-audit-summary" },
@@ -691,12 +682,10 @@
             ? h("div", { class: "bov-coffee-moves" }, topWins.map((w) => h("div", { class: "bov-coffee-move" },
                 h("div", { class: "bov-audit-item" },
                   h("b", { title: w.name }, w.name),
-                  h("small", { class: "num muted" }, `${fmt.roas(w.roas)} ROAS · ${fmt.inr(w.spend)} spend · ${fmt.inr(w.profit, { sign: true })}`)),
-                h("a", { class: "btn xs line", href: "#simulator" }, "Scale"))))
+                  h("small", { class: "num muted" }, `${fmt.roas(w.roas)} ROAS · ${fmt.inr(w.spend)} spend · ${fmt.inr(w.profit, { sign: true })}`)))))
             : h("div", { class: "bov-coffee-sub" }, "No active winners above break-even yet."),
           h("div", { class: "bov-coffee-acts" },
-            h("a", { class: "btn xs line", href: "#simulator" }, "Simulate Scale"),
-            h("a", { class: "btn xs line", href: "#brand-structure", title: "Spend and profit split by funnel stage (TOF, MOF, BOF)" }, "Funnel Spend"))),
+            h("a", { class: "btn xs line", href: "#simulator" }, "Simulate scale"))),
         // 2. Top Money Leaks
         h("div", { class: "bov-coffee-card" },
           h("div", { class: "bov-coffee-hd" },
@@ -715,17 +704,16 @@
                 }, "Pause"))))
             : h("div", { class: "bov-coffee-sub" }, be ? `All active campaigns beat ${fmt.roas(be)} b/e.` : "Add COGS to calculate break-even."),
           h("div", { class: "bov-coffee-acts" },
-            h("a", { class: "btn xs line", href: "#profit" }, "View Profit"),
-            h("a", { class: "btn xs line", href: "#board" }, "Open Board"))),
+            h("a", { class: "btn xs line", href: "#profit" }, "View profit"))),
         // 3. Top 3 Moves Today
         h("div", { class: "bov-coffee-card" },
           h("div", { class: "bov-coffee-hd" },
             h("span", null, h("i", { class: "bov-coffee-dot acc" }), "Waiting for your yes"),
             h("span", null, boardData && boardData.counts ? `${boardData.counts.proposed || 0} on Board` : "Board")),
           moves.length
-            ? h("div", { class: "bov-coffee-moves" }, moves.map((m) => h("div", { class: "bov-coffee-move" },
+            ? h("div", { class: "bov-coffee-moves" }, moves.map((m) => h("a", { class: "bov-coffee-move", href: `#board/${encodeURIComponent(m.id)}`, style: { textDecoration: "none" } },
                 h("span", { title: m.title }, m.title),
-                h("a", { class: "btn xs line", href: `#board/${encodeURIComponent(m.id)}` }, "Open"))))
+                h("span", { class: "muted", "aria-hidden": "true" }, "›"))))
             : h("div", { class: "bov-coffee-sub" }, boardData ? "Nothing waiting." : "Open the Board."),
           h("div", { class: "bov-coffee-acts" },
             h("a", { class: "btn xs line", href: "#board" }, "Open Board")))));
@@ -764,7 +752,7 @@
       el.append(K.nextStep({
         kicker: "Quick start",
         title: "Connect Meta Ads and Shopify to see live profit",
-        hint: "Sign in once with 1-click MCP (zero API keys, zero AI cost). Everything fills in automatically.",
+        hint: "Sign in once. Everything fills in on its own.",
         action: { label: "Connect in 1 click ->", href: "#connections" },
         secondary: { label: "Add a brand", href: "#onboarding" },
       }));
@@ -779,7 +767,7 @@
               else location.hash = "#brand-overview";
             },
           }, "Jump to 30d Window"),
-          h("a", { class: "btn xs line", href: "#control-center/sync" }, "Sync Live Now ->"))));
+          h("a", { class: "btn xs text", href: "#control-center/sync" }, "Sync now ->"))));
     }
 
     CUR.redraw = () => render(el, ctx);
@@ -788,7 +776,8 @@
     el.append(tk);
 
     // Executive "Morning Coffee" 60-Second Mode slot (hydrated asynchronously for <50ms paint)
-    const coffeeSlot = h("div");
+    const coffeeSlot = h("div", { style: { minHeight: "240px" } });
+    UI.skeleton(coffeeSlot, ["tile", "tile", "tile"]);
     el.append(coffeeSlot);
     Promise.all([
       ctx.api("/api/desk/board").catch(() => null),   // read only: no pull, no agent run (the old agents overview could run the loop)

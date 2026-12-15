@@ -288,10 +288,12 @@
   function adsetCard(a, i, span) {
     const d = D.adset;
     const lists = D.audiences || {};
-    const tools = [
-      S.draft.adsets.length < D.options.max_adsets ? h("button", { type: "button", class: "btn text sm", onclick: () => { S.draft.adsets.splice(i + 1, 0, clone(a)); changed({ redraw: true }); } }, "Copy") : null,
-      S.draft.adsets.length > 1 ? h("button", { type: "button", class: "btn text sm", onclick: () => { S.draft.adsets.splice(i, 1); changed({ redraw: true }); } }, "Remove") : null,
+    // secondary ad set actions live in one ⋯ menu (PRD 26)
+    const setItems = [
+      S.draft.adsets.length < D.options.max_adsets ? { label: "Copy ad set", onClick: () => { S.draft.adsets.splice(i + 1, 0, clone(a)); changed({ redraw: true }); } } : null,
+      S.draft.adsets.length > 1 ? { label: "Remove ad set", danger: true, onClick: () => { S.draft.adsets.splice(i, 1); changed({ redraw: true }); } } : null,
     ].filter(Boolean);
+    const tools = setItems.length ? [K.rowMenu(setItems, "Ad set actions")] : [];
     const auto = () => autoName(a);
     const nameIn = text(() => a.name, (v) => { a.name = v; }, { placeholder: auto(), max: 120 });
     S.live.push(() => { nameIn.placeholder = auto(); });
@@ -399,7 +401,7 @@
         h("small", { class: "muted" }, ad.source === "existing"
           ? [ad.format || "", ad.roas != null ? ` · ${fmt.roas(ad.roas)} ROAS` : "", ad.spend ? ` on ${fmt.inr(ad.spend)}` : ""].join("")
           : ad.upload ? `New ${ad.kind || "file"}` : "Needs an image or video")),
-      h("button", { type: "button", class: "btn text sm", "aria-label": "Remove this ad", onclick: (e) => { e.stopPropagation(); S.draft.ads.splice(k, 1); changed({ redraw: true }); } }, "Remove"));
+      K.rowMenu([{ label: "Remove this ad", danger: true, onClick: () => { S.draft.ads.splice(k, 1); changed({ redraw: true }); } }], "Ad actions"));
     const pick = () => { S.sel = k; draw(); };
     row.addEventListener("click", pick);
     row.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
@@ -505,7 +507,11 @@
       catch (e) { grid.replaceChildren(h("p", { class: "muted" }, e.message)); return; }
       if (!fmts) {
         fmts = Object.entries(r.formats).sort((a, b) => b[1] - a[1]).slice(0, 5);
-        segBox.replaceChildren(K.seg([{ value: "", label: "All" }, ...fmts.map(([f]) => ({ value: f, label: f.replace(/_/g, " ") }))], "", (v) => { st.format = v; st.limit = 24; load(); }, { small: true }).el);
+        // a filter is one pick from a list: a dropdown, not a row of pills (PRD 26)
+        const fmtSel = h("select", { class: "field sm", "aria-label": "Format" },
+          h("option", { value: "" }, "All formats"), ...fmts.map(([f]) => h("option", { value: f, selected: f === st.format || null }, f.replace(/_/g, " "))));
+        fmtSel.addEventListener("change", () => { st.format = fmtSel.value; st.limit = 24; load(); });
+        segBox.replaceChildren(fmtSel);
       }
       const have = chosen();
       grid.replaceChildren(...r.creatives.map((c) => tile(c, have.has(c.creative_id))));
@@ -534,8 +540,10 @@
       return b;
     }
     UI.drawer({ title: "Pick past creatives", sub: "Past ROAS and spend, all time", width: "min(760px, 100vw)", body(el) {
-      const sortSeg = K.seg([{ value: "spend", label: "Spend" }, { value: "roas", label: "ROAS" }, { value: "recent", label: "Newest" }], "spend", (v) => { st.sort = v; st.limit = 24; load(); }, { small: true });
-      el.append(h("div", { class: "la-pick" }, search, segBox, h("div", { class: "la-pickr" }, sortSeg.el, h("span", { class: "grow" }), count)), grid,
+      const sortSel = h("select", { class: "field sm", "aria-label": "Sort by" },
+        [["spend", "Sort: Spend"], ["roas", "Sort: ROAS"], ["recent", "Sort: Newest"]].map(([v, l]) => h("option", { value: v, selected: v === st.sort || null }, l)));
+      sortSel.addEventListener("change", () => { st.sort = sortSel.value; st.limit = 24; load(); });
+      el.append(h("div", { class: "la-pick" }, search, segBox, h("div", { class: "la-pickr" }, sortSel, h("span", { class: "grow" }), count)), grid,
         h("div", { class: "la-pickf" }, more, h("span", { class: "grow" }), h("button", { type: "button", class: "btn primary sm", onclick: () => { document.querySelector(".dr-x") && document.querySelector(".dr-x").click(); } }, "Done")));
       load();
       setTimeout(() => search.focus(), 50);
@@ -846,12 +854,13 @@
     };
     updateModeUI();
 
-    const modeSeg = canPublish ? h("div", { class: "la-pub-mode" },
-      h("span", { class: "la-pub-lbl" }, "Launch action"),
-      K.seg([{ value: "draft", label: "Save as Draft" }, { value: "live", label: "Publish live" }], S.publishLive ? "live" : "draft", (v) => {
-        S.publishLive = (v === "live");
-        updateModeUI();
-      }, { small: true }).el) : null;
+    // Draft or live is on or off: one switch; the primary button says what will happen (PRD 26)
+    let modeSeg = null;
+    if (canPublish) {
+      const sw = h("span");
+      UI.charts.toggle(sw, { on: !!S.publishLive, label: "Publish live", onChange: (v) => { S.publishLive = v; updateModeUI(); } });
+      modeSeg = h("div", { class: "la-pub-mode" }, h("span", { class: "la-pub-lbl" }, "Launch action"), sw);
+    }
 
     // Autonomy guardrail control
     const autoBox = h("div", { class: "la-auto" });
@@ -867,7 +876,7 @@
           K.toast("Launch autonomy updated.", "ok");
         } catch (e) { K.toast(e.message, "err"); }
       });
-      autoBox.replaceChildren(h("span", { class: "la-pub-lbl" }, "Autonomy guardrail"), sel);
+      autoBox.replaceChildren(sel);
     }).catch(() => {});
 
     const result = h("div", { class: "la-result" });
@@ -875,7 +884,8 @@
     K.layout(box, "launch-review", [
       K.card({ id: "la-sum", title: "Everything", span: 8, body: summary }),
       K.card({ id: "la-ck", title: "Checks & Execute", span: 4, help: { body: "Red dots stop the create. The rest are worth a look.", more: "launch-checks" },
-        body: h("div", null, checksBox, modeSeg, btn, modeNote, autoBox, result) }),
+        // the autonomy guardrail is a rarely changed setting that loads late: behind a details row, so nothing jumps (PRD 26)
+        body: h("div", null, checksBox, modeSeg, btn, modeNote, K.disclose({ summary: "Autonomy guardrail", body: autoBox }), result) }),
     ], { edit: false });
     if (S.dirty) await save();
     let r;
@@ -1418,10 +1428,7 @@
       },
         A.uploads.length >= 2 ? h("div", { class: "la-drag-ctl" },
           h("span", { class: "la-drag-grip", title: "Drag to reorder" }, "⋮⋮"),
-          h("span", { class: "la-ord-num" }, `#${idx + 1}`),
-          h("div", { class: "la-ord-btns" },
-            h("button", { type: "button", class: "la-mv-btn", disabled: idx === 0, title: "Move up", onclick: (e) => { e.stopPropagation(); if (moveItem(A.uploads, idx, idx - 1)) renderAutoView(autoHost, manualWrap); } }, "↑"),
-            h("button", { type: "button", class: "la-mv-btn", disabled: idx === A.uploads.length - 1, title: "Move down", onclick: (e) => { e.stopPropagation(); if (moveItem(A.uploads, idx, idx + 1)) renderAutoView(autoHost, manualWrap); } }, "↓"))) : null,
+          h("span", { class: "la-ord-num" }, `#${idx + 1}`)) : null,
         u.video ? h("video", { class: "la-up-th", src: u.url, muted: true }) : h("img", { class: "la-up-th", src: u.url, alt: u.name }),
         h("div", { class: "la-up-body" },
           h("div", { class: "la-up-head" },
@@ -1433,12 +1440,16 @@
             isCarousel && idx >= 10 ? h("span", { class: "la-tag" }, "Extra ad (past 10-card limit)") : null),
           isCardRow ? h("div", { class: "la-card-copy" }, hlInp, subInp) : null,
           uInp),
-        h("button", { type: "button", class: "la-up-rm", "aria-label": "Remove", onclick: (e) => {
-          e.stopPropagation();
-          A.uploads.splice(idx, 1);
-          if (A.uploads.length < 2) { A.adFormat = "auto"; A.orgMeta = null; A.userFormatLocked = false; }
-          renderAutoView(autoHost, manualWrap);
-        } }, "×"));
+        // drag the grip to reorder; Move up, Move down and Remove share one ⋯ menu (PRD 26)
+        K.rowMenu([
+          A.uploads.length >= 2 ? { label: "Move up", disabled: idx === 0, onClick: () => { if (moveItem(A.uploads, idx, idx - 1)) renderAutoView(autoHost, manualWrap); } } : null,
+          A.uploads.length >= 2 ? { label: "Move down", disabled: idx === A.uploads.length - 1, onClick: () => { if (moveItem(A.uploads, idx, idx + 1)) renderAutoView(autoHost, manualWrap); } } : null,
+          { label: "Remove", danger: true, onClick: () => {
+            A.uploads.splice(idx, 1);
+            if (A.uploads.length < 2) { A.adFormat = "auto"; A.orgMeta = null; A.userFormatLocked = false; }
+            renderAutoView(autoHost, manualWrap);
+          } },
+        ], "File actions"));
 
       if (A.uploads.length >= 2) {
         row.addEventListener("mousedown", (e) => {
@@ -1817,6 +1828,19 @@
     etInp.addEventListener("change", () => { sched.end_time = etInp.value || "23:59"; S.dirty = true; save(); renderAutoView(autoHost, manualWrap); });
     const autoOffChk = h("input", { type: "checkbox", checked: !!sched.auto_pause_on_end, disabled: !sched.end_date || null });
     autoOffChk.addEventListener("change", () => { sched.auto_pause_on_end = autoOffChk.checked; S.dirty = true; save(); renderAutoView(autoHost, manualWrap); });
+    // quick end dates are one pick from a list (PRD 26)
+    const endQuick = h("select", { class: "field sm", "aria-label": "Quick end date" },
+      h("option", { value: "" }, "Quick end…"),
+      h("option", { value: "3" }, "3 days after start"),
+      h("option", { value: "7" }, "7 days after start"),
+      sched.end_date ? h("option", { value: "clear" }, "No end date") : null);
+    endQuick.addEventListener("change", () => {
+      const v = endQuick.value;
+      if (!v) return;
+      if (v === "clear") { sched.end_date = ""; sched.auto_pause_on_end = false; }
+      else { sched.end_date = addDaysIso(sched.start_date, +v); sched.auto_pause_on_end = true; }
+      S.dirty = true; save(); renderAutoView(autoHost, manualWrap);
+    });
     const schedBar = h("div", { class: "la-place-rec" },
       h("div", { class: "la-pr-top" },
         h("span", { class: saleCtx.is_sale ? "la-tag ai" : "la-tag" }, "Schedule · Start & Auto-Off"),
@@ -1824,10 +1848,7 @@
         h("label", { class: "la-inline-f" }, h("span", null, "End date"), edInp),
         sched.end_date ? h("label", { class: "la-inline-f" }, h("span", null, "At"), etInp) : null,
         sched.end_date ? h("label", { class: "la-cp-chk la-sm-chk" }, autoOffChk, h("span", null, "Auto-pause at end")) : null,
-        h("div", { class: "la-qchips-inline" },
-          h("button", { type: "button", class: "la-qchip", onclick: () => { sched.end_date = addDaysIso(sched.start_date, 3); sched.auto_pause_on_end = true; S.dirty = true; save(); renderAutoView(autoHost, manualWrap); } }, "+3d"),
-          h("button", { type: "button", class: "la-qchip", onclick: () => { sched.end_date = addDaysIso(sched.start_date, 7); sched.auto_pause_on_end = true; S.dirty = true; save(); renderAutoView(autoHost, manualWrap); } }, "+7d"),
-          sched.end_date ? h("button", { type: "button", class: "la-qchip", onclick: () => { sched.end_date = ""; sched.auto_pause_on_end = false; S.dirty = true; save(); renderAutoView(autoHost, manualWrap); } }, "Clear end") : null)),
+        endQuick),
       h("small", { class: "muted" },
         sched.end_date && sched.auto_pause_on_end
           ? `Auto-pause on ${sched.end_date} at ${sched.end_time || "23:59"}.`
@@ -2030,13 +2051,22 @@
           a.positions = valid.length ? valid : list;
           S.dirty = true; save(); renderAutoView(autoHost, manualWrap);
         };
+        // presets are one pick from a list (PRD 26)
+        const posPreset = h("select", { class: "field sm", "aria-label": "Placement preset" },
+          h("option", { value: "" }, "Preset…"),
+          h("option", { value: "stories" }, "Stories & Reels (9:16)"),
+          h("option", { value: "feeds" }, "Feeds & Explore"),
+          h("option", { value: "safe" }, "Brand Safe Default"));
+        posPreset.addEventListener("change", () => {
+          const v = posPreset.value;
+          if (v === "stories") applyPosPreset(REELS_STORIES_SET);
+          else if (v === "feeds") applyPosPreset(FEEDS_SET);
+          else if (v === "safe") applyPosPreset(D.positions?.preset || allPosList);
+        });
         const posBox = h("div", { class: "la-ie-section" },
           h("div", { class: "la-ie-sec-top" },
             h("span", { class: "la-ie-sec-lbl" }, "Placements (tap to toggle)"),
-            h("div", { class: "la-qchips-inline" },
-              h("button", { type: "button", class: "la-qchip", onclick: () => applyPosPreset(REELS_STORIES_SET) }, "Stories & Reels (9:16)"),
-              h("button", { type: "button", class: "la-qchip", onclick: () => applyPosPreset(FEEDS_SET) }, "Feeds & Explore"),
-              h("button", { type: "button", class: "la-qchip", onclick: () => applyPosPreset(D.positions?.preset || allPosList) }, "Brand Safe Default"))),
+            posPreset),
           h("div", { class: "la-chk-grid" }, allPosList.map((p) => h("label", { class: "la-pill-chk" },
             h("input", { type: "checkbox", checked: curPos.has(p), onchange: (e) => {
               const set = new Set(a.positions || []);
@@ -2210,9 +2240,10 @@
                     h("div", { class: "la-drag-ctl" },
                       h("span", { class: "la-drag-grip", title: "Drag to reorder card" }, "⋮⋮"),
                       h("span", { class: "la-ord-num" }, `#${ci + 1}`),
-                      h("div", { class: "la-ord-btns" },
-                        h("button", { type: "button", class: "la-mv-btn", disabled: ci === 0, title: "Move up", onclick: () => { if (moveItem(ad.cards, ci, ci - 1)) { syncCards(); save(); renderAutoView(autoHost, manualWrap); } } }, "↑"),
-                        h("button", { type: "button", class: "la-mv-btn", disabled: ci === ad.cards.length - 1, title: "Move down", onclick: () => { if (moveItem(ad.cards, ci, ci + 1)) { syncCards(); save(); renderAutoView(autoHost, manualWrap); } } }, "↓"))),
+                      K.rowMenu([
+                        { label: "Move up", disabled: ci === 0, onClick: () => { if (moveItem(ad.cards, ci, ci - 1)) { syncCards(); save(); renderAutoView(autoHost, manualWrap); } } },
+                        { label: "Move down", disabled: ci === ad.cards.length - 1, onClick: () => { if (moveItem(ad.cards, ci, ci + 1)) { syncCards(); save(); renderAutoView(autoHost, manualWrap); } } },
+                      ], "Card order")),
                     cd.kind === "video"
                       ? h("video", { class: "la-sc-th", src: cd.url, muted: true, preload: "metadata" })
                       : h("img", { class: "la-sc-th", src: cd.url, alt: cd.headline || `Card ${ci + 1}` }),
@@ -2431,14 +2462,16 @@
     // 5. 1-Click Publish Action Bar (with live launch summary)
     const actBtn = h("button", { type: "button", class: "btn primary la-pub-cta" },
       D.mode === "read" ? "Write plan (dry run)" : A.publishLive && canPublish ? "Publish live to Meta" : "Create in Meta as Draft");
-    const modeSeg = canPublish ? K.seg([
-      { value: "draft", label: "Save as Meta Draft" },
-      { value: "live", label: "Publish live to Meta" },
-    ], A.publishLive ? "live" : "draft", (v) => {
-      A.publishLive = (v === "live");
-      S.publishLive = A.publishLive;
-      actBtn.textContent = A.publishLive ? "Publish live to Meta" : "Create in Meta as Draft";
-    }, { small: true }).el : null;
+    // draft or live is a switch; the one primary button names the action (PRD 26)
+    let modeSeg = null;
+    if (canPublish) {
+      modeSeg = h("span", { class: "la-pub-sw" });
+      UI.charts.toggle(modeSeg, { on: !!A.publishLive, label: "Publish live", onChange: (v) => {
+        A.publishLive = v;
+        S.publishLive = A.publishLive;
+        actBtn.textContent = A.publishLive ? "Publish live to Meta" : "Create in Meta as Draft";
+      } });
+    }
 
     actBtn.addEventListener("click", async () => {
       syncCopyToAds();

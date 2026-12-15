@@ -50,6 +50,7 @@
     "seo-research": { js: "screens/seo_research.js", css: "screens/seo_research.css" },
     "seo-aeo-board": { js: "screens/aeo_board.js", css: "screens/aeo_board.css" },
     "weekly-moves": { js: "screens/weekly_moves.js", css: "screens/weekly_moves.css" },
+    bottleneck: { js: "screens/bottleneck.js", css: "screens/bottleneck.css" },
     "seo-geo": { js: "screens/seo_geo.js", css: "screens/seo_geo.css" },
     "seo-launch": { js: "screens/seo_launch.js", css: "screens/seo_launch.css" },
     "seo-audit": { js: "screens/seo_audit.js", css: "screens/seo_audit.css" },
@@ -101,7 +102,7 @@
 
   /* Screens whose first paint reads a lot (the Simulator's vector map is ~860 KB): never warmed on hover, only opened
      on click. */
-  const NO_PREFETCH = new Set(["simulator", "oracle", "agent-os", "agency-matrix", "brand-structure", "founder-stock", "coherence", "seo-audit", "seo-aeo-board", "seo-launch", "seo-research", "weekly-moves"]);
+  const NO_PREFETCH = new Set(["simulator", "oracle", "agent-os", "agency-matrix", "brand-structure", "founder-stock", "coherence", "seo-audit", "seo-aeo-board", "seo-launch", "seo-research", "weekly-moves", "bottleneck"]);
 
   /* ------------------------------------------------------------------ Places (hubs) and their tabs */
   /* Tonsky icon discipline: one unique silhouette per hub (no repeated magnifying glass or 2x2 grid). */
@@ -110,6 +111,8 @@
   const ICO_EXP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v5.5L5.2 17a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 8.5V3"/><path d="M8 14h8"/></svg>';
   const ICO_BOARD = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="9.5" y="4" width="5" height="11" rx="1.5"/><rect x="16" y="4" width="5" height="7" rx="1.5"/></svg>';
   const ICO_LAUNCH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19c1.5-4 4-7 9-9l4-4 1 1-4 4c-2 5-5 7.5-9 9z"/><path d="M14 10l-4-4M7 14l-2-2M10 17l2 2"/></svg>';
+
+  const ICO_NECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16l-6 7v6l-4 3v-9z"/></svg>';
 
   const ICO_LIB = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M9.5 4v16"/><path d="M14 4.6l4.6 15"/><path d="M3 20h18"/></svg>';
 
@@ -134,6 +137,17 @@
       ],
     },
     {
+      id: "bottleneck",
+      label: "Bottleneck",
+      icon: ICO_NECK,
+      standalone: true,
+      about: "Why net sales moved, traced down a tree of formulas to the one lever that changed, with three likely causes each checked, the fix and the time it needs.",
+      guide: "bottleneck",
+      tabs: [
+        { id: "bottleneck", label: "Bottleneck analysis", hint: "Why net sales moved, and the one lever to fix.", keywords: "bottleneck analysis revenue down why diagnose tree net sales sessions conversion rate order value aov new returning seasonal structural hypotheses fix root cause" },
+      ],
+    },
+    {
       id: "today",
       label: "Meta Ads",
       guide: "overview",
@@ -144,7 +158,7 @@
           label: "Account Insights",
           defaultChild: "analysis",
           children: [
-            { id: "analysis", label: "Account Insights", dates: true, hint: "What's working across placements, age & gender, audiences, CBO/ABO structure, and creatives.", keywords: "analysis insights breakdown placements age gender demographics regions funnel cbo abo structure" },
+            { id: "analysis", label: "Breakdowns", dates: true, hint: "What's working across placements, age & gender, audiences, CBO/ABO structure, and creatives.", keywords: "analysis insights breakdown placements age gender demographics regions funnel cbo abo structure" },
             { id: "ads", label: "Creatives", dates: true, hint: "Every ad with its hook, hold and return.", keywords: "ad analytics creatives gallery thumbnails hook hold combine library" },
           ],
         },
@@ -189,7 +203,7 @@
       about: "Build and launch Meta campaigns (paused draft or live), plan next tests, and run your playbooks.",
       guide: "launch",
       tabs: [
-        { id: "launch", label: "Launch Studio", hint: "Build paused or live Meta campaigns safely.", keywords: "launch studio create campaign paused live publish draft meta" },
+        { id: "launch", label: "Build", hint: "Build paused or live Meta campaigns safely.", keywords: "launch studio create campaign paused live publish draft meta" },
         { id: "plan", label: "Plan Next", hint: "Next tests to run, with briefs.", keywords: "plan next creative brief client brief" },
         { id: "playbooks", label: "Playbooks", hint: "Reusable Meta playbooks.", keywords: "playbooks rules templates scaling testing" },
       ],
@@ -571,7 +585,7 @@
      section of its own opens its place's section. */
   const GUIDE_AT = {
     analysis: "analysis", connections: "connections", experiments: "experiments", launch: "launch", playbooks: "playbooks",
-    valuerules: "valuerules", "weekly-moves": "weekly-moves", today: "overview", manager: "screen-ads-manager", plan: "plan-next",
+    valuerules: "valuerules", "weekly-moves": "weekly-moves", bottleneck: "bottleneck", today: "overview", manager: "screen-ads-manager", plan: "plan-next",
     learn: "screen-learning", coherence: "coherence-loop", "brand-structure": "structure", onboarding: "add-brand",
     "founder-stock": "screen-stock", mix: "screen-mix", simulator: "screen-simulator",
   };
@@ -581,6 +595,25 @@
 
   /* ------------------------------------------------------------------ Render a Hub with active tab
      off(id): true for a tab this person or brand cannot open (money hidden, module off, screen's own when()). */
+  /** The sidebar tree: under the current place, its tabs; under the current tab, its views. Links, so back works. */
+  function clearTree() { for (const n of document.querySelectorAll("#rail .rail-tree")) n.remove(); }
+  function drawTree(hub, tabs, primaryTab, leafTab, hidden, targetOf) {
+    clearTree();
+    const anchor = document.querySelector(`#rail a[data-id="${CSS.escape(hub.id)}"]`);
+    if (!anchor || tabs.length < 2) return;
+    const { h } = window.UI;
+    const link = (id, label, cur, cls) => h("a", { href: "#" + id, class: cls, "aria-current": cur ? "page" : null,
+      onpointerenter: () => prefetchScreen(id) }, h("span", { class: "lbl" }, label));
+    const kids = [];
+    for (const t of tabs) {
+      const on = t.id === primaryTab.id;
+      kids.push(link(targetOf(t), t.label, on && !(t.children && t.children.filter((c) => !hidden(c.id)).length > 1), ["rail-leaf", on && "open"]));
+      const ch = t.children ? t.children.filter((c) => !hidden(c.id)) : [];
+      if (on && ch.length > 1) kids.push(h("div", { class: "rail-tree-sub" }, ch.map((c) => link(c.id, c.label, c.id === leafTab.id, "rail-leaf sub"))));
+    }
+    anchor.after(h("div", { class: "rail-tree", role: "group", "aria-label": `${hub.label} tabs` }, kids));
+  }
+
   async function renderHub(page, ctx, resolved, { moneyOff, off } = {}) {
     const { h, empty } = window.UI;
     const { hub, primaryTab, leafTab } = resolved;
@@ -594,56 +627,36 @@
     const isTabSelected = (t) => t.id === primaryTab.id;
     const tabTargetId = (t) => (t.children ? (t.children.find((c) => !hidden(c.id))?.id || t.defaultChild) : t.id);
 
-    const tabBar = h("div", { class: "hub-tabs", role: "tablist", "aria-label": `${hub.label} sections` },
-      visibleTabs.map((t) => {
-        const target = tabTargetId(t);
-        const btn = h("button", {
-          type: "button",
-          role: "tab",
-          class: "hub-tab",
-          "aria-selected": String(isTabSelected(t)),
-          dataset: { hubTab: target },
-          onpointerenter: () => prefetchScreen(target),
-          onclick: () => {
-            if (target !== leafTab.id) location.hash = "#" + target;
-          },
-        }, t.label, t.children ? h("span", { class: "hub-tab-count" }, String(t.children.filter((c) => !hidden(c.id)).length)) : null);
-        return btn;
-      }));
-
-    let subBar = null;
-    if (primaryTab.children && primaryTab.children.length > 1) {
-      const visibleChildren = primaryTab.children.filter((c) => !hidden(c.id));
-      subBar = h("div", { class: "hub-subtabs", role: "group", "aria-label": `${primaryTab.label} views` },
-        visibleChildren.map((ch) => h("button", {
-          type: "button",
-          class: "hub-subpill",
-          "aria-pressed": String(ch.id === leafTab.id),
-          dataset: { hubSub: ch.id },
-          onpointerenter: () => prefetchScreen(ch.id),
-          onclick: () => {
-            if (ch.id !== leafTab.id) location.hash = "#" + ch.id;
-          },
-        }, ch.label)));
+    // PRD 26: no tab rows on the page. The place opens into its tabs in the sidebar (a tree), and the title is the path:
+    // "Meta Ads / Ad Analytics ▾ / Explore ▾". Every level is a link back up; the ▾ levels switch to a sibling.
+    const go = (id) => { if (id && id !== leafTab.id) location.hash = "#" + id; };
+    const visibleChildren = primaryTab.children ? primaryTab.children.filter((c) => !hidden(c.id)) : [];
+    const switcher = (label, items, cur) => (items.length > 1
+      ? h("select", { class: "crumb-sel", "aria-label": label, onchange: (e) => go(e.target.value) },
+          items.map((it) => h("option", { value: it.id, selected: it.id === cur || null }, it.label)))
+      : h("span", { class: "crumb-cur" }, items[0] ? items[0].label : ""));
+    const titleEl = document.getElementById("screen-title");
+    if (titleEl && hub.id !== "brand-overview") {
+      const sep = () => h("span", { class: "crumb-sep", "aria-hidden": "true" }, "›");
+      const parts = [h("a", { class: "crumb-home", href: "#" + hub.id, title: `${hub.label}: first tab` }, hub.label)];
+      if (visibleTabs.length > 1) parts.push(sep(), switcher(`${hub.label} tab`, visibleTabs.map((t) => ({ id: tabTargetId(t), label: t.label })), tabTargetId(primaryTab)));
+      if (visibleChildren.length > 1) parts.push(sep(), switcher(`${primaryTab.label} view`, visibleChildren, leafTab.id));
+      titleEl.replaceChildren(...parts);
+      titleEl.classList.add("crumb-path");
     }
+    drawTree(hub, visibleTabs, primaryTab, leafTab, hidden, tabTargetId);
 
-    // The tab's own header: its name as a small heading, the hint as one muted line under it, the guide links on the
-    // right of the heading (they drop under it on a narrow screen).
-    const hintRow = leafTab.hint
-      ? h("div", { class: "hub-hint-row" },
-          h("div", { class: "hub-hint-head" },
-            h("h2", { class: "hub-hint-title" }, leafTab.label),
-            h("nav", { class: "hub-hint-links", "aria-label": `${leafTab.label} help` },
-              h("a", { class: "hub-guide-link", href: "/guide#" + guideAt(leafTab, hub), target: "aib-guide" }, "Learn more"))),
-          h("p", { class: "hub-hint-text" }, leafTab.hint))
-      : null;
+    // the tab's one-line hint lives in the (i) beside the path, not as a line of text on the page (PRD 26)
+    const sinfo = document.getElementById("screen-info");
+    // the hint and its guide section live in the (i), not on the screen (PRD 26)
+    if (sinfo && leafTab.hint && window.UI.info) sinfo.replaceChildren(window.UI.info(leafTab.hint, { label: `About ${leafTab.label}`,
+      render: () => [h("div", { class: "t-p" }, leafTab.hint),
+        h("a", { class: "hub-guide-link", href: "/guide#" + guideAt(leafTab, hub), target: "aib-guide" }, "Learn more")] }));
+    const hintRow = null;
 
     const stage = h("div", { class: "hub-stage", "data-hub-leaf": leafTab.id });
     const shell = h("div", { class: "hub-shell" },
-      h("div", { class: "hub-header" },
-        h("div", { class: "hub-top-row" }, tabBar),
-        subBar,
-        hintRow),
+      hintRow ? h("div", { class: "hub-header" }, hintRow) : null,
       stage);
     page.replaceChildren(shell);
 
@@ -735,6 +748,7 @@
       prefetchScreen(screenId);
     },
     renderHub,
+    clearTree,
     whenFor: (id) => TAB_WHEN[id] || null,
   };
 })();

@@ -284,8 +284,8 @@
       const others = items.filter((t) => t.action !== "pace_budget").length;
       if (others) body.append(h("p", { class: "pc-more num" }, `+${others} sale plans`));
     }
-    const save = h("button", { type: "button", class: "btn line sm", "data-role": "editor", onclick: async () => { save.disabled = true; await saveTickets(ctx); save.disabled = false; } }, "Save as tickets");
-    return K.card({ id: "alert", title: "Alert", span: 4, tools: items.length ? [save] : null, body,
+    // "Save as tickets" is the headline's one action at the top of the screen, so the card does not repeat it. PRD 26.
+    return K.card({ id: "alert", title: "Alert", span: 4, body,
       help: "The pace alert and its budget proposal. Nothing goes to Meta. Hover a row for why." });
   }
 

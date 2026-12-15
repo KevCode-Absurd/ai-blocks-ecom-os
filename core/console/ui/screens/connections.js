@@ -93,19 +93,21 @@
         });
 
         const manualBox = buildManualForm(mcp, catalog, null, onDone);
-        const presetChips = catalog.length
-          ? h("div", { class: "cn-presets" },
-              h("span", { class: "cn-preset-lbl" }, "Or pick a popular server:"),
-              ...catalog.map((p) => {
-                const chip = h("button", { class: "cn-chip-btn", type: "button", title: p.note || p.label }, p.label.replace(" MCP", ""));
-                chip.addEventListener("click", () => {
-                  manualBox.fillPreset(p);
-                  manualDisclosure.open = true;
-                  manualBox.focusUrl();
-                });
-                return chip;
-              }))
-          : null;
+        // a pick from a list is a dropdown, not a row of pills (PRD 26)
+        let presetChips = null;
+        if (catalog.length) {
+          const presetSel = h("select", { class: "cn-input", "aria-label": "Pick a popular server" },
+            h("option", { value: "" }, "Pick a popular server..."),
+            ...catalog.map((p, i) => h("option", { value: String(i), title: p.note || p.label }, p.label.replace(" MCP", ""))));
+          presetSel.addEventListener("change", () => {
+            const p = catalog[+presetSel.value];
+            if (!presetSel.value || !p) return;
+            manualBox.fillPreset(p);
+            manualDisclosure.open = true;
+            manualBox.focusUrl();
+          });
+          presetChips = h("div", { class: "cn-presets" }, h("span", { class: "cn-preset-lbl" }, "Or start from a popular server:"), presetSel);
+        }
 
         const manualDisclosure = K.disclose({
           summary: "Configure manually (URL, auth type, API key, headers)",
@@ -117,8 +119,7 @@
         box.replaceChildren(
           h("div", { class: "cn-drawer-head" },
             h("div", null,
-              h("b", null, "Add or paste any MCP server"),
-              h("p", { class: "cn-help-line" }, "Paste a remote MCP URL or Claude / Cursor JSON block. Secrets stay local in .mcp_oauth.")),
+              h("b", null, "Add or paste any MCP server", K.help("Paste a remote MCP URL or a Claude / Cursor JSON block. Secrets stay local in .mcp_oauth."))),
             btnClose),
           ta,
           h("div", { class: "cn-form-foot" },
@@ -135,8 +136,7 @@
       box.replaceChildren(
         h("div", { class: "cn-drawer-head" },
           h("div", null,
-            h("b", null, `Edit ${editTarget.label || editTarget.id}`),
-            h("p", { class: "cn-help-line" }, "Update the server URL, key, or reset it back to default.")),
+            h("b", null, `Edit ${editTarget.label || editTarget.id}`, K.help("Update the server URL or key, or reset it to the default."))),
           btnClose),
         manualBox.el
       );
@@ -322,8 +322,7 @@
       const children = [
         h("div", { class: "cn-drawer-head" },
           h("div", null,
-            h("b", null, "Agency multi-brand setup"),
-            h("p", { class: "cn-help-line" }, "Sign in once, detect every ad account and store, and spin up isolated brands within rate limits.")),
+            h("b", null, "Agency multi-brand setup", K.help("Sign in once, find every ad account and store, and set up separate brands within rate limits."))),
           btnClose),
         stepper
       ];
@@ -744,11 +743,11 @@
         }
         actionEl = K.menuBtn({ label: "Manage", items });
       } else if (s.auth === "oauth2" && s.url) {
+        // one primary (Connect); settings sit behind the row's ⋯ menu (PRD 26)
         const cBtn = h("button", { class: "btn primary sm", type: "button" }, "Connect");
         cBtn.addEventListener("click", () => startConnect(s, cBtn));
-        const eBtn = h("button", { class: "btn line sm", type: "button", title: "Configure URL or OAuth Client ID" }, "Edit");
-        eBtn.addEventListener("click", () => openEdit(s));
-        actionEl = h("div", { class: "cn-btn-row" }, cBtn, eBtn);
+        actionEl = h("div", { class: "cn-btn-row" }, cBtn,
+          K.rowMenu([{ label: "Edit server settings", hint: "Configure URL or OAuth Client ID", onClick: () => openEdit(s) }], `More for ${s.label || s.id}`));
       } else {
         const eBtn = h("button", { class: "btn line sm", type: "button" }, "Set up");
         eBtn.addEventListener("click", () => openEdit(s));
@@ -778,10 +777,9 @@
           hint: "Connect email, web scraping, or paste any custom remote MCP server.",
           meta: `${extraServers.length} available`,
           open: false,
+          // "+ Add or paste MCP" lives once, on the next-step card at the top (PRD 26: no duplicate buttons)
           body: [
             h("ul", { class: "cn-list cn-mcp-list" }, ...extraServers.map(buildTile)),
-            h("div", { class: "cn-btn-row" },
-              h("button", { type: "button", class: "btn line sm", onClick: openPasteDrawer }, "+ Add or paste custom MCP")),
           ],
         })
       : null;

@@ -349,11 +349,12 @@
     const propose = h("button", { type: "button", class: "btn primary sm" }, "Ask agents for ideas");
     propose.addEventListener("click", () => run(propose, "/api/desk/board/propose", (r) =>
       `${r.posted || 0} new card${r.posted === 1 ? "" : "s"}` + ((r.tick && r.tick.level && r.tick.level.approved || []).length ? `, ${r.tick.level.approved.length} approved by the orchestrator` : "") + "."));
-    const tick = h("button", { type: "button", class: "btn line sm" }, "Refresh");
-    tick.addEventListener("click", () => run(tick, "/api/desk/board/tick", (r) => {
+    // PRD 26: one primary (Ask agents for ideas); the orchestrator check is a distinct job, so it stays, in the ⋯ menu
+    // (run() only sets .disabled and .textContent on its first argument, so a plain object stands in for a button)
+    const tick = K.rowMenu([{ label: "Run the orchestrator check", hint: "Approves waiting cards this level allows", onClick: () => run({}, "/api/desk/board/tick", (r) => {
       const a = (r.tick && r.tick.level && r.tick.level.approved) || [];
       return a.length ? `${a.length} approved by the orchestrator.` : "Up to date.";
-    }));
+    }) }], "More board actions");
     const mode = d.mode ? h("span", { class: "bd-mode", title: "Ads Manager mode" },
       d.mode.dry_run ? "Dry run" : d.mode.mode === "draft" ? "Draft mode" : "Live") : null;
     const last = d.last_tick && d.last_tick.at ? h("span", { class: "bd-muted" }, "Checked " + when(d.last_tick.at)) : null;

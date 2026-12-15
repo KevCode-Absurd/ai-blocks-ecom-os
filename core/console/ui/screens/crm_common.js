@@ -249,12 +249,16 @@
           currency: h("input", { class: "field", value: S.currency || "INR", maxlength: 3, autocomplete: "off" }),
           high_value_at: h("input", { class: "field", type: "number", min: 0, value: S.high_value_at ?? "" }),
           team: h("input", { class: "field", value: (S.team || []).join(", "), placeholder: "Asha, Ravi", autocomplete: "off" }),
-          sign_days: h("input", { class: "field", type: "number", min: 1, max: 90, value: S.sign_days ?? 14 }),
-          onboard_days: h("input", { class: "field", type: "number", min: 1, max: 90, value: S.onboard_days ?? 30 }),
+          sign_days: null, onboard_days: null, // sliders, below
           reps: h("textarea", { class: "field", rows: 4, placeholder: "Asha Rao, asha@youragency.com, manager\nRavi Sen, ravi@youragency.com", "aria-label": "Sales reps" },
             (S.reps || []).map((r) => [r.name, r.email, r.manager ? "manager" : ""].filter(Boolean).join(", ")).join("\n")),
           competitors: h("input", { class: "field", value: (S.competitors || []).join(", "), placeholder: "Other agencies prospects mention", autocomplete: "off" }),
         };
+        // link days are 1 to 90: sliders that show the value, not free boxes. Their range inputs feed the same patch.
+        const daysFmt = (v) => `${v} ${v === 1 ? "day" : "days"}`;
+        const signBox = h("div", { class: "crm-slider" }), onbBox = h("div", { class: "crm-slider" });
+        f.sign_days = UIx().charts.slider(signBox, { min: 1, max: 90, value: S.sign_days ?? 14, label: "Signing link days", fmt: daysFmt }).input;
+        f.onboard_days = UIx().charts.slider(onbBox, { min: 1, max: 90, value: S.onboard_days ?? 30, label: "Access link days", fmt: daysFmt }).input;
         const keys = (M.agency_keys || {});
         const save = h("button", { class: "btn primary sm", type: "button", onclick: async () => {
           save.disabled = true;
@@ -279,19 +283,20 @@
             field("Agency name", f.agency_name), field("Agency email", f.agency_email, "Shown to clients on the access page"),
             field("Meta Business ID", f.meta_business_id, "Clients add this as a partner"), field("Currency", f.currency, "Three letters, like INR or USD"),
             field("High value from", f.high_value_at, "Monthly value for the High value filter"), field("Team", f.team, "Names, comma between"),
-            field("Signing link days", f.sign_days), field("Access link days", f.onboard_days)),
+            signBox, onbBox),
           field("Public web address", f.public_url, "Must start with https://",
             "Where clients open signing and access pages. Without it, links only work on this computer."),
           field("Sales reps", f.reps, "One a line: name, email, manager",
             "Add manager for those who see every call. A rep sees only their own calls."),
           field("Other agencies to listen for", f.competitors, "Names, comma between", "Calls that mention them are marked."),
           h("div", { class: "crm-row end" }, save),
-          h("h3", { class: "crm-h3" }, "Call and calendar keys"),
-          h("p", { class: "muted crm-small" }, `${Object.values(keys).filter(Boolean).length} of ${Object.keys(keys).length} set `,
-            K().help("Recorder, calendar and lead keys. Added in advanced setup. The console never shows a key.")),
-          h("h3", { class: "crm-h3" }, "Live bookings and leads (optional)"),
-          h("p", { class: "muted crm-small" }, "Without webhooks, use the CSV imports. ",
-            K().help(`Calendly webhook: ${S.public_url || "<public address>"}/p/hook/calendly. Meta lead forms: ${S.public_url || "<public address>"}/p/hook/meta. Their keys go in advanced setup.`)));
+          // advanced and rarely read: folded away
+          K().disclose({ summary: "Keys and live bookings", meta: `${Object.values(keys).filter(Boolean).length} of ${Object.keys(keys).length} keys set`, body: [
+            h("p", { class: "muted crm-small" }, "Call and calendar keys ",
+              K().help("Recorder, calendar and lead keys. Added in advanced setup. The console never shows a key.")),
+            h("p", { class: "muted crm-small" }, "Live bookings and leads (optional) ",
+              K().help(`Without webhooks, use the CSV imports. Calendly webhook: ${S.public_url || "<public address>"}/p/hook/calendly. Meta lead forms: ${S.public_url || "<public address>"}/p/hook/meta. Their keys go in advanced setup.`)),
+          ] }));
       },
     });
   }

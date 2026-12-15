@@ -121,3 +121,6 @@
   .cst-hl-list { grid-template-columns:minmax(0, 1fr); }
   .cst-dim-h .muted, .cst-hh-head .muted { margin-left:0; width:100%; }
 }
+
+/* PRD 26: the select-all checkbox in the gallery filter bar */
+.cst-selall { display:inline-flex; align-items:center; gap:6px; font:500 12px var(--sans); color:var(--text-2); cursor:pointer; }

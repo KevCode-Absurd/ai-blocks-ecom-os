@@ -59,6 +59,22 @@
   const noEmDash = (s) => String(s || "").replace(/—/g, " - ");
   const pct = (v) => (v == null ? "-" : `${v}%`);
   const engineLabel = (d, e) => ((d.engine_labels || {})[e] || e);
+  // PRD 26: downloads live in menus, so a menu item clicks a throwaway link
+  const download = (href, name) => { const a = h("a", { href, download: name, hidden: true }); document.body.append(a); a.click(); a.remove(); };
+  // a small range with its value shown, for counts with sensible bounds
+  const knob = (label, { min, max, step = 1, value, fmt: f = String, onChange }) => {
+    const out = h("b", { class: "num" }, f(value));
+    const inp = h("input", { type: "range", min, max, step, value, "aria-label": label,
+      oninput: () => { out.textContent = f(+inp.value); onChange(+inp.value); } });
+    return h("label", { class: "sg-fl sg-knob" }, h("span", null, label), h("span", { class: "sg-knob-row" }, inp, out));
+  };
+  const onOff = (on, label, onChange) => {
+    const box = h("span", { class: "sg-sw" });
+    const t = UI.charts.toggle(box, { on, onChange });
+    t.input.setAttribute("aria-label", label);
+    box.title = label;
+    return box;
+  };
 
   async function copyText(text, label = "Text") {
     const val = noEmDash(text);
@@ -381,8 +397,7 @@
       return h("label", { class: "sg-chk" }, cb, h("span", null, `${label}${ready ? "" : " (not found)"}`),
         ready ? null : K.help("Claude runs on your plan. Open the Claude app on this computer."));
     };
-    const callsIn = h("input", { class: "field sm num", type: "number", min: "1", max: "100", value: String(S.maxCalls) });
-    callsIn.addEventListener("input", () => { S.maxCalls = Number(callsIn.value) || 30; });
+    const callsIn = knob("Max calls", { min: 1, max: 100, value: S.maxCalls, onChange: (v) => { S.maxCalls = v || 30; } });
     const budIn = h("input", { class: "field sm num", type: "number", min: "0", step: "0.5", value: String(S.budgetUsd) });
     budIn.addEventListener("input", () => { S.budgetUsd = Number(budIn.value) || 2.0; });
     return K.card({
@@ -391,14 +406,16 @@
       span: 12,
       help: "Engines not set up stay 'not measured'. Nothing is made up. API answers can differ from the apps, so paste a few by hand too.",
       tools: [
-        h("a", { class: "btn line sm", href: "/api/desk/seo/geo/export?format=csv", download: "aeo-geo-pack.csv" }, "Export CSV"),
-        h("a", { class: "btn line sm", href: "/api/desk/seo/geo/export?format=md", download: "aeo-geo-pack.md" }, "Export report"),
-        h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: runPlanQueries }, S.busy === "plan" ? "Writing..." : "Write questions"),
+        K.rowMenu([
+          { label: S.busy === "plan" ? "Writing questions..." : "Write questions", hint: "From your brand files", disabled: !!S.busy, onClick: runPlanQueries },
+          { label: "Export CSV", onClick: () => download("/api/desk/seo/geo/export?format=csv", "aeo-geo-pack.csv") },
+          { label: "Export report", onClick: () => download("/api/desk/seo/geo/export?format=md", "aeo-geo-pack.md") },
+        ], "More actions"),
         h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runVisibilityScan }, S.busy === "run" ? "Asking..." : "Run now"),
       ],
       body: h("div", { class: "sg-run-row" },
         h("div", { class: "sg-checks" }, chk("claude", "Claude (your plan)"), chk("openai", "OpenAI (API)"), chk("gemini", "Gemini (API)")),
-        h("label", { class: "sg-fl", style: { width: "110px" } }, h("span", null, "Max calls"), callsIn),
+        callsIn,
         h("label", { class: "sg-fl", style: { width: "110px" } }, h("span", null, "Budget ($)"), budIn)),
     });
   }
@@ -598,8 +615,10 @@
       span: 12,
       help: "The apps shoppers use answer differently from the APIs. Pasting answers shows the real picture, at no cost.",
       tools: [
-        h("button", { type: "button", class: "btn line sm", onclick: copyPack }, "Copy paste pack"),
-        h("a", { class: "btn line sm", href: "/api/desk/seo/geo/paste_pack?download=1", download: "aeo-paste-pack.md" }, "Download paste pack"),
+        K.menuBtn({ label: "Paste pack", items: [
+          { label: "Copy paste pack", hint: "Every question, ready to paste", onClick: copyPack },
+          { label: "Download paste pack", onClick: () => download("/api/desk/seo/geo/paste_pack?download=1", "aeo-paste-pack.md") },
+        ] }),
       ],
       body: h("div", { style: { display: "grid", gap: "10px" } },
         K.details({ title: "Collect answers by hand", body: (el) => el.append(h("ol", { class: "sg-notes" },
@@ -626,8 +645,7 @@
         h("div", { class: "sg-paste-q" },
           h("span", { class: "sg-stage-badge" }, TYPE_SHORT[p.type] || p.type),
           p.kind !== "branded" && nearTypes.has(p.type) ? h("span", { class: "sg-sub" }, "ask 3 times") : null,
-          h("span", { class: "sg-q" }, noEmDash(p.query)),
-          h("button", { type: "button", class: "btn text sm", onclick: () => copyText(p.query, "Question") }, "Copy")),
+          h("button", { type: "button", class: "sg-q sg-q-copy", title: "Click to copy the question", onclick: () => copyText(p.query, "Question") }, noEmDash(p.query))),
         ta,
         h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
           h("button", {
@@ -695,27 +713,30 @@
           h("ul", { class: "sg-notes" }, (c.evidence || []).map((e) => h("li", null, noEmDash(e)))),
           (c.sources || []).length ? h("ul", { class: "sg-notes" }, (c.sources || []).map((u) => h("li", null, h("a", { href: u, target: "_blank", rel: "noopener" }, u)))) : null),
         h("div", { style: { display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" } },
-          draft.content_type ? h("button", {
-            type: "button", class: "btn line sm",
-            onclick: () => {
-              try { sessionStorage.setItem("aib-seo-content-prefill", JSON.stringify(draft)); } catch (e) { /* noop */ }
-              CTX.go("#seo-content");
-            },
-          }, "Draft in Content Studio") : null,
-          draft.outreach_url ? h("button", {
-            type: "button", class: "btn line sm",
-            onclick: () => {
-              const rec = (d.outreach || []).find((o) => o.canonical_url === draft.outreach_url) || { canonical_url: draft.outreach_url };
-              openOutreachDrawer(rec);
-            },
-          }, "Open pitch") : null,
           (c.status || "open") === "open" ? urlIn : null,
           (c.status || "open") === "open" ? h("button", {
             type: "button", class: "btn primary sm",
             onclick: () => post("/api/desk/seo/geo/actions", { card_id: c.id, status: "shipped", shipped_url: (S.shipUrl[c.id] || "").trim() }, "Marked shipped."),
           }, "Mark shipped") : null,
-          (c.status || "open") === "open" ? h("button", { type: "button", class: "btn text sm", onclick: () => post("/api/desk/seo/geo/actions", { card_id: c.id, status: "dismissed" }, "Dismissed.") }, "Dismiss")
-            : h("button", { type: "button", class: "btn text sm", onclick: () => post("/api/desk/seo/geo/actions", { card_id: c.id, status: "open" }, "Back on the list.") }, "Reopen")));
+          K.rowMenu([
+            draft.content_type ? {
+              label: "Draft in Content Studio",
+              onClick: () => {
+                try { sessionStorage.setItem("aib-seo-content-prefill", JSON.stringify(draft)); } catch (e) { /* noop */ }
+                CTX.go("#seo-content");
+              },
+            } : null,
+            draft.outreach_url ? {
+              label: "Open pitch",
+              onClick: () => {
+                const rec = (d.outreach || []).find((o) => o.canonical_url === draft.outreach_url) || { canonical_url: draft.outreach_url };
+                openOutreachDrawer(rec);
+              },
+            } : null,
+            (c.status || "open") === "open"
+              ? { label: "Dismiss", onClick: () => post("/api/desk/seo/geo/actions", { card_id: c.id, status: "dismissed" }, "Dismissed.") }
+              : { label: "Reopen", onClick: () => post("/api/desk/seo/geo/actions", { card_id: c.id, status: "open" }, "Back on the list.") },
+          ], "Fix actions")));
     }));
     return h("div", { style: { display: "grid", gap: "var(--sp-3)" } }, head, cards);
   }
@@ -750,10 +771,12 @@
       h("div", { class: "sg-wf-cmp" },
         h("div", { class: "sg-wf-box" }, h("small", null, "AI said"), h("span", null, noEmDash(wf.ai_claim))),
         h("div", { class: "sg-wf-box" }, h("small", null, "Your brand files say"), h("span", null, noEmDash(wf.brand_brain_truth)))),
-      h("div", { style: { display: "flex", gap: "8px", flexWrap: "wrap" } },
-        h("button", { type: "button", class: "btn line sm", onclick: () => copyText(`${wf.source_fix_action}: ${wf.brand_brain_truth} (AI said: ${wf.ai_claim})`, "Fix note") }, "Copy fix note"),
+      h("div", { style: { display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" } },
         wf.status !== "resolved" ? h("button", { type: "button", class: "btn primary sm", onclick: () => updateWf(wf.id, "resolved") }, "Mark fixed") : null,
-        wf.status !== "dismissed" ? h("button", { type: "button", class: "btn text sm", onclick: () => updateWf(wf.id, "dismissed") }, "Dismiss") : null))));
+        K.rowMenu([
+          { label: "Copy fix note", onClick: () => copyText(`${wf.source_fix_action}: ${wf.brand_brain_truth} (AI said: ${wf.ai_claim})`, "Fix note") },
+          wf.status !== "dismissed" ? { label: "Dismiss", onClick: () => updateWf(wf.id, "dismissed") } : null,
+        ], "Wrong fact actions")))));
     return h("div", { style: { display: "grid", gap: "var(--sp-3)" } }, barCard, cards);
   }
 
@@ -803,9 +826,9 @@
               h("td", { class: "n num" }, String(o.observation_count || 0)),
               h("td", { class: "n num" }, String(o.priority_score || 0)),
               h("td", null, K.chip(o.status || "new", o.status === "featured" ? "good" : (o.status === "contacted" ? "attention" : "neutral"))),
-              h("td", null, h("div", { style: { display: "flex", gap: "6px" } },
-                h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: () => inspectUrl(o.canonical_url) }, "Read page"),
-                h("button", { type: "button", class: "btn primary sm", onclick: () => openOutreachDrawer(o) }, o.body ? "Edit pitch" : "Draft pitch"))))))))
+              h("td", null, h("div", { style: { display: "flex", gap: "6px", alignItems: "center" } },
+                h("button", { type: "button", class: "btn primary sm", onclick: () => openOutreachDrawer(o) }, o.body ? "Edit pitch" : "Draft pitch"),
+                K.rowMenu([{ label: "Read page", hint: "Pull its headings and contacts", disabled: !!S.busy, onClick: () => inspectUrl(o.canonical_url) }], "Page actions"))))))))
         : K.emptyState(null, { art: "inbox", title: "No cited pages match", hint: "Run the questions or paste answers." }),
     });
     return h("div", null, card);
@@ -821,8 +844,7 @@
     wordsSel.addEventListener("change", () => { S.newPromptWords = wordsSel.value; });
     const qIn = h("input", { class: "field sm", type: "text", placeholder: "Add a question a shopper would ask (max 50)...", value: S.newPromptText });
     qIn.addEventListener("input", () => { S.newPromptText = qIn.value; });
-    const countIn = h("input", { class: "field sm num", type: "number", min: "7", max: "45", value: String(S.planCount) });
-    countIn.addEventListener("input", () => { S.planCount = Number(countIn.value) || 24; });
+    const countIn = knob("How many", { min: 7, max: 45, value: Math.min(45, Math.max(7, S.planCount)), onChange: (v) => { S.planCount = v || 24; } });
 
     const addPrompt = async () => {
       if (!S.newPromptText.trim()) { K.toast("Type a question first.", "warn"); return; }
@@ -879,11 +901,12 @@
           h("span", { class: "sg-stage-badge" }, TYPE_SHORT[p.type] || p.type),
           p.words ? h("span", { class: "sg-sub" }, `${p.words} words`) : null,
           h("span", { style: { fontSize: "12.5px" } }, noEmDash(p.query))),
-        h("div", { style: { display: "flex", gap: "6px" } },
-          h("button", { type: "button", class: "btn line sm", onclick: () => startEdit(p) }, "Edit"),
-          h("button", { type: "button", class: "btn line sm", onclick: () => post("/api/desk/seo/geo/plan_queries", { action: "toggle", prompt_id: p.id, enabled: p.enabled === false }) },
-            p.enabled === false ? "Turn on" : "Turn off"),
-          h("button", { type: "button", class: "btn text sm", onclick: () => post("/api/desk/seo/geo/plan_queries", { action: "delete", prompt_id: p.id }) }, "Delete")));
+        h("div", { style: { display: "flex", gap: "10px", alignItems: "center" } },
+          onOff(p.enabled !== false, "Ask this question in runs", (on) => post("/api/desk/seo/geo/plan_queries", { action: "toggle", prompt_id: p.id, enabled: on })),
+          K.rowMenu([
+            { label: "Edit", onClick: () => startEdit(p) },
+            { label: "Delete", danger: true, onClick: () => post("/api/desk/seo/geo/plan_queries", { action: "delete", prompt_id: p.id }) },
+          ], "Question actions")));
     };
 
     const neutral = prompts.filter((p) => p.kind !== "branded").length;
@@ -894,7 +917,7 @@
       sub: `${neutral} scored · ${prompts.length - neutral} fact checks`,
       help: "Questions that don't name you make the score. Ones with your brand name only check facts.",
       tools: [
-        h("label", { class: "sg-fl", style: { width: "90px" } }, h("span", null, "How many"), countIn),
+        countIn,
         h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: runPlanQueries }, "Rewrite from brand files"),
       ],
       body: h("div", { style: { display: "grid", gap: "12px" } },
@@ -979,21 +1002,24 @@
               h("td", { class: "n num" }, q.ctr != null ? `${q.ctr}%` : "-"),
               h("td", { class: "n num" }, q.position != null ? String(q.position) : "-")))))) : null),
     });
-    return h("div", { style: { display: "grid", gap: "var(--sp-3)" } }, promptCard, ncwCard, telCard);
+    // PRD 26: a rarely used setting, so it sits behind one row until opened
+    const ncwBox = K.disclose({ summary: "Other companies with your name", meta: ncw.length ? `${ncw.length} saved` : null, open: !!S.ncwOpen, body: ncwCard });
+    ncwBox.addEventListener("toggle", () => { S.ncwOpen = ncwBox.open; });
+    return h("div", { style: { display: "grid", gap: "var(--sp-3)" } }, promptCard, ncwBox, telCard);
   }
 
   function draw() {
     if (!ROOT || !S.data) return;
     const d = S.data;
     const sum = d.summary || {};
-    const tabs = K.seg([
+    const tabs = K.views([
       { value: "scoreboard", label: "Scoreboard" },
       { value: "collect", label: "Collect by hand" },
       { value: "fixes", label: `Fix list (${sum.actions_open || 0})` },
       { value: "wrong_facts", label: `Wrong facts (${sum.wrong_facts_open || 0})` },
       { value: "outreach", label: `Outreach (${(d.outreach || []).length})` },
       { value: "questions", label: `Questions (${sum.prompt_count || 0})` },
-    ], S.tab, (v) => { S.tab = v; draw(); });
+    ], S.tab, (v) => { S.tab = v; draw(); }, { label: "AEO / GEO views" });
     let body = null;
     if (S.tab === "scoreboard") body = scoreboardTab(d);
     else if (S.tab === "collect") body = collectTab(d);
@@ -1001,7 +1027,7 @@
     else if (S.tab === "wrong_facts") body = wrongFactsTab(d);
     else if (S.tab === "outreach") body = outreachTab(d);
     else body = questionsTab(d);
-    ROOT.replaceChildren(h("div", { class: "sg-wrap" }, headerTakeaway(d), h("div", { class: "sg-bar" }, tabs.el), body));
+    ROOT.replaceChildren(h("div", { class: "sg-wrap" }, headerTakeaway(d), tabs.el, body));
   }
 
   async function render(el, ctx) {

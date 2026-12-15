@@ -71,10 +71,11 @@
     const el = S.el, d = S.planData;
     if (!el || !d) return;
     S.redraw = [];
-    const viewSeg = K.seg([
+    // the screen's two views are the last level of the page path, not a tab row (PRD 26)
+    const viewSeg = K.views([
       { value: "studio", label: "Creative Studio" },
       { value: "patterns", label: "Account Patterns" },
-    ], S.view, (v) => { S.view = v; drawRoot(); }, { small: true });
+    ], S.view, (v) => { S.view = v; drawRoot(); }, { label: "Plan views" });
     const topNav = h("div", { class: "pn-vbar" },
       viewSeg.el,
       h("span", { class: "grow" }),
@@ -277,15 +278,18 @@
       width: "min(860px, 100vw)",
       body: (el) => {
         const metaLeft = h("div", { class: "pn-bmeta-l" });
-        const regenBtn = h("button", { type: "button", class: "btn line sm" }, "Regenerate Brief");
         const cfgLink = h("a", { href: "#settings", class: "pn-cs-mlnk", onclick: () => closeDrawer() }, "Change model →");
-        const metaBar = h("div", { class: "pn-bmeta" }, metaLeft, h("div", { class: "pn-bmeta-r" }, regenBtn, cfgLink));
+        const metaBar = h("div", { class: "pn-bmeta" }, metaLeft, h("div", { class: "pn-bmeta-r" }, cfgLink));
 
+        // one primary action (Copy); regenerate, Google Doc, download and print share one ⋯ menu (PRD 26).
+        // The menu reads each item's label and disabled state when it opens, so syncControls updates them in place.
+        let exporting = false;
         const copyBtn = h("button", { type: "button", class: "btn primary sm" }, "Copy Brief (Formatted)");
-        const gdocBtn = h("button", { type: "button", class: "btn line sm" }, safeUrl(camp.gdoc_url) ? "Open Google Doc ↗" : "Create Google Doc ↗");
-        const dlBtn = h("button", { type: "button", class: "btn line sm" }, "Download (.md)");
-        const pdfBtn = h("button", { type: "button", class: "btn line sm" }, "Print / Save PDF");
-        const toolsBar = h("div", { class: "pn-btools" }, copyBtn, gdocBtn, dlBtn, pdfBtn);
+        const itRegen = { label: "Regenerate brief", onClick: () => generate(true) };
+        const itGdoc = { label: safeUrl(camp.gdoc_url) ? "Open Google Doc ↗" : "Create Google Doc ↗", onClick: () => exportGdoc() };
+        const itDl = { label: "Download (.md)", onClick: () => downloadMd() };
+        const itPdf = { label: "Print / Save PDF", onClick: () => { if (currentMd) printBriefPdf(currentMd, camp); } };
+        const toolsBar = h("div", { class: "pn-btools" }, copyBtn, K.rowMenu([itRegen, itGdoc, itDl, itPdf], "Brief actions"));
 
         const statusNote = h("div", { class: "pn-bnote", hidden: true });
         const doc = h("article", { class: "pn-md pn-cs-briefdoc" });
@@ -294,11 +298,11 @@
         const syncControls = () => {
           const ready = !!currentMd && !busy;
           copyBtn.disabled = !ready;
-          gdocBtn.disabled = !ready;
-          dlBtn.disabled = !ready;
-          pdfBtn.disabled = !ready;
-          regenBtn.disabled = busy;
-          gdocBtn.textContent = safeUrl(camp.gdoc_url) ? "Open Google Doc ↗" : "Create Google Doc ↗";
+          itGdoc.disabled = !ready || exporting;
+          itDl.disabled = !ready;
+          itPdf.disabled = !ready;
+          itRegen.disabled = busy;
+          itGdoc.label = exporting ? "Exporting to Google Docs…" : safeUrl(camp.gdoc_url) ? "Open Google Doc ↗" : "Create Google Doc ↗";
 
           const mId = camp.brief_model || defModel.id;
           const mLabel = shortModelLabel(mId);
@@ -368,8 +372,6 @@
           }
         };
 
-        regenBtn.addEventListener("click", () => generate(true));
-
         copyBtn.addEventListener("click", async () => {
           if (!currentMd) return;
           const okCopy = await copyFormattedBrief(currentMd, null, camp.title);
@@ -377,14 +379,15 @@
           else K.toast("Copy failed. Use Download (.md).", "warn");
         });
 
-        gdocBtn.addEventListener("click", async () => {
-          if (!currentMd) return;
+        const exportGdoc = async () => {
+          if (!currentMd || exporting) return;
           if (safeUrl(camp.gdoc_url)) {
             window.open(camp.gdoc_url, "_blank", "noopener");
             return;
           }
-          gdocBtn.disabled = true;
-          gdocBtn.textContent = "Exporting to Google Docs…";
+          exporting = true;
+          syncControls();
+          K.toast("Exporting to Google Docs…");
           try {
             const r = await S.ctx.api("/api/desk/studio/export_gdoc", { method: "POST", body: { campaign_id: camp.id } });
             if (r.mode === "google_doc" && safeUrl(r.url)) {
@@ -400,21 +403,17 @@
           } catch (e) {
             K.toast(e.message || "Google Docs export failed. Try Copy Brief.", "err");
           } finally {
+            exporting = false;
             syncControls();
           }
-        });
+        };
 
-        dlBtn.addEventListener("click", () => {
+        const downloadMd = () => {
           if (!currentMd) return;
           const slug = String(camp.title || "brief").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 44) || "brief";
           const a = h("a", { href: URL.createObjectURL(new Blob([currentMd], { type: "text/markdown;charset=utf-8" })), download: `campaign-brief-${slug}.md` });
           document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
-        });
-
-        pdfBtn.addEventListener("click", () => {
-          if (!currentMd) return;
-          printBriefPdf(currentMd, camp);
-        });
+        };
 
         if (!currentMd || opts.regenerate) generate(!!opts.regenerate);
         else renderBody();
@@ -682,24 +681,17 @@
       onclick: () => openStudioBrief(c),
     }, briefBtnLabel);
 
-    const creativeBtn = h("button", {
-      type: "button",
-      class: "btn line sm",
-      disabled: !!busyMsg,
-      title: "Send this campaign idea to Creative Desk (Video, Static, or Influencers)",
-      onclick: () => sendIdeaToCreativeDesk(c),
-    }, "Send to Creative Desk →");
-
-    const gdocLink = safeUrl(c.gdoc_url)
-      ? h("a", { href: c.gdoc_url, target: "_blank", rel: "noopener", class: "btn line sm" }, "Google Doc ↗")
-      : null;
-
-    const statusActions = isArchived
-      ? [h("button", { type: "button", class: "btn line sm", disabled: !!busyMsg, onclick: () => markCampaignStatus(c, "planned", false) }, "Restore to Queue")]
-      : [
-          h("button", { type: "button", class: "btn line sm", disabled: !!busyMsg, onclick: () => markCampaignStatus(c, "launched", true) }, "Mark Launched & Replace"),
-          h("button", { type: "button", class: "btn text sm pn-cs-dimbtn", disabled: !!busyMsg, title: "Dismiss & replace with a fresh idea", onclick: () => markCampaignStatus(c, "dismissed", true) }, "Dismiss"),
-        ];
+    // the brief is the one primary action; the rest of the card's actions share one ⋯ menu (PRD 26)
+    const cardMenu = K.rowMenu([
+      { label: "Send to Creative Desk", hint: "Video, Static, or Influencers", disabled: !!busyMsg, onClick: () => sendIdeaToCreativeDesk(c) },
+      safeUrl(c.gdoc_url) ? { label: "Open Google Doc ↗", onClick: () => window.open(c.gdoc_url, "_blank", "noopener") } : null,
+      ...(isArchived
+        ? [{ label: "Restore to queue", disabled: !!busyMsg, onClick: () => markCampaignStatus(c, "planned", false) }]
+        : [
+            { label: "Mark launched & replace", disabled: !!busyMsg, onClick: () => markCampaignStatus(c, "launched", true) },
+            { label: "Dismiss", hint: "Replaced with a fresh idea", danger: true, disabled: !!busyMsg, onClick: () => markCampaignStatus(c, "dismissed", true) },
+          ]),
+    ], "Campaign actions");
 
     const fInp = h("input", { type: "file", multiple: true, accept: "image/*,video/*,.jpg,.jpeg,.png,.webp,.gif,.avif,.heic,.heif,.bmp,.mp4,.mov,.m4v,.webm,.mkv,.avi,.mpeg,.mpg,.3gp,.wmv,.flv", hidden: true });
     fInp.addEventListener("change", () => { if (fInp.files && fInp.files.length) attachCreativeToCard(c, Array.from(fInp.files), ""); fInp.value = ""; });
@@ -743,7 +735,7 @@
       refsStrip,
       previewDetails,
       h("div", { class: "pn-cs-foot" },
-        h("div", { class: "pn-cs-factions" }, briefBtn, creativeBtn, gdocLink, ...statusActions),
+        h("div", { class: "pn-cs-factions" }, briefBtn, cardMenu),
         uploadRow));
   }
 
@@ -834,12 +826,13 @@
     const hasAny = camps.length > 0 || archived.length > 0;
 
     if (hasAny) {
-      const pillGroup = (opts, cur, onPick) => h("div", { class: "pn-cs-fgrp" }, opts.map(([val, label]) =>
-        h("button", {
-          type: "button",
-          class: ["pn-cs-fpill", cur === val && "on"],
-          onclick: () => { onPick(val); S.visibleCount = 5; drawRoot(); },
-        }, label)));
+      // each filter is one pick from a list: a dropdown, not a row of pills (PRD 26)
+      const pillGroup = (opts, cur, onPick, label) => {
+        const sel = h("select", { class: "field sm pn-cs-fsel", "aria-label": label },
+          opts.map(([val, lbl]) => h("option", { value: val, selected: cur === val || null }, lbl)));
+        sel.addEventListener("change", () => { onPick(sel.value); S.visibleCount = 5; drawRoot(); });
+        return sel;
+      };
 
       const activeFilters = S.filterFmt !== "all" || S.filterStage !== "all" || S.filterLp !== "all";
       const sourceList = S.filterTab === "archived" ? archived : camps;
@@ -852,39 +845,32 @@
 
       filterBar = h("div", { class: "pn-cs-fbar" },
         h("div", { class: "pn-cs-frow" },
-          h("div", { class: "pn-cs-ftabs", role: "tablist" },
-            h("button", { type: "button", role: "tab", "aria-selected": S.filterTab === "active", class: ["pn-cs-ftab", S.filterTab === "active" && "on"],
-              onclick: () => { S.filterTab = "active"; S.visibleCount = 5; drawRoot(); } }, `Active Queue (${camps.length})`),
-            h("button", { type: "button", role: "tab", "aria-selected": S.filterTab === "archived", class: ["pn-cs-ftab", S.filterTab === "archived" && "on"],
-              onclick: () => { S.filterTab = "archived"; S.visibleCount = 5; drawRoot(); } }, `Launched & Archived (${archived.length})`)),
+          K.seg([
+            { value: "active", label: `Active Queue (${camps.length})` },
+            { value: "archived", label: `Launched & Archived (${archived.length})` },
+          ], S.filterTab === "archived" ? "archived" : "active", (v) => { S.filterTab = v; S.visibleCount = 5; drawRoot(); }, { small: true, label: "Which ideas" }).el,
           h("span", { class: "grow" }),
           activeFilters ? h("span", { class: "pn-cs-fcount muted" }, `${filtered.length} of ${sourceList.length}`) : null,
           activeFilters ? h("button", { type: "button", class: "btn text sm", onclick: () => { S.filterFmt = "all"; S.filterStage = "all"; S.filterLp = "all"; S.visibleCount = 5; drawRoot(); } }, "Reset filters") : null,
           h("button", { type: "button", class: "btn line sm", disabled: !!S.studioBusy, onclick: runReplenish }, "+ Add Fresh Idea")),
         h("div", { class: "pn-cs-ffacets" },
-          pillGroup([["all", "All"], ["video", "Video / Reel"], ["static", "Static"], ["carousel", "Carousel"]], S.filterFmt, (v) => { S.filterFmt = v; }),
-          h("span", { class: "pn-cs-fsep", "aria-hidden": "true" }),
-          pillGroup([["all", "All stages"], ["TOF", "TOF"], ["MOF", "MOF"], ["BOF", "BOF"]], S.filterStage, (v) => { S.filterStage = v; }),
-          h("span", { class: "pn-cs-fsep", "aria-hidden": "true" }),
-          pillGroup([["all", "All pages"], ["homepage_general", "Homepage"], ["category_collection", "Category"], ["product_pdp", "Product PDP"], ["sale_event_lp", "Sale LP"]], S.filterLp, (v) => { S.filterLp = v; })));
+          pillGroup([["all", "All formats"], ["video", "Video / Reel"], ["static", "Static"], ["carousel", "Carousel"]], S.filterFmt, (v) => { S.filterFmt = v; }, "Format"),
+          pillGroup([["all", "All stages"], ["TOF", "TOF"], ["MOF", "MOF"], ["BOF", "BOF"]], S.filterStage, (v) => { S.filterStage = v; }, "Stage"),
+          pillGroup([["all", "All pages"], ["homepage_general", "Homepage"], ["category_collection", "Category"], ["product_pdp", "Product PDP"], ["sale_event_lp", "Sale LP"]], S.filterLp, (v) => { S.filterLp = v; }, "Landing page")));
 
       if (!filtered.length) {
         queueBlock = h("section", { class: "card pn-cs-empty" },
           h("h3", null, S.filterTab === "archived" && !archived.length ? "Nothing launched yet" : "No ideas match these filters"),
           h("p", { class: "muted" }, S.filterTab === "archived" && !archived.length
             ? "Launched and dismissed ideas move here."
-            : "Clear a filter to see more ideas."),
-          activeFilters ? h("button", { type: "button", class: "btn line sm", onclick: () => { S.filterFmt = "all"; S.filterStage = "all"; S.filterLp = "all"; S.visibleCount = 5; drawRoot(); } }, "Clear all filters") : null);
+            : "Reset the filters above to see more ideas."));
       } else {
         const shown = filtered.slice(0, S.visibleCount);
         const remaining = Math.max(0, filtered.length - shown.length);
-        const moreBar = (remaining > 0 || S.visibleCount > 5) ? h("div", { class: "pn-cs-more" },
-          remaining > 0 ? h("button", { type: "button", class: "btn primary sm", onclick: () => { S.visibleCount += 5; drawRoot(); } },
-            `Show ${Math.min(5, remaining)} more ideas (${remaining} remaining)`) : null,
-          remaining > 0 ? h("button", { type: "button", class: "btn line sm", onclick: () => { S.visibleCount = filtered.length; drawRoot(); } },
-            `Show all ${filtered.length} ideas`) : null,
-          S.visibleCount > 5 ? h("button", { type: "button", class: "btn text sm", onclick: () => { S.visibleCount = 5; drawRoot(); } },
-            "Collapse to top 5") : null) : null;
+        // one "Show more" (PRD 26)
+        const moreBar = remaining > 0 ? h("div", { class: "pn-cs-more" },
+          h("button", { type: "button", class: "btn line sm", onclick: () => { S.visibleCount += 5; drawRoot(); } },
+            `Show more (${remaining} left)`)) : null;
 
         queueBlock = h("div", { class: "pn-cs-grid" },
           ...shown.map((c, idx) => renderStudioCard(c, idx, briefModel)),
@@ -1134,11 +1120,12 @@
       const doc = h("article", { class: "pn-md" });
       el.append(bar, note, doc);
       K.skeleton(doc, 6);
-      const copy = h("button", { type: "button", class: "btn line sm" }, "Copy");
-      const dl = h("button", { type: "button", class: "btn line sm" }, "Download (.md)");
+      // Copy is the one primary; Download sits in the ⋯ menu; Write with AI is its own job (PRD 26)
+      const copy = h("button", { type: "button", class: "btn primary sm" }, "Copy");
+      const dl = K.rowMenu([{ label: "Download (.md)", onClick: () => downloadBrief() }], "Brief actions");
       const ai = h("button", { type: "button", class: "btn line sm pn-ai", "data-role": "editor" }, h("span", { html: SPARK, style: { display: "contents" } }), "Write with AI");
       K.tip(ai, "Claude turns these facts into plain prose on your plan. It may not add a number. [[explain-ai]]");
-      bar.append(copy, dl, ai);
+      bar.append(copy, ai, dl);
       const show = (r) => {
         cur = r;
         doc.replaceChildren(md(r.markdown || ""));
@@ -1151,11 +1138,11 @@
         catch (e) { const t = h("textarea", { style: { position: "fixed", opacity: "0" } }, cur.markdown); document.body.append(t); t.select();
           try { document.execCommand("copy"); K.toast("Copied", "ok"); } catch (e2) { K.toast("Copy did not work: select the text instead", "warn"); } t.remove(); }
       });
-      dl.addEventListener("click", () => {
+      const downloadBrief = () => {
         if (!cur) return;
         const a = h("a", { href: URL.createObjectURL(new Blob([cur.markdown], { type: "text/markdown;charset=utf-8" })), download: cur.filename || `${kind}-brief.md` });
         document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
-      });
+      };
       ai.addEventListener("click", async () => {
         ai.disabled = true;
         const was = ai.lastChild.textContent;

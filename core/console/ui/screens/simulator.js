@@ -33,7 +33,8 @@
     const mountPrimary = (tab, preselect) => {
       activeTab = PRIMARY_TABS.some((t) => t.value === tab) ? tab : "vector";
       store.set("aib-sim-ptab", activeTab);
-      UI.charts.segmented(ptabsEl, PRIMARY_TABS, activeTab, (v) => mountPrimary(v), { label: "Simulator mode" });
+      // the five modes are the last level of the path in the title (and links in the sidebar), not a row of pills. PRD 26.
+      ptabsEl.replaceChildren(window.K.views(PRIMARY_TABS, activeTab, (v) => mountPrimary(v), { label: "Simulator mode" }).el);
       if (!window.SIM2) {
         stage.innerHTML = '<div class="sim2-card"><p class="sim2-neg">The simulator did not load.</p></div>';
         return;

@@ -475,41 +475,26 @@
     const counts = Object.fromEntries(VIEWS.map((v) => [v.id, v.id === "best" ? Math.min(v.top, d.campaigns.filter((c) => v.test(c)).length) : d.campaigns.filter((c) => v.test(c, d.breakeven_roas)).length]));
     if (!VIEWS.some((v) => v.id === st.view)) st.view = "all";
     const viewSeg = K.seg(VIEWS.map((v) => ({ value: v.id, label: `${v.label.replace(" campaigns", "")} ${counts[v.id]}` })), st.view,
-      (v) => { st.view = v; rows(listEl, d, pick, sync); }, { small: true, label: "Saved views" });
+      (v) => { st.view = v; rows(listEl, d, pick, null); }, { small: true, label: "Saved views" });
     const daysSeg = K.seg([{ value: "all", label: "All days" }, { value: "sale", label: "Sale" }, { value: "nonsale", label: "Non-sale" }], st.days,
       (v) => { st.days = v; render(el, ctx); }, { small: true, label: "Day type" });
-    const sortSeg = K.seg([{ value: "spend", label: "Spend" }, { value: "profit", label: "Profit" }, { value: "roas", label: "ROAS" }], st.sort,
-      (v) => { st.sort = v; st.dir = -1; rows(listEl, d, pick, sync); }, { small: true, label: "Sort by" });
-    const sync = () => sortSeg.set(st.sort);
+    // sorting lives on the column headers (Spend, ROAS, Profit after ads), so the card head has no second sort control
     const camps = K.card({ id: "campaigns", title: "Campaigns", span: 12, body: listEl, cls: "pfx-camps",
       help: "Spend, ROAS against break-even, profit after ads and a column per day. Click a row for its detail.",
-      tools: [viewSeg.el, daysSeg.el, sortSeg.el] });
-    rows(listEl, d, pick, sync);
-
-    const losing = (d.campaigns || []).filter((c) => (+c.profit || 0) < 0 && (+c.spend || 0) > 0)
-      .sort((a, b) => (+a.profit || 0) - (+b.profit || 0));
-    if (losing.length && K.nextStep) {
-      const topLoss = losing[0];
-      el.append(K.nextStep({
-        kicker: `${losing.length} campaign${losing.length === 1 ? "" : "s"} below break-even`,
-        title: `Biggest drag: ${topLoss.name}`,
-        hint: `Lost ${fmt.inr(Math.abs(topLoss.profit || 0))} on ${fmt.inr(topLoss.spend || 0)} spend. Inspect its numbers or queue a pause.`,
-        action: { label: "Inspect campaign", onClick: () => openCampaign(topLoss, d) },
-        secondary: { label: "Open Board", href: "#board" },
-      }));
-    }
+      tools: [viewSeg.el, daysSeg.el] });
+    rows(listEl, d, pick, null);
+    // the biggest loser opens from the header's "Inspect worst"; a second "Inspect campaign" card under it repeated that
 
     K.layout(el, "profit", [camps]);
 
     const deepBody = h("div", { class: "pfx-deep-body" });
     let deepLoaded = false;
-    const deep = h("details", { class: "mo-details pfx-deep", style: { marginTop: "16px" } },
-      h("summary", null, "Deep-dive charts (8)"),
-      deepBody);
+    const deep = K.disclose({ summary: "Deep-dive charts", meta: "8", body: deepBody, cls: "pfx-deep" });
+    deep.style.marginTop = "16px";
     deep.addEventListener("toggle", async () => {
       if (!deep.open || deepLoaded) return;
       deepLoaded = true;
-      deepBody.replaceChildren(h("p", { class: "muted", style: { padding: "12px 0" } }, "Loading deep-dive charts..."));
+      UI.skeleton(deepBody, ["big", "big", "big", "big"]);
       const ads = await ctx.api("/api/ads").catch(() => null);
       if (!deepBody.isConnected) return;
       deepBody.replaceChildren();

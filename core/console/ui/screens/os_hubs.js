@@ -31,7 +31,7 @@
       draw();
     }
 
-    async function runAction(level, id, name, action, ev) {
+    async function runAction(level, id, name, action, ev, onDone) {
       if (ev) ev.stopPropagation();
       const btn = ev && ev.currentTarget;
       if (action === "clone") {
@@ -58,6 +58,7 @@
                     body: { level, entity_id: String(id), action: "pause", why: "Paused from Funnel Spend" },
                   });
                   if (btn) btn.textContent = res && res.dry_run ? "Dry run" : "Paused";
+                  if (onDone) onDone(res);
                   toast((res && res.result) || `Paused ${name}.`, res && res.dry_run ? "warn" : "ok");
                 } catch (e) {
                   if (btn) { btn.disabled = false; btn.textContent = "Pause"; }
@@ -80,6 +81,18 @@
       }
     }
 
+    // live or paused is a switch; turning it off asks first, then pauses in Meta (PRD 26)
+    function activeSwitch(level, id, name) {
+      const box = h("span", { class: "osh-sw", title: `Pause this ${level}`, onclick: (e) => e.stopPropagation() });
+      const sw = UI.charts.toggle(box, { on: true, label: "", onChange: (on) => {
+        if (on) return;
+        sw.set(true);
+        runAction(level, id, name, "pause", null, (res) => { if (!(res && res.dry_run)) { sw.set(false); sw.input.disabled = true; } });
+      } });
+      sw.input.setAttribute("aria-label", `${name} is active. Turn off to pause.`);
+      return box;
+    }
+
     function bar(share, health) {
       const pct = Math.max(4, Math.min(100, Math.round((share || 0) * 100)));
       const col = health === "ok" ? "var(--pos)" : (health === "broken" ? "var(--neg)" : "var(--violet)");
@@ -91,17 +104,16 @@
       if (!d) return;
       el.replaceChildren();
 
+      // the window is one pick from a list, not four buttons (PRD 26)
+      const daysSel = h("select", { class: "field sm", "aria-label": "Window" },
+        [7, 14, 30, 90].map((n) => h("option", { value: String(n), selected: ST.days === n || null }, `Last ${n} days`)));
+      daysSel.addEventListener("change", () => { ST.days = +daysSel.value; load(); });
       const hdr = h("div", { class: "osh-row" },
         h("div", { class: "osh-sub" },
           d.date_from && d.date_to
             ? `${d.brand} · ${d.date_from} to ${d.date_to} · Break-even ROAS ${fmt.roas(d.breakeven_roas)}`
             : `${d.brand} · No Meta data yet`, d.date_from && d.date_to ? null : K.setup.button("meta", { onDone: () => load() })),
-        h("div", { class: "osh-acts" },
-          [7, 14, 30, 90].map((n) => h("button", {
-            type: "button",
-            class: ["btn", "sm", ST.days === n ? "primary" : "line"],
-            onclick: () => { ST.days = n; load(); },
-          }, `${n}d`)),
+        h("div", { class: "osh-acts" }, daysSel,
           h("a", { class: "btn sm line", href: "#simulator" }, "Simulate Scale")));
 
       const kpis = h("div", { class: "osh-kpis" },
@@ -167,12 +179,11 @@
                   h("span", null, fmt.inr(c.spend)),
                   h("b", { class: c.roas >= d.breakeven_roas ? "up" : "neg" }, fmt.roas(c.roas)),
                   h("span", { class: c.profit >= 0 ? "up" : "neg" }, fmt.inr(c.profit, { sign: true })),
-                  h("div", { class: "osh-acts" },
-                    c.is_active === false
-                      ? null
-                      : c.health === "broken"
-                        ? h("button", { type: "button", class: "btn xs line", onclick: (e) => runAction("campaign", c.id, c.name, "pause", e) }, "Pause")
-                        : h("button", { type: "button", class: "btn xs line", onclick: (e) => runAction("campaign", c.id, c.name, "scale", e) }, "Scale +20%")))));
+                  c.is_active === false ? null : h("div", { class: "osh-acts" },
+                    activeSwitch("campaign", c.id, c.name),
+                    K.rowMenu([{ label: "Scale +20%", disabled: c.health === "broken",
+                      hint: c.health === "broken" ? "Losing money: pause it instead" : null,
+                      onClick: () => runAction("campaign", c.id, c.name, "scale") }], "Campaign actions")))));
 
               if (cOpen && c.adsets) {
                 for (const as of c.adsets) {
@@ -205,9 +216,8 @@
                           h("div", { class: "osh-acts" },
                             ad.is_active === false
                               ? h("span", { class: "osh-tag" }, "Paused")
-                              : ad.health === "ok"
-                                ? h("button", { type: "button", class: "btn xs line", onclick: (e) => runAction("ad", ad.id, ad.name, "clone", e) }, "Clone")
-                                : h("button", { type: "button", class: "btn xs line", onclick: (e) => runAction("ad", ad.id, ad.name, "pause", e) }, "Pause")))));
+                              : [activeSwitch("ad", ad.id, ad.name),
+                                ad.health === "ok" ? K.rowMenu([{ label: "Clone in Simulator", onClick: () => runAction("ad", ad.id, ad.name, "clone") }], "Ad actions") : null]))));
                     }
                   }
                 }
@@ -399,8 +409,7 @@
             onclick: () => { sessionStorage.setItem("aib_cn_panel", "agency"); location.hash = "#connections"; }
           }, "Use Agency Auto-Setup ->")),
         h("div", { class: "osh-wiz-head" },
-          h("h3", null, "Name your brand"),
-          h("p", { class: "osh-sub" }, "Each brand gets its own isolated workspace and keys. Only the name is needed to begin.")),
+          h("h3", null, "Name your brand", K.help("Each brand gets its own isolated workspace and keys. Only the name is needed to begin."))),
         h("div", { class: "osh-form-grid" },
           field("Brand name *", nameIn),
           field("Currency", curSel)),
@@ -475,12 +484,10 @@
 
       card.append(
         h("div", { class: "osh-wiz-head" },
-          h("h3", null, "Connect ads and store"),
-          h("p", { class: "osh-sub" }, "Direct 1-click MCP sign-in is selected by default (zero API keys, zero AI cost). You will sign in right after creating the brand.")),
+          h("h3", null, "Connect ads and store", K.help("Direct 1-click MCP sign-in is the default: no API keys, no developer apps, no AI cost. You sign in on the final screen, right after creating the brand."))),
         h("div", { class: "osh-rec-box" },
           h("span", { class: "osh-rec-badge" }, "Recommended default"),
-          h("b", null, "Meta Ads MCP + Shopify MCP"),
-          h("small", null, "No developer apps or keys to copy. Just click Connect on the final screen.")),
+          h("b", null, "Meta Ads MCP + Shopify MCP")),
         field("Shopify store domain (optional)", input("store_domain", { placeholder: "yourshop.myshopify.com" }), "Leave blank if you want to connect later."),
         moreConnect,
         nav(true, "Continue ->", () => { step = 3; draw(); },
@@ -517,8 +524,7 @@
 
       card.append(
         h("div", { class: "osh-wiz-head" },
-          h("h3", null, "How should we calculate profit?"),
-          h("p", { class: "osh-sub" }, "A rough margin is enough to get started. Leave blank if you want to add costs later.")),
+          h("h3", null, "How should we calculate profit?", K.help("A rough margin is enough to get started. Leave blank to add costs later."))),
         field("Product cost source", select("cogs", [
           ["margin", "Rough gross margin % (Recommended, fastest)"],
           ["google_sheet", "Google Sheet (SKU and unit cost)"],
@@ -570,8 +576,7 @@
       const row = (k, v) => h("div", { class: "osh-kpi" }, h("span", null, k), h("b", null, v));
       card.append(
         h("div", { class: "osh-wiz-head" },
-          h("h3", null, "Ready to create your brand"),
-          h("p", { class: "osh-sub" }, "Agents stay paused until you connect and sync. Nothing runs on its own.")),
+          h("h3", null, "Ready to create your brand", K.help("Agents stay paused until you connect and sync. Nothing runs on its own."))),
         h("div", { class: "osh-kpis" },
           row("Brand", p.name),
           row("Currency", p.currency),

@@ -50,10 +50,10 @@
     el.classList.add("tr");
     const [tab0, a, b] = ctx.params || [];
     const tab = TABS.some((t) => t.value === tab0) ? tab0 : "runs";
-    const bar = h("div", { class: "tr-tabs" });
     const body = h("div", { class: "tr-body" });
-    el.replaceChildren(bar, body);
-    bar.append(K.seg(TABS, tab, (v) => ctx.go(v === "runs" ? "traces" : "traces/" + v), { label: "Traces tabs", small: true }).el);
+    // PRD 26: the screen's views are the last level of the path title and links in the sidebar, not a tab row
+    const views = K.views(TABS, tab, (v) => ctx.go(v === "runs" ? "traces" : "traces/" + v), { label: "Traces views", small: true });
+    el.replaceChildren(views.el, body);
     if (tab === "history") return historyTab(body, ctx);
     if (tab === "evals") return evalsTab(body, ctx);
     if (tab === "overview") return overviewTab(body, ctx);
@@ -131,7 +131,9 @@
       for (const [k, n] of kinds) { const g = k.split(":")[0]; groups[g] = (groups[g] || 0) + n; }
       const kindSeg = K.seg([{ value: "", label: "All" }, ...Object.keys(groups).map((g) => ({ value: g, label: GROUP[g] || g }))], filter.kind,
         (v) => { filter.kind = v; offset = 0; reload(); }, { small: true, label: "Kind" });
-      const failBtn = h("button", { type: "button", class: "tr-chip", "aria-pressed": String(filter.status === "failed"), onclick: () => { filter.status = filter.status === "failed" ? "" : "failed"; offset = 0; reload(); } }, "Failed only");
+      // an on/off filter is a switch (PRD 26)
+      const failBtn = h("div", { class: "tr-fail-sw" });
+      window.UI.charts.toggle(failBtn, { on: filter.status === "failed", label: "Failed only", onChange: (on) => { filter.status = on ? "failed" : ""; offset = 0; reload(); } });
       const maxS = Math.max(1, ...d.items.map((r) => +r.seconds || 0));
       const rows = d.items.map((r) => {
         const sum = h("td", { class: "tr-sum" }, h("span", null, r.summary ? String(r.summary).replace(/\*\*/g, "") : `${r.steps} steps`));
@@ -418,7 +420,7 @@
     to.addEventListener("change", () => { f.to = to.value; f.offset = 0; load(); });
     const daysSeg = K.seg([{ value: 30, label: "30d" }, { value: 90, label: "90d" }, { value: 365, label: "1y" }, { value: 3650, label: "All" }], 90,
       (v) => { f.days = v; f.offset = 0; load(true); }, { label: "How much of Meta's activity log", small: true });
-    const chips = h("div", { class: "tr-chips", role: "group", "aria-label": "Kinds" });
+    const chips = h("span", { class: "tr-kind-pick" }); // the kind filter: one dropdown, filled in paint()
     const out = h("div", { class: "tr-hl" });
     let drawn = false;
 
@@ -446,7 +448,7 @@
         K.card({ id: "who", title: "By who", span: 4, body: whoBox }),
         K.card({ id: "timeline", title: "Timeline", span: 12, tools: [whoSeg.el, daysSeg.el],
           help: "What the agent did, what you decided, what people told it, and Ads Manager changes. Emails masked.",
-          body: h("div", null, h("div", { class: "tr-frow" }, q, from, h("span", { class: "muted" }, "to"), to), chips, out) }),
+          body: h("div", null, h("div", { class: "tr-frow" }, chips, q, from, h("span", { class: "muted" }, "to"), to), out) }),
       ]);
       drawn = true;
     }
@@ -456,9 +458,12 @@
       return ctx.api("/api/history?" + qs).then((d) => { if (!drawn || (again && !f.who && !f.kind && !f.q && !f.from && !f.to)) head(d); paint(d); }, fail(drawn ? out : el, "Could not read the history"));
     }
     function paint(d) {
-      chips.replaceChildren(h("button", { type: "button", class: "tr-chip", "aria-pressed": String(!f.kind), onclick: () => { f.kind = ""; f.offset = 0; load(); } }, "All kinds"),
-        ...d.kinds.filter((k) => d.counts[k]).map((k) => h("button", { type: "button", class: "tr-chip", "aria-pressed": String(f.kind === k),
-          onclick: () => { f.kind = f.kind === k ? "" : k; f.offset = 0; load(); } }, HK[k] || k, h("b", { class: "num" }, fmt.num(d.counts[k])))));
+      // PRD 26: a filter picked from a list is one dropdown, not a row of chips
+      const kindSel = h("select", { class: "field tr-kind", "aria-label": "Kind" },
+        h("option", { value: "", selected: !f.kind || null }, "All kinds"),
+        ...d.kinds.filter((k) => d.counts[k] || f.kind === k).map((k) => h("option", { value: k, selected: f.kind === k || null }, `${HK[k] || k} (${fmt.num(d.counts[k] || 0)})`)));
+      kindSel.addEventListener("change", () => { f.kind = kindSel.value; f.offset = 0; load(); });
+      chips.replaceChildren(kindSel);
       if (!d.total) { K.emptyState(out, { art: "search", title: "Nothing matches", action: { label: "Clear filters", onClick: () => { Object.assign(f, { who: "", kind: "", q: "", from: "", to: "", offset: 0 }); q.value = from.value = to.value = ""; whoSeg.set(""); load(); } } }); return; }
       const byDay = new Map();
       for (const x of d.items) { const k = day(x.at); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(x); }

@@ -176,17 +176,15 @@
       h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runCrawl },
         S.busy === "crawl" ? "Copying..." : "Copy my store"));
 
-    const snapList = S.snaps.length
-      ? h("div", { class: "lpc-snaps", role: "list" }, S.snaps.map((x) => h("button", {
-        type: "button",
-        role: "listitem",
-        class: ["lpc-snap", x.snapshot_id === S.snapId && "active"],
-        "aria-pressed": x.snapshot_id === S.snapId ? "true" : "false",
-        onclick: () => { if (x.snapshot_id !== S.snapId) selectSnapshot(x.snapshot_id, "homepage"); },
-      },
-        h("strong", null, noEmDash(x.domain || x.store_url)),
-        h("small", { class: "muted" }, `${fmtWhen(x.crawled_at)} \u00b7 ${x.pages_count} page${x.pages_count === 1 ? "" : "s"}`))))
-      : h("p", { class: "muted lpc-note" }, "No store copy yet. Enter your address above.");
+    // the store copies are one pick from a list, not a row of buttons
+    let snapList = null;
+    if (S.snaps.length) {
+      const snapSel = h("select", { class: "field sm", "aria-label": "Store copy" },
+        S.snaps.map((x) => h("option", { value: x.snapshot_id, selected: x.snapshot_id === S.snapId || null },
+          `${noEmDash(x.domain || x.store_url)} \u00b7 ${fmtWhen(x.crawled_at)} \u00b7 ${x.pages_count} page${x.pages_count === 1 ? "" : "s"}`)));
+      snapSel.addEventListener("change", () => { if (snapSel.value !== S.snapId) selectSnapshot(snapSel.value, "homepage"); });
+      snapList = h("label", { class: "lpc-fl" }, h("span", null, "Store copy"), snapSel);
+    }
 
     if (!snap) {
       return K.card({
@@ -197,6 +195,8 @@
         body: h("div", { class: "lpc-mir" }, captureRow, snapList),
       });
     }
+    // with a copy in hand, copying again is the rare step: fold it
+    const recapture = K.disclose({ summary: "Copy the store again", body: captureRow });
 
     const pageSel = h("select", { class: "field sm", "aria-label": "Page" },
       (snap.pages || []).map((p) => h("option", { value: p.page_key, selected: p.page_key === S.pageKey || null },
@@ -210,17 +210,19 @@
       tok.heading_font ? K.chip(String(tok.heading_font).split(",")[0].replace(/['"]/g, ""), "line") : null);
 
     const pageRow = h("div", { class: "lpc-mir-bar lpc-mir-bar2" },
+      S.snaps.length > 1 ? snapList : null,
       h("label", { class: "lpc-fl" }, h("span", null, "Page to improve"), pageSel),
       swatches,
       h("button", { type: "button", class: S.ladder ? "btn line sm" : "btn primary sm", disabled: !!S.busy, onclick: () => loadLadder(true) },
         S.busy === "ladder" ? "Building..." : (S.ladder ? "Rebuild change plan" : "Build change plan")));
 
-    const body = h("div", { class: "lpc-mir" }, captureRow, snapList, pageRow);
+    const body = h("div", { class: "lpc-mir" }, pageRow);
     if (!S.ladder) {
       body.append(h("p", { class: "muted lpc-note" }, "Build the plan to see up to 10 changes."));
     } else {
       body.append(ladderAndPreview());
     }
+    body.append(recapture);
     return K.card({
       id: "lpc-mirror",
       title: "Store copy and step-by-step changes",
@@ -434,7 +436,7 @@
     return K.takeaway({
       verdict: aud ? (aud.score >= 80 ? "good" : aud.score >= 55 ? "attention" : "bad") : "neutral",
       status: aud ? `${aud.covered_criteria}/${aud.total_criteria} checks assessed` : "Ready to audit",
-      say: hm ? `Heatmap imported (${hm.provider}) with ${hm.total_rage_clicks} rage clicks.` : "Run 10-Point CRO Audit and import Clarity/Hotjar telemetry.",
+      say: hm ? `Heatmap imported (${hm.provider}) with ${hm.total_rage_clicks} rage clicks.` : null,
       numbers: [
         { id: "lpc-score", label: "CRO Score", value: aud ? `${aud.score}/100` : "-", sub: aud ? `${aud.passed_count} passed` : "Assessed rubric" },
         { id: "lpc-unass", label: "Unassessed Flows", num: Number(aud ? aud.unassessed_count : 0), fmt: fmt.num, sub: "Never fabricated" },
@@ -534,11 +536,13 @@
       span: 12,
       tools: [
         provSel,
-        d.providers?.clarity_api ? null : K.setup.button("clarity", { label: "Set up Clarity", kind: "line", onDone: async () => { await reloadState(); draw(); } }),
-        h("button", { type: "button", class: "btn line sm", onclick: () => { S.hmRaw = SAMPLE_HEATMAP_CSV; draw(); } }, "Load Sample Format"),
-        h("button", { type: "button", class: "btn line sm", onclick: () => fileIn.click() }, "Upload CSV/JSON"),
         h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runHeatmapImport },
           S.busy === "hm" ? "Importing..." : (d.providers?.clarity_api && !S.hmRaw.trim() ? "Sync Clarity API" : "Import Telemetry")),
+        K.rowMenu([
+          { label: "Upload CSV or JSON", onClick: () => fileIn.click() },
+          { label: "Load the sample format", onClick: () => { S.hmRaw = SAMPLE_HEATMAP_CSV; draw(); } },
+          d.providers?.clarity_api ? null : { label: "Set up Clarity", hint: "Sync heatmaps without a file", onClick: () => K.setup.open("clarity", { onDone: async () => { await reloadState(); draw(); } }) },
+        ], "More heatmap actions"),
       ],
       body: h("div", { class: "lpc-hm-grid" },
         h("div", { style: { display: "grid", gap: "8px" } }, fileIn, ta),
@@ -562,7 +566,7 @@
           h("div", { style: { fontSize: "12px", color: "var(--text-2)" } }, noEmDash(r.recommended_move)),
           h("button", {
             type: "button",
-            class: "btn line sm",
+            class: "btn text sm",
             onclick: () => {
               S.expTitle = r.title;
               S.expHyp = r.recommended_move;
@@ -625,11 +629,14 @@
             ? h("button", { type: "button", class: "btn line sm", onclick: () => saveExperiment({ id: e.id, status: "won", lift_pct: e.lift_pct != null ? e.lift_pct : 10, notes: e.notes || "Verified lift in A/B test" }) }, "Mark Won")
             : h("span", { class: "muted", style: { fontSize: "11.5px" } }, "Logged"))))))) : h("p", { class: "muted", style: { fontSize: "12.5px" } }, "No A/B experiments logged yet.");
 
+    // the log form is folded once tests exist; "Create A/B Test" on a ranked change opens it pre-filled
+    const prefilled = !!(S.expHyp || S.expControl || S.expVariant || S.expNotes);
+    const form = K.disclose({ summary: "Log an A/B test", open: prefilled || !exps.length, body: formRow });
     return K.card({
       id: "lpc-exps",
       title: `A/B Experiment Tracker (${exps.length})`,
       span: 12,
-      body: h("div", null, formRow, tbl),
+      body: h("div", null, form, tbl),
     });
   }
 

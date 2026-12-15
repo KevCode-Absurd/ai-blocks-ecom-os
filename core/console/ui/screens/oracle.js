@@ -977,7 +977,16 @@
       ev.length ? h("div", null, h("span", { class: "or-stat-l" }, `Evidence ads${ok(c.tried) ? `, this exact mix tried ${c.tried} times` : ""}`),
         h("div", { class: "or-ev" }, ev.slice(0, 6).map((a) => thumb(typeof a === "object" ? a.ad_id : a, "ad")))) : null,
       sure ? h("p", { class: "or-sure" }, h("b", null, "How sure: "), sure.includes(":") ? sure.split(":")[0] : (sure.split(" ").length > 3 ? "See why" : sure), K.help(sure)) : null,
-      h("div", { class: "or-actions" }, btn("image", "Sample image"), btn("script", "Script"), btn("ugc", "Send to AI UGC")),
+      // one action in view (a sample image); the script and the AI UGC draft share one ⋯ menu. PRD 26.
+      h("div", { class: "or-actions" }, btn("image", "Sample image"), (() => {
+        const mb = K.rowMenu([
+          { label: g.busy && g.kind === "script" ? "Writing the script..." : "Write a script", disabled: !!g.busy, onClick: () => generate(c.id, "script") },
+          { label: g.busy && g.kind === "ugc" ? "Sending..." : "Send to AI UGC", hint: "Saves a draft job for the Creative desk", disabled: !!g.busy, onClick: () => generate(c.id, "ugc") },
+        ], "More for this concept");
+        mb.setAttribute("data-role", "owner");
+        if (g.busy) mb.disabled = true;
+        return mb;
+      })()),
       genResult(g));
     return card;
   }
@@ -2144,14 +2153,10 @@
     ROOT = el; CTX = ctx;
     K.pageInfo(ABOUT);
     if (!TABS.some((t) => t.value === S.tab)) S.tab = "live";
-    const tabs = h("div", { class: "or-tabs" });
     STAGE = h("div", { class: "or-stage" });
-    ROOT.replaceChildren(h("div", { class: "or" }, tabs, STAGE));
-    UI.charts.segmented(tabs, TABS, S.tab, (v) => { S.tab = v; store.set("aib-oracle-tab", v); mount(); }, { label: "Oracle sections" });
-    requestAnimationFrame(() => {   // on a phone the tab row scrolls: keep the open tab in view
-      const b = tabs.querySelector('[aria-pressed="true"]');
-      if (b && tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft += Math.max(0, b.getBoundingClientRect().right - tabs.getBoundingClientRect().right + 12);
-    });
+    // the sections are the last level of the path in the title and links in the sidebar, not a tab row. PRD 26.
+    const tabs = K.views(TABS, S.tab, (v) => { S.tab = v; store.set("aib-oracle-tab", v); mount(); }, { label: "Oracle sections" });
+    ROOT.replaceChildren(h("div", { class: "or" }, tabs.el, STAGE));
     mount();
   }
 

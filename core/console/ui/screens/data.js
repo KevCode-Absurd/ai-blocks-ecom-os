@@ -201,7 +201,17 @@
 
     paintList();
     el.replaceChildren(takeaway(d));
-    K.layout(el, "data", [freshCard(d), ageCard(d, pick, byId), sizeCard(d, pick), ageHeatCard(d), schemaCard(d), left, right]);
+    K.layout(el, "data", [freshCard(d), left, right]);
+    // the four warehouse charts are a second look, folded under the browser and drawn on first open
+    const chartsBody = h("div");
+    let chartsDrawn = false;
+    const charts = K.disclose({ summary: "Warehouse charts", meta: "4", body: chartsBody });
+    charts.addEventListener("toggle", () => {
+      if (!charts.open || chartsDrawn) return;
+      chartsDrawn = true;
+      K.layout(chartsBody, "data-charts", [ageCard(d, pick, byId), sizeCard(d, pick), ageHeatCard(d), schemaCard(d)]);
+    });
+    el.append(charts);
     return load();
   }
 

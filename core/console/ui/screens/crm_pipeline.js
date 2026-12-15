@@ -42,10 +42,12 @@
     search.addEventListener("input", () => { clearTimeout(tmr); tmr = setTimeout(() => { st.q = search.value.trim(); load(); }, 220); });
     const team = [...new Set([...((M.settings && M.settings.team) || []), ...(M.reps || []).map((r) => r.name)])];
     const owner = h("select", { class: "field", "aria-label": "Owner" }, h("option", { value: "" }, "Everyone"), team.map((t) => h("option", { value: t }, t)));
-    owner.addEventListener("change", () => { st.owner = owner.value; mine.setAttribute("aria-pressed", String(!!me && st.owner === me)); load(); });
+    owner.addEventListener("change", () => { st.owner = owner.value; mineSw.set(!!me && st.owner === me); load(); });
     const me = M.scope && M.scope.rep;
-    const mine = h("button", { type: "button", class: "crm-qf", "aria-pressed": "false", hidden: !me || null, title: "Only the leads you own" }, "My leads");
-    mine.addEventListener("click", () => { st.owner = st.owner === me ? "" : me; owner.value = st.owner; mine.setAttribute("aria-pressed", String(st.owner === me)); load(); });
+    // "My leads" is on or off, so a switch (PRD 26)
+    const mine = h("span", { class: "crm-mine", hidden: !me || null, title: "Only the leads you own" });
+    const mineSw = UI.charts.toggle(mine, { on: !!me && st.owner === me, label: "My leads",
+      onChange: (on) => { st.owner = on && me ? me : ""; owner.value = st.owner; load(); } });
     const addLead = async () => { const l = await C.leadForm(); if (l) location.hash = C.leadHref(l.id); };
     const onKey = (e) => {
       if (!el.isConnected) { removeEventListener("keydown", onKey); return; }
@@ -61,23 +63,19 @@
     const viewSeg = K.seg([{ value: "board", label: "Board" }, { value: "table", label: "Table" }, { value: "calendar", label: "Calendar" }], st.view,
       (v) => { st.view = v; UI.store.set(VIEW_KEY, v); stageSel.hidden = v === "board"; load(); }, { small: true, label: "View" });
     stageSel.hidden = st.view === "board";
-    const quick = h("div", { class: "crm-quick", role: "group", "aria-label": "Quick filters" }, M.quick.map((q) => {
-      const b = h("button", { type: "button", class: "crm-qf", "aria-pressed": String(st.quick === q.id) }, q.label);
-      b.addEventListener("click", () => {
-        st.quick = st.quick === q.id ? "" : q.id; UI.store.set(QUICK_KEY, st.quick);
-        quick.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b && !!st.quick)));
-        load();
-      });
-      return b;
-    }));
+    // PRD 26: the quick filters are one pick from a list, so a dropdown in the filter row, not a row of pills
+    const quick = h("select", { class: "field", "aria-label": "Quick filter" },
+      h("option", { value: "", selected: !st.quick || null }, "All leads"),
+      M.quick.map((q) => h("option", { value: q.id, selected: st.quick === q.id || null }, q.label)));
+    quick.addEventListener("change", () => { st.quick = quick.value; UI.store.set(QUICK_KEY, st.quick); load(); });
 
     el.replaceChildren(
       h("div", { class: "crm-bar-top" },
-        h("div", { class: "crm-row wrap" }, search, mine, owner, stageSel, viewSeg.el, count),
+        h("div", { class: "crm-row wrap" }, search, quick, mine, owner, stageSel, viewSeg.el, count),
         h("div", { class: "crm-row" },
           h("button", { class: "btn line sm", type: "button", onclick: () => C.importDrawer(() => load()) }, "Bring in leads"),
           h("button", { class: "btn primary sm", type: "button", title: "Add a lead (n)", onclick: addLead }, "Add lead"))),
-      quick, body);
+      body);
 
     function draw() {
       count.textContent = `${data.total} ${data.total === 1 ? "lead" : "leads"}`;
@@ -415,7 +413,7 @@
         stage, hot,
         h("span", { class: "crm-row" },
           h("button", { class: "btn line sm", type: "button", onclick: async () => { if (await C.leadForm(L)) reload(); } }, "Edit"),
-          h("button", { class: "btn text sm", type: "button", onclick: () => removeLead() }, "Delete"))),
+          K.rowMenu([{ label: "Delete lead", danger: true, onClick: () => removeLead() }], `More for ${L.brand_name}`))),
       K.takeaway({
         status: C.stageLabel(L.stage), verdict: L.stage === "won" ? "good" : L.stage === "lost" ? "bad" : "neutral",
         numbers: [
@@ -543,8 +541,10 @@
     /* ---- documents */
     const docsBox = h("div", { class: "crm-form" },
       h("div", { class: "crm-row" },
-        h("button", { class: "btn line sm", type: "button", onclick: () => newDoc("proposal") }, "New proposal"),
-        h("button", { class: "btn line sm", type: "button", onclick: () => newDoc("contract") }, "New contract"),
+        K.menuBtn({ label: "New...", items: [
+          { label: "New proposal", onClick: () => newDoc("proposal") },
+          { label: "New contract", onClick: () => newDoc("contract") },
+        ] }),
         h("a", { class: "btn text sm", href: "#crm-contracts" }, "All documents")),
       D.documents.length ? h("ol", { class: "crm-list" }, D.documents.map((d) => h("li", { class: "crm-li" },
         h("span", { class: "crm-li-main" }, h("a", { class: "crm-lead-a", href: "#crm-contracts/" + encodeURIComponent(d.id) }, d.title || d.kind),

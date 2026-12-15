@@ -226,14 +226,16 @@
   function buildCalculator() {
     const state = { aov: 1800, costPct: 45, spend: 10000, orders: 18 };
     const aovIn = h("input", { class: "field sm num", type: "number", min: "100", step: "50", value: String(state.aov) });
-    const costIn = h("input", { class: "field sm num", type: "number", min: "5", max: "95", step: "1", value: String(state.costPct) });
+    // a percent with natural bounds is a slider that shows its value (PRD 26)
+    const costBox = h("div", { class: "gh-calc-field" });
+    const costIn = UI.charts.slider(costBox, { min: 5, max: 95, step: 1, value: state.costPct, label: "COGS + Shipping + Fees", fmt: (v) => v + "%", onInput: () => recalc() });
     const spendIn = h("input", { class: "field sm num", type: "number", min: "100", step: "500", value: String(state.spend) });
     const ordIn = h("input", { class: "field sm num", type: "number", min: "1", step: "1", value: String(state.orders) });
     const out = h("div", { class: "gh-calc-out" });
 
     function recalc() {
       const aov = Math.max(1, Number(aovIn.value) || 0);
-      const costPct = Math.min(99, Math.max(1, Number(costIn.value) || 0));
+      const costPct = Math.min(99, Math.max(1, Number(costIn.get()) || 0));
       const spend = Math.max(1, Number(spendIn.value) || 0);
       const orders = Math.max(0, Number(ordIn.value) || 0);
       const margin = (100 - costPct) / 100;
@@ -254,7 +256,7 @@
       );
     }
 
-    for (const inp of [aovIn, costIn, spendIn, ordIn]) inp.addEventListener("input", recalc);
+    for (const inp of [aovIn, spendIn, ordIn]) inp.addEventListener("input", recalc);
     recalc();
 
     return h("section", { class: "gh-calc" },
@@ -263,7 +265,7 @@
         h("span", { class: "gh-tag" }, "Try your own numbers")),
       h("div", { class: "gh-calc-grid" },
         h("label", { class: "gh-calc-field" }, `Average Order Value (${fmt.sym()})`, aovIn),
-        h("label", { class: "gh-calc-field" }, "COGS + Shipping + Fees (%)", costIn),
+        costBox,
         h("label", { class: "gh-calc-field" }, `Ad Spend (${fmt.sym()})`, spendIn),
         h("label", { class: "gh-calc-field" }, "Orders from Ads", ordIn)),
       out);
@@ -285,19 +287,14 @@
 
     function draw() {
       el.replaceChildren();
+      // PRD 26: the screen's views are the last level of the path title and links in the sidebar, not a tab row
+      const views = K.views([
+        { value: "workflows", label: "Visual Walkthroughs" },
+        { value: "glossary", label: "Glossary & Calculator" },
+        { value: "funnel", label: "Full Funnel Map" },
+      ], S.tab, (id) => { S.tab = id; S.cat = "All"; S.q = ""; draw(); }, { label: "Guide views" });
       const top = h("div", { class: "gh-top" },
-        h("div", { class: "gh-tabs", role: "tablist" },
-          [
-            ["workflows", "Visual Walkthroughs"],
-            ["glossary", "Glossary & Calculator"],
-            ["funnel", "Full Funnel Map"],
-          ].map(([id, lbl]) => h("button", {
-            type: "button",
-            role: "tab",
-            class: "gh-tab",
-            "aria-selected": String(S.tab === id),
-            onclick: () => { S.tab = id; S.cat = "All"; S.q = ""; draw(); },
-          }, lbl))),
+        views.el,
         h("div", { class: "gh-search-row" },
           h("a", { class: "btn line sm", href: "/guide", target: "aib-guide" }, "Open Full Reference Guide")));
 
@@ -312,12 +309,10 @@
           value: S.q,
           oninput: (e) => { S.q = e.target.value; renderWfList(); },
         });
-        const pills = h("div", { class: "gh-pills" }, cats.map((c) => h("button", {
-          type: "button",
-          class: "gh-pill",
-          "aria-pressed": String(S.cat === c),
-          onclick: () => { S.cat = c; draw(); },
-        }, c)));
+        // a category filter is one pick from a list: a dropdown next to the search, not a row of pills (PRD 26)
+        const pills = h("select", { class: "field sm gh-cat", "aria-label": "Category" },
+          cats.map((c) => h("option", { value: c, selected: S.cat === c || null }, c === "All" ? "All categories" : c)));
+        pills.addEventListener("change", () => { S.cat = pills.value; draw(); });
         const grid = h("div", { class: "gh-grid" });
 
         function renderWfList() {
@@ -367,7 +362,7 @@
         }
 
         renderWfList();
-        body.append(h("div", { class: "gh-search-row" }, qIn), pills, grid);
+        body.append(h("div", { class: "gh-search-row" }, qIn, pills), grid);
       } else if (S.tab === "glossary") {
         const cats = ["All", ...new Set(GLOSSARY.map((g) => g.cat))];
         const qIn = h("input", {
@@ -377,12 +372,10 @@
           value: S.q,
           oninput: (e) => { S.q = e.target.value; renderGloss(); },
         });
-        const pills = h("div", { class: "gh-pills" }, cats.map((c) => h("button", {
-          type: "button",
-          class: "gh-pill",
-          "aria-pressed": String(S.cat === c),
-          onclick: () => { S.cat = c; draw(); },
-        }, c)));
+        // a category filter is one pick from a list: a dropdown next to the search, not a row of pills (PRD 26)
+        const pills = h("select", { class: "field sm gh-cat", "aria-label": "Category" },
+          cats.map((c) => h("option", { value: c, selected: S.cat === c || null }, c === "All" ? "All categories" : c)));
+        pills.addEventListener("change", () => { S.cat = pills.value; draw(); });
         const grid = h("div", { class: "gh-gloss-grid" });
 
         function renderGloss() {
@@ -398,7 +391,7 @@
         }
 
         renderGloss();
-        body.append(buildCalculator(), h("div", { class: "gh-search-row" }, qIn), pills, grid);
+        body.append(buildCalculator(), h("div", { class: "gh-search-row" }, qIn, pills), grid);
       } else {
         body.append(
           h("p", { class: "gh-summary" }, "Each tool in its funnel stage.", K.help("Every tool maps to one stage, with no overlap. Click a pill to open it.")),

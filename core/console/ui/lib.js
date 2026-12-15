@@ -1083,7 +1083,20 @@
   }
 
   /** segmented(el, [{value,label}], value, onChange) - sliding indicator, aria-pressed. Returns {set, get}. */
-  function segmented(el, options, value, onChange, { small = false, label } = {}) {
+  function segmented(el, options, value, onChange, { small = false, label, keepSeg = false } = {}) {
+    // PRD 26: five or more choices read better as one dropdown than a long row of pills
+    if (options.length > 4 && !keepSeg) {
+      let cur = value;
+      const sel = h("select", { class: ["seg-sel", small && "sm"], "aria-label": label || "Choose" },
+        options.map((o) => h("option", { value: String(o.value), selected: o.value === cur || null, disabled: o.disabled || null, title: o.title || null }, o.label)));
+      sel.addEventListener("change", () => {
+        const o = options.find((x) => String(x.value) === sel.value); if (!o) return;
+        const prev = cur; cur = o.value; if (prev !== cur || o.always) onChange && onChange(cur, prev);
+      });
+      const set = (v) => { cur = v; sel.value = String(v); };
+      el.replaceChildren(sel);
+      return { set, get: () => cur, el: sel };
+    }
     const ind = h("i", { class: "ind", "aria-hidden": "true" });
     const seg = h("div", { class: ["seg", "noanim", small && "sm"], role: "group", "aria-label": label || null }, ind);
     let cur = value;
@@ -1298,7 +1311,7 @@
      #hashes redirect there (AIB_HUBS.canonical). */
   const ORDER = [
     // 1. Command (ungrouped top: the brand, the Board where every proposal waits, Atlas)
-    "brand-overview", "board", "chat",
+    "brand-overview", "board", "bottleneck", "chat",
     // 2. Growth Channels (Meta, Google, Launch Studio, Creative, SEO, Landing Pages, Retention, Mix)
     "today", "google-overview", "launch", "creative-static", "seo-geo", "lp-builder", "ret-overview", "mix",
     // 3. Intelligence (Profit & Costs, Brand Brain, Simulator, Forecast, Experiments)
@@ -1327,7 +1340,7 @@
   const MOBILE_PRIMARY = new Set([...(window.AIB_NAV_FIRST || []), "brand-overview", "today", "board", "chat"]);   // the town look adds "town"
   const SHORT_LABELS = {
     "brand-overview": "Overall", today: "Meta", brandbrain: "Brain", coherence: "Coherence", "experiment-log": "Tests",
-    founder: "Founder", "founder-stock": "Stock", manager: "Ads", board: "Board", analysis: "Analysis", "agency-matrix": "Agency",
+    founder: "Founder", "founder-stock": "Stock", manager: "Ads", board: "Board", bottleneck: "Bottleneck", analysis: "Analysis", "agency-matrix": "Agency",
     "google-overview": "Google", "google-keywords": "Keywords", "google-audit": "G-Audit",
     launch: "Launch", "creative-static": "Creative", "seo-geo": "SEO", "lp-builder": "Pages",
     "ret-overview": "Retention", "ret-email": "Email", "ret-flows": "Flows", "ret-messages": "SMS",
@@ -1620,7 +1633,9 @@
     const today = id === "today";
     const dispLabel = hubHit ? hubHit.hub.label : sc.label;
     const title = document.getElementById("screen-title");
-    title.textContent = brandHero ? state.brand.name : dispLabel;
+    title.classList.remove("crumb-path");
+    title.textContent = brandHero ? state.brand.name : dispLabel;   // a place's screen turns this into its path (hubs.js)
+    if (!hubHit && window.AIB_HUBS && window.AIB_HUBS.clearTree) window.AIB_HUBS.clearTree();
     title.closest(".head").classList.toggle("head--today", brandHero || today);
     document.getElementById("head-brand-avatar").hidden = !brandHero;
     document.getElementById("today-ads-link").hidden = !today;
@@ -1628,7 +1643,10 @@
     const crumbs = document.getElementById("crumbs"), grp = groupOf(navId);
     if (crumbs) {
       crumbs.hidden = brandHero;
-      crumbs.replaceChildren(...[state.brand && state.brand.name ? h("span", null, state.brand.name) : null, grp ? h("span", null, grp) : null].filter(Boolean));
+      // the brand links home; the group is a label (it is a heading in the sidebar, not a page)
+      const grpFirst = grp ? sorted().find((x) => groupOf(x.id) === grp) : null;   // the group opens its first place
+      crumbs.replaceChildren(...[state.brand && state.brand.name ? h("span", null, h("a", { href: "#brand-overview", class: "crumb-link" }, state.brand.name)) : null,
+        grp ? h("span", null, grpFirst ? h("a", { href: "#" + grpFirst.id, class: "crumb-link" }, grp) : grp) : null].filter(Boolean));
     }
     const sinfo = document.getElementById("screen-info");
     const aboutVal = (sc && sc.about) || (hubHit && hubHit.hub.about) || null;

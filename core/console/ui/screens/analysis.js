@@ -144,14 +144,16 @@
     const cur = S.scope;
     const opts = [{ id: "account", name: "Account" }, ...live.map((c) => ({ id: c.id, name: c.name }))];
     if (cur !== "account" && !opts.some((o) => o.id === cur)) opts.push({ id: cur, name: (a && a.scope_name) || "Campaign " + cur });
-    const row = h("div", { class: "an-scopes", role: "tablist", "aria-label": "What to analyse" },
-      opts.map((o) => {
-        const b = h("button", { type: "button", role: "tab", class: ["an-sc", o.id === cur && "on"], "aria-selected": String(o.id === cur), title: o.name,
-          onclick: () => go(o.id) }, o.id !== "account" && live.some((c) => c.id === o.id) ? h("i", { class: "an-dot", "aria-hidden": "true" }) : null,
-          h("span", null, o.name));
-        return b;
-      }),
-      h("button", { type: "button", class: "an-sc an-all", onclick: pickCampaign }, "All campaigns…"));
+    // what to analyse is one pick from a list: a dropdown (searchable past 8), not a row of pills (PRD 26).
+    // Its last option opens the full list, ended campaigns too.
+    const sel = h("select", { class: "field sm", "aria-label": "What to analyse" },
+      opts.map((o) => h("option", { value: o.id, selected: o.id === cur || null, title: o.name }, o.id !== "account" && live.some((c) => c.id === o.id) ? `${o.name} (live)` : o.name)),
+      h("option", { value: "__all" }, "All campaigns…"));
+    sel.addEventListener("change", () => {
+      if (sel.value === "__all") { sel.value = cur; pickCampaign(); return; }
+      go(sel.value);
+    });
+    const row = h("div", { class: "an-scopes" }, sel);
     const sw = h("div", { class: "an-early" });
     UI.charts.toggle(sw, { on: S.early, label: "Early findings", onChange: (v) => { S.early = v; render(S.el, S.ctx, S.scope); } });
     K.tip(sw, "Show findings that rest on little data too. [[confidence]]");

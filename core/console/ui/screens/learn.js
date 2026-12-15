@@ -220,17 +220,25 @@
       const { c, st, ac } = row(v);
       const vd = c ? VERDICT[c.verdict] || [c.verdict, "neutral"] : null;
       const role = v.version === V.active ? "Running" : v.version === V.staged ? "Staged" : v.version === prev ? "Previous" : null;
+      // one visible action per row (the next step: Stage, Replay or Promote); the rest sit in the ⋯ menu
       const acts = [];
+      const menu = [];
       if (v.version !== V.active) {
         if (v.version !== V.staged) acts.push(h("button", { type: "button", class: "btn text sm", onclick: () => act("stage", v.version) }, "Stage"));
         else {
-          acts.push(h("button", { type: "button", class: "btn text sm", onclick: () => act("replay", v.version) }, c ? "Replay again" : "Replay"));
           const can = c && c.verdict !== "hold";
-          const pb = h("button", { type: "button", class: "btn primary sm", disabled: !can, onclick: () => act("promote", v.version) }, "Promote");
-          if (!can) K.tip(pb, c ? "The replay says hold." : "Replay it first.");
-          acts.push(pb);
+          const replayItem = { label: c ? "Replay again" : "Replay", onClick: () => act("replay", v.version) };
+          if (can) {
+            acts.push(h("button", { type: "button", class: "btn primary sm", onclick: () => act("promote", v.version) }, "Promote"));
+            menu.push(replayItem);
+          } else {
+            acts.push(h("button", { type: "button", class: "btn line sm", onclick: replayItem.onClick }, replayItem.label));
+            menu.push({ label: "Promote", disabled: true, hint: c ? "The replay says hold." : "Replay it first." });
+          }
         }
       }
+      if (c) menu.push({ label: "Scorecard", hint: c.summary || null, onClick: () => window.open(`/api/versions/scorecard?version=${encodeURIComponent(v.version)}`, "_blank", "noopener") });
+      if (menu.length) acts.push(K.rowMenu(menu, `More for ${v.version}`));
       const dGp = VIEWS.gp.get({ st, ac }), dPts = VIEWS.pts.get({ st, ac });
       const note = h("span", { class: "ln-vn" }, v.note || "");
       if (v.note) K.tip(note, v.note);
@@ -242,7 +250,7 @@
         h("td", { class: "n" }, dGp !== null ? h("span", null, Math.round(dGp) ? h("i", { class: ["ln-ar", dGp > 0 ? "up" : "dn"] }, dGp > 0 ? "▲" : "▼") : null, fmt.inr(dGp, { sign: true })) : "—"),
         h("td", { class: "n" }, dPts !== null ? `${sign(dPts, 2)}` : "—"),
         h("td", { class: "num" }, fmt.date(v.at)),
-        h("td", { class: "ln-va" }, c ? h("a", { class: "btn text sm", href: `/api/versions/scorecard?version=${encodeURIComponent(v.version)}`, title: c.summary || "" }, "Scorecard") : null, acts)));
+        h("td", { class: "ln-va" }, acts)));
     });
     const versCard = K.card({ id: "versions", title: "Versions", span: 12, sub: String(installed.length),
       help: "Frozen copies of the agent's rules and skills. Stage, replay, then promote with your reason.",

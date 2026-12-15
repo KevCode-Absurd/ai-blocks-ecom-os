@@ -107,39 +107,37 @@
       const openCount = (st.open || []).length;
       sub.textContent = `${answeredCount} answered · ${openCount} open`;
 
-      const secTabs = h("div", { class: "su-int-secs" }, (st.sections || []).map((s) => {
-        const cur = s.id === nxt.section;
-        const done = s.open === 0;
-        return h("button", {
-          type: "button",
-          class: ["su-int-sec", cur && "on", done && "done"],
-          onclick: async () => {
-            try { data = await window.UI.api(`/api/setup/intake?section=${encodeURIComponent(s.id)}`); draw(); }
-            catch (e) { toast(e.message, "err"); }
-          },
-        }, h("span", null, s.title), h("small", { class: "num" }, done ? "✓" : String(s.open)));
-      }));
+      // one section at a time: the sections are a picker, each marked done or with its open count
+      const secs = st.sections || [];
+      const secSel = h("select", { class: "field", "aria-label": "Interview section" },
+        secs.map((s) => h("option", { value: s.id, selected: s.id === nxt.section || null },
+          `${s.title}${s.open === 0 ? ", done" : `, ${s.open} open`}`)));
+      secSel.addEventListener("change", async () => {
+        try { data = await window.UI.api(`/api/setup/intake?section=${encodeURIComponent(secSel.value)}`); draw(); }
+        catch (e) { toast(e.message, "err"); }
+      });
+      const secTabs = secs.length ? h("label", { class: "su-int-secs" }, h("span", { class: "muted" }, "Section"), secSel) : null;
 
       const qs = nxt.questions || [];
       const inputs = {};
       const form = h("div", { class: "su-int-qs" });
       if (!qs.length) {
         form.append(h("p", { class: "su-note" }, st.done
-          ? "Every required setup question is answered. Click Apply to brand files to sync your answers into workspace, connections and founder settings."
-          : "All questions in this section are answered. Pick another section with open questions above."));
+          ? "Every required question is answered."
+          : "This section is done. Pick another section above."));
       } else {
         for (const q of qs) {
           const curVal = ans[q.id] !== undefined ? ans[q.id] : q.default;
           let ctrl;
           if (q.type === "yes_no") {
             ctrl = h("select", { class: "field" },
-              h("option", { value: "" }, "— choose —"),
+              h("option", { value: "" }, "Choose"),
               h("option", { value: "yes", selected: curVal === "yes" || curVal === true || null }, "Yes"),
               h("option", { value: "no", selected: curVal === "no" || curVal === false || null }, "No"));
             inputs[q.id] = () => ctrl.value;
           } else if (q.type === "choice" && Array.isArray(q.choices) && q.choices.length) {
             ctrl = h("select", { class: "field" },
-              h("option", { value: "" }, "— choose —"),
+              h("option", { value: "" }, "Choose"),
               ...q.choices.map((ch) => h("option", { value: String(ch), selected: String(curVal || "") === String(ch) || null }, String(ch))));
             inputs[q.id] = () => ctrl.value;
           } else if (q.type === "multi" && Array.isArray(q.choices) && q.choices.length) {
@@ -185,8 +183,7 @@
         finally { saveBtn.disabled = false; }
       } }, "Save answers & next") : null;
 
-      const inferBtn = h("button", { type: "button", class: "btn line sm", onclick: async () => {
-        inferBtn.disabled = true;
+      const infer = async () => {
         try {
           const res = await window.UI.api("/api/setup/intake", { method: "POST", body: { infer: true } });
           const n = ((res.inferred && res.inferred.inferred) || []).length;
@@ -194,11 +191,9 @@
           data = res;
           draw();
         } catch (e) { toast(e.message, "err"); }
-        finally { inferBtn.disabled = false; }
-      } }, "Pre-fill from files");
+      };
 
-      const applyBtn = h("button", { type: "button", class: "btn line sm", onclick: async () => {
-        applyBtn.disabled = true;
+      const apply = async () => {
         try {
           const res = await window.UI.api("/api/setup/intake", { method: "POST", body: { apply: true } });
           toast("Applied setup answers to brand files (existing comments & manual values preserved).", "ok");
@@ -206,10 +201,15 @@
           draw();
           onApplied && onApplied();
         } catch (e) { toast(e.message, "err"); }
-        finally { applyBtn.disabled = false; }
-      } }, "Apply to brand files");
+      };
+      // one main button: Save while questions are open, Apply once the section has none; the rest in a menu
+      const applyBtn = !qs.length ? h("button", { type: "button", class: "btn primary sm", onclick: async () => { applyBtn.disabled = true; await apply(); applyBtn.disabled = false; } }, "Apply to brand files") : null;
+      const more = K.rowMenu([
+        { label: "Pre-fill from files", hint: "Answers found in the brand files", onClick: infer },
+        qs.length ? { label: "Apply to brand files", hint: "Keeps comments and values set by hand", onClick: apply } : null,
+      ], "More interview actions");
 
-      box.append(secTabs, form, h("div", { class: "su-int-act" }, saveBtn, inferBtn, applyBtn));
+      box.append(...[secTabs, form, h("div", { class: "su-int-act" }, saveBtn, applyBtn, more)].filter(Boolean));
     }
 
     draw();
@@ -218,7 +218,7 @@
       title: "Guided setup interview",
       span: 12,
       tools: [sub, h("a", { class: "btn text sm", href: "#onboarding", title: "A new brand is added with the Brand Setup Wizard" }, "Adding another brand?")],
-      help: "Answer once up front — questions automatically branch on country, store platform, payments, shipping and Founder mode. Never asks for passwords or keys.",
+      help: "Questions branch on country, store platform, payments, shipping and Founder mode. It never asks for passwords or keys.",
       body: box,
     });
   }
@@ -246,14 +246,14 @@
           done: true,
           kicker: `${c.done} of ${c.total} steps done`,
           title: `${c.name} is ready`,
-          hint: "Daily syncs run automatically. Nothing changes in your ad account without your approval.",
+          hint: "Nothing changes in your ad account without your approval.",
           action: { label: "Open Brand Overview ->", href: "#brand-overview" },
           secondary: { label: "Manage connections", href: "#connections" },
         })
       : K.nextStep({
           kicker: `Step ${Math.min(c.done + 1, c.total)} of ${c.total}`,
           title: nextStepObj ? nextStepObj.title : "Connect your ads and store",
-          hint: nextGives ? `Gives you ${nextGives}. Connect in 1 click without touching the terminal.` : `${left} step${left === 1 ? "" : "s"} left to finish setup. Connect in 1 click without touching the terminal.`,
+          hint: nextGives ? `Gives you ${nextGives}.` : `${left} step${left === 1 ? "" : "s"} left.`,
           action: { label: "Connect in 1 click ->", href: "#connections" },
           secondary: { label: "Open Sources", href: "#sources" },
         });
@@ -285,26 +285,21 @@
       const openN = (st.open || []).length;
       moreSetup.append(K.disclose({
         summary: "Guided brand interview",
-        hint: "Optional business questions that tailor profit, RTO, and growth recommendations.",
+        hint: "Optional",
         meta: `${ansN} answered, ${openN} open`,
         open: false,
         body: intakeCard(intakeData, () => render(el)),
       }));
     }
+    // the next step's command shows in its own row of the checklist, so no separate "next command" card
     const cliParts = [];
-    if (c.next) {
-      cliParts.push(K.card({ id: "next", title: "Next step CLI command", span: 12, help: "Run this if you prefer the terminal over the 1-click UI.",
-        body: h("div", { class: "su-next" },
-          h("div", { class: "su-next-t" }, h("span", { class: "su-dot big", html: iconOf(c.next) }), h("div", null, h("b", null, c.next.title), h("small", null, c.next.gives))),
-          cmdBox(c.next, true), c.next.note ? h("p", { class: "su-note" }, c.next.note) : null) }));
-    }
     cliParts.push(K.card({ id: "steps", title: "All setup steps", span: 12, sub: `${c.done}/${c.total}`,
       help: "Every step in order. Click Command for the CLI equivalent.",
       body: h("ol", { class: "su-steps" }, ...steps.map((s) => stepRow(s, s.id === nextId))) }));
 
     moreSetup.append(K.disclose({
       summary: "Full step checklist & CLI commands",
-      hint: "View every individual setup milestone or copy terminal commands.",
+      hint: "With the terminal command for each",
       meta: `${c.done} of ${c.total} done`,
       open: false,
       body: h("div", { class: "su-more-stack" }, ...cliParts),

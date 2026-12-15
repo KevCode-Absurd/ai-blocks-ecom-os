@@ -180,11 +180,11 @@
           h("a", { href: "#launch", class: "btn line sm" }, "Go to Launch →"))),
       h("details", { class: "pb-fdet" }, h("summary", { class: "pb-fsum" }, h("span", null, "Sources & launch priority")),
       h("div", { class: "pb-src-grid" },
-        h("label", { class: "pb-f" }, h("span", null, "Master Ad Copy Google Doc"), h("div", { class: "pb-frow" }, docInp,
-          h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: saveSources }, "Sync"))),
-        h("label", { class: "pb-f" }, h("span", null, "Website URL", K.help("Used for live promos and the full product site map.")), h("div", { class: "pb-frow" }, siteInp,
-          h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: saveSources }, "Sync"))),
-        h("div", { class: "pb-f" }, h("span", null, "Launch priority"), metricSeg.el))),
+        h("label", { class: "pb-f" }, h("span", null, "Master Ad Copy Google Doc"), docInp),
+        h("label", { class: "pb-f" }, h("span", null, "Website URL", K.help("Used for live promos and the full product site map.")), siteInp),
+        h("div", { class: "pb-f" }, h("span", null, "Launch priority"), metricSeg.el),
+        // both inputs saved together: one Sync, not one per field (PRD 26)
+        h("div", { class: "pb-f" }, h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: saveSources }, "Sync sources")))),
       filterRow);
   }
 
@@ -250,15 +250,11 @@
   function draw() {
     if (!ROOT || !S.data) return;
     const d = S.data;
-    const tabs = h("div", { class: "pb-tabs", role: "tablist" },
-      ...(d.playbooks || []).map((b) => h("button", {
-        type: "button", role: "tab", class: "pb-tab", "aria-selected": String(S.tab === b.id),
-        onclick: () => { S.tab = b.id; S.editing = false; draw(); },
-      }, b.title, b.edited ? h("i", { class: "pb-edot", title: "Edited" }) : null)),
-      h("button", {
-        type: "button", role: "tab", class: "pb-tab", "aria-selected": String(S.tab === "repo"),
-        onclick: () => { S.tab = "repo"; S.editing = false; draw(); },
-      }, `Ad Copy Repo (${d.repo?.total || 0})`));
+    // the playbooks and the repo are the last level of the page path (a searchable list), not a tab row (PRD 26)
+    const tabs = K.views([
+      ...(d.playbooks || []).map((b) => ({ value: b.id, label: b.edited ? `${b.title} (edited)` : b.title })),
+      { value: "repo", label: `Ad Copy Repo (${d.repo?.total || 0})` },
+    ], S.tab, (v) => { S.tab = v; S.editing = false; draw(); }, { label: "Playbooks" }).el;
 
     const active = S.tab === "repo" ? repoView(d) : playbookView((d.playbooks || []).find((b) => b.id === S.tab) || d.playbooks?.[0]);
     ROOT.replaceChildren(sourcesBar(d), tabs, active);

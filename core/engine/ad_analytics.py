@@ -89,7 +89,49 @@ DIMS = {
     "hook": {"label": "Hook style", "src": "ad", "help": "How the first seconds open, from Gemini's labels. Untagged ads show as Not tagged."},
     "offer": {"label": "Offer", "src": "ad", "help": "The offer in the creative: Gemini's label when tagged, else read from the ad's text."},
     "product": {"label": "Product", "src": "ad", "help": "The product the ad or campaign name points to; Mixed when it names none or several."},
+    "budget": {"label": "Budget type", "src": "ad", "help": "CBO (campaign budget), ABO (ad set budget) or Advantage+ shopping, from the campaign."},
+    "objective": {"label": "Objective", "src": "ad", "help": "The campaign's objective: sales, traffic, engagement, awareness."},
+    "funnel": {"label": "Funnel stage", "src": "ad", "help": "Prospecting, middle, retargeting or past buyers, from the ad set's audience."},
+    "angle": {"label": "Angle", "src": "ad", "help": "The reason to buy the ad leads with, from Gemini's labels. Untagged ads show as Not tagged."},
+    "talent": {"label": "Who is in it", "src": "ad", "help": "Creator, family, hands only or no person, from Gemini's labels."},
+    "length": {"label": "Video length", "src": "ad", "help": "How long the video runs, in buckets. Images and carousels show as Not a video."},
 }
+BUDGET = {"AUTOMATED_SHOPPING_ADS": "Advantage+ shopping"}
+OBJECTIVE = {"OUTCOME_SALES": "Sales", "CONVERSIONS": "Sales", "PRODUCT_CATALOG_SALES": "Catalogue sales", "OUTCOME_TRAFFIC": "Traffic",
+             "LINK_CLICKS": "Traffic", "OUTCOME_ENGAGEMENT": "Engagement", "OUTCOME_AWARENESS": "Awareness", "OUTCOME_LEADS": "Leads",
+             "OUTCOME_APP_PROMOTION": "App installs"}
+FUNNEL = {"tof": "Prospecting (TOF)", "mof": "Middle (MOF)", "bof": "Retargeting (BOF)", "mof+bof": "Middle and retargeting",
+          "retention": "Past buyers"}
+TALENT = {"none": "No person", "hands_only": "Hands only"}
+
+
+def _words(v) -> str:
+    """snake_case label -> "Sentence case"."""
+    t = _s(v).replace("_", " ").strip()
+    return t[:1].upper() + t[1:] if t else ""
+
+
+def _budget(c: dict) -> str:
+    if _s(c.get("smart_promotion_type")).upper() in BUDGET:
+        return BUDGET[_s(c.get("smart_promotion_type")).upper()]
+    lvl = _s(c.get("budget_level")).upper()
+    if lvl.startswith("CBO") or lvl == "CAMPAIGN":
+        return "CBO"
+    if lvl.startswith("ABO") or lvl == "ADSET":
+        return "ABO"
+    if c:
+        return "CBO" if (_f(c.get("daily_budget")) or _f(c.get("lifetime_budget"))) else "ABO"
+    return "Unknown"
+
+
+def _length(video: bool, raw) -> str:
+    if not video:
+        return "Not a video"
+    m = re.search(r"\d+(?:\.\d+)?", _s(raw))
+    if not m:
+        return "Video, length unknown"
+    sec = float(m.group(0))
+    return "Under 15s" if sec < 15 else "15 to 30s" if sec <= 30 else "31 to 60s" if sec <= 60 else "Over 60s"
 CANT = {
     frozenset({"demo", "placement"}): "Meta can't split one report by age or gender and by placement at the same time.",
     frozenset({"demo", "region"}): "Meta can't split one report by region and by age or gender at the same time.",
@@ -323,8 +365,17 @@ def _ad_attrs(root: Path) -> dict[str, dict]:
                                 "creative_id") if c in ac]
             ads = con.execute(f"SELECT {', '.join(want)} FROM raw.meta_ads").df()
         el = con.execute("SELECT * FROM main.ad_elements").df() if "main.ad_elements" in T else pd.DataFrame()
-        aud = (con.execute("SELECT adset_id, audience_type FROM main.adset_audiences").df()
-               if "main.adset_audiences" in T else pd.DataFrame())
+        aud = pd.DataFrame()
+        if "main.adset_audiences" in T:
+            want = [c for c in ("adset_id", "audience_type", "funnel_stage") if c in _cols(con, "main", "adset_audiences")]
+            aud = con.execute(f"SELECT {', '.join(want)} FROM main.adset_audiences").df()
+        camps = pd.DataFrame()
+        if "raw.meta_campaigns" in T:
+            cc = _cols(con, "raw", "meta_campaigns")
+            want = [c for c in ("campaign_id", "budget_level", "smart_promotion_type", "objective", "daily_budget", "lifetime_budget")
+                    if c in cc]
+            if "campaign_id" in want:
+                camps = con.execute(f"SELECT {', '.join(want)} FROM raw.meta_campaigns").df()
     finally:
         con.close()
     try:
@@ -351,6 +402,8 @@ def _ad_attrs(root: Path) -> dict[str, dict]:
                         rows[a][k] = v
     els = {_s(r.get("ad_id")): r for r in el.to_dict("records")} if len(el) else {}
     auds = {_s(r.get("adset_id")): _s(r.get("audience_type")) for r in aud.to_dict("records")} if len(aud) else {}
+    funnels = {_s(r.get("adset_id")): _s(r.get("funnel_stage")) for r in aud.to_dict("records")} if len(aud) else {}
+    cmap = {_s(r.get("campaign_id")): r for r in camps.to_dict("records")} if len(camps) else {}
     out = {}
     for a, r in rows.items():
         e = els.get(a, {})
@@ -368,7 +421,15 @@ def _ad_attrs(root: Path) -> dict[str, dict]:
             "video": fmt_raw == "video" or bool(vids) or (_f(r.get("n_videos")) or 0) > 0,
             "tags": [TAG_LABEL[t] for t in tags], "hook": HOOK.get(_s(e.get("el_hook_type")), _s(e.get("el_hook_type")).replace("_", " ").capitalize()) or NOT_TAGGED,
             "offer": _offer_of(e, blob), "product": hit[1] if hit else "Mixed / catalogue",
-            "audience": at.capitalize() if at else "Unknown", "tagged": bool(_s(e.get("el_hook_type")) or _s(e.get("el_angle"))),
+            "audience": _words(at) if at else "Unknown", "tagged": bool(_s(e.get("el_hook_type")) or _s(e.get("el_angle"))),
+            "budget": _budget(cmap.get(_s(r.get("campaign_id")), {})),
+            "objective": OBJECTIVE.get(_s((cmap.get(_s(r.get("campaign_id"))) or {}).get("objective")).upper())
+            or _words(_s((cmap.get(_s(r.get("campaign_id"))) or {}).get("objective")).lower().replace("outcome_", "")) or "Unknown",
+            "funnel": FUNNEL.get(funnels.get(_s(r.get("adset_id")), "").lower()) or _words(funnels.get(_s(r.get("adset_id")), "")) or "Unknown",
+            "angle": _words(e.get("el_angle")) or NOT_TAGGED,
+            "talent": TALENT.get(_s(e.get("el_talent")).lower()) or _words(e.get("el_talent")) or NOT_TAGGED,
+            "length": _length(fmt_raw == "video" or bool(vids) or (_f(r.get("n_videos")) or 0) > 0,
+                              _s(r.get("video_lengths_s")) or _s(e.get("video_lengths_s"))),
             "primary_text": _s(r.get("primary_text")), "headline": _s(r.get("headline")), "cta": _s(r.get("cta")),
             "destination_url": _s(r.get("destination_url")), "thumbnail_url": _s(r.get("thumbnail_url")) or _s(r.get("image_url")),
             "video_ids": vids, "asset_id": _s(e.get("asset_id")), "page_id": _s(r.get("page_id")),

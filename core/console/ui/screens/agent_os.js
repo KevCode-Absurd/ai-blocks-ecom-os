@@ -52,9 +52,14 @@
           ].map(([v, l]) => h("option", { value: v, selected: ag.autonomy === v || null }, l)));
           schedIn = h("input", { class: "field", type: "text", value: ag.schedule || "" });
           modIn = h("input", { class: "field", type: "text", value: ag.model || "" });
-          stepIn = h("input", { class: "field", type: "number", min: "0", max: "50", value: String(ag.max_budget_step_pct || 0) });
+          // a bounded percent is a slider that shows its value; enabled is a switch (PRD 26)
+          const stepBox = h("div");
+          stepIn = UI.charts.slider(stepBox, { min: 0, max: 50, step: 1, value: Math.min(50, Math.max(0, Number(ag.max_budget_step_pct) || 0)), label: "Max daily budget step", fmt: (v) => v + "%" });
+          stepIn.box = stepBox;
           mandIn = h("textarea", { class: "field", rows: "3" }, ag.mandate || "");
-          enChk = h("input", { type: "checkbox", checked: ag.enabled !== false || null });
+          const enBox = h("div");
+          enChk = UI.charts.toggle(enBox, { on: ag.enabled !== false, label: "Agent enabled" });
+          enChk.box = enBox;
 
           b.append(
             h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginBottom: "10px" } },
@@ -65,9 +70,9 @@
               h("div", { class: "cc-field" }, h("label", null, "Schedule"), schedIn),
               h("div", { class: "cc-field" }, h("label", null, "Model / Engine"), modIn)),
             h("div", { style: { display: "flex", flexDirection: "column", gap: "10px" } },
-              h("div", { class: "cc-field" }, h("label", null, "Max daily budget step (%)"), stepIn),
+              stepIn.box,
               h("div", { class: "cc-field" }, h("label", null, "Standing mandate / instructions"), mandIn),
-              h("label", { style: { display: "flex", alignItems: "center", gap: "8px", fontSize: "12.5px" } }, enChk, "Agent enabled"))
+              enChk.box)
           );
         },
         actions: [
@@ -88,9 +93,9 @@
                     autonomy: autoSel.value,
                     schedule: schedIn.value.trim(),
                     model: modIn.value.trim(),
-                    max_budget_step_pct: parseInt(stepIn.value, 10) || 0,
+                    max_budget_step_pct: Math.round(stepIn.get()) || 0,
                     mandate: mandIn.value.trim(),
-                    enabled: enChk.checked,
+                    enabled: enChk.get(),
                   },
                 });
                 S.data.config = r.config;
@@ -124,7 +129,9 @@
             ["whatsapp", "WhatsApp"],
           ].map(([v, l]) => h("option", { value: v, selected: (r.channel || "in_app") === v || null }, l)));
           addrIn = h("input", { class: "field", type: "text", value: r.address || "", placeholder: "email / Slack #channel / WhatsApp number" });
-          enChk = h("input", { type: "checkbox", checked: r.enabled !== false || null });
+          const enBox = h("div");
+          enChk = UI.charts.toggle(enBox, { on: r.enabled !== false, label: "Receive daily & EOD briefs" });
+          enChk.box = enBox;
 
           b.append(
             h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginBottom: "10px" } },
@@ -134,7 +141,7 @@
               h("div", { class: "cc-field" }, h("label", null, "Destination address"), addrIn)),
             h("div", { style: { display: "flex", flexDirection: "column", gap: "10px" } },
               h("div", { class: "cc-field" }, h("label", null, "Scope label"), scopeIn),
-              h("label", { style: { display: "flex", alignItems: "center", gap: "8px", fontSize: "12.5px" } }, enChk, "Receive daily & EOD briefs"))
+              enChk.box)
           );
         },
         actions: [
@@ -153,7 +160,7 @@
                     scope_label: scopeIn.value.trim(),
                     channel: chSel.value,
                     address: addrIn.value.trim(),
-                    enabled: enChk.checked,
+                    enabled: enChk.get(),
                   },
                 });
                 S.data.config = res.config;

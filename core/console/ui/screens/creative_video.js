@@ -476,14 +476,12 @@
             h("div", { class: "cvd-hook-top" },
               h("span", { style: { fontSize: "12px", fontWeight: 600 } }, noEmDash(hk.hook_archetype || "Hook")),
               K.chip(noEmDash(hk.awareness_stage || "Aware"), "neutral")),
-            h("div", { class: "cvd-hp-line" }, noEmDash(hk.spoken_line || "")),
+            h("button", { type: "button", class: "cvd-hp-line cvd-copyline", title: "Click to copy the hook", onclick: () => copyText(hk.spoken_line || "", "Hook") }, noEmDash(hk.spoken_line || "")),
             hk.visual_cue ? h("div", { class: "cvd-hp-sub" }, `Shot: ${noEmDash(hk.visual_cue)}`) : null,
             hk.on_screen_text ? h("div", { class: "cvd-hp-sub" }, `On screen: ${noEmDash(hk.on_screen_text)}`) : null,
             h("div", { class: "cvd-hook-top" },
               receiptLine(hk.grounding_receipt),
-              h("span", { style: { display: "flex", gap: "6px" } },
-                h("button", { type: "button", class: "btn text sm", onclick: () => copyText(hk.spoken_line || "", "Hook") }, "Copy"),
-                proj ? h("button", { type: "button", class: "btn line sm", onclick: () => useHookLine(hk.spoken_line) }, "Use as opening") : null)))));
+              proj ? h("button", { type: "button", class: "btn line sm", onclick: () => useHookLine(hk.spoken_line) }, "Use as opening") : null))));
       }))
       : h("p", { class: "muted", style: { margin: "0", fontSize: "12.5px" } },
         "Twelve opening lines for the first 3 seconds.");
@@ -708,18 +706,10 @@
       span: 12,
       sub: "One shot, line and sound per 5-second clip",
       tools: [
-        h("button", {
-          type: "button",
-          class: "btn line sm",
-          disabled: !!S.busy,
-          onclick: () => updateStage(5, { regenerate: true, duration_sec: proj.duration_sec }, { toastMsg: "Re-sliced 5s beat storyboard." }),
-        }, "Re-slice 5s Beats"),
-        h("button", {
-          type: "button",
-          class: "btn line sm",
-          disabled: !!S.busy,
-          onclick: () => updateStage(5, { storyboard: beats }, { toastMsg: "Saved storyboard & recompiled prompts." }),
-        }, "Save Edits"),
+        K.rowMenu([
+          { label: "Save edits", hint: "Keeps you on this stage", disabled: !!S.busy, onClick: () => updateStage(5, { storyboard: beats }, { toastMsg: "Saved storyboard & recompiled prompts." }) },
+          { label: "Re-slice 5s beats", hint: "Rebuilds the beats from the script", disabled: !!S.busy, onClick: () => updateStage(5, { regenerate: true, duration_sec: proj.duration_sec }, { toastMsg: "Re-sliced 5s beat storyboard." }) },
+        ], "Storyboard actions"),
         h("button", {
           type: "button",
           class: "btn primary sm",
@@ -778,13 +768,10 @@
       tools: [
         modelSeg.el,
         provStatus,
-        h("button", { type: "button", class: "btn line sm", onclick: () => copyText(allPackage, "All beat prompts") }, "Copy All"),
-        h("button", {
-          type: "button",
-          class: "btn line sm",
-          disabled: !!S.busy,
-          onclick: () => updateStage(6, { regenerate: true }, { toastMsg: "Recompiled Stage 6 prompts." }),
-        }, "Rebuild Prompts"),
+        K.rowMenu([
+          { label: "Copy all prompts", onClick: () => copyText(allPackage, "All beat prompts") },
+          { label: "Rebuild prompts", disabled: !!S.busy, onClick: () => updateStage(6, { regenerate: true }, { toastMsg: "Recompiled Stage 6 prompts." }) },
+        ], "Prompt actions"),
       ],
       body: h("div", { class: "cvd-p6-list" }, perBeat.map((pb, i) => {
         const beat = beats[i] || {};
@@ -799,7 +786,7 @@
                 ? K.chip(`${beat.render_status}${beat.render_provider ? ` · ${beat.render_provider}` : ""}`, beat.render_status === "error" ? "bad" : "good")
                 : null),
             h("div", { style: { display: "flex", gap: "6px", flexWrap: "wrap" } },
-              h("button", { type: "button", class: "btn line sm", onclick: () => copyText(promptTxt, `Beat ${i + 1} prompt`) }, "Copy Beat"),
+              h("button", { type: "button", class: "btn text sm", onclick: () => copyText(promptTxt, `Beat ${i + 1} prompt`) }, "Copy"),
               h("button", {
                 type: "button",
                 class: "btn primary sm",
@@ -824,8 +811,16 @@
       projects.length
         ? projects.map((p) => h("option", { value: p.id, selected: active && active.id === p.id || null },
           `${p.title} (${p.duration_sec}s · ${STYLE_SHORT[p.style] || p.style})`))
-        : h("option", { value: "" }, "No projects yet"));
+        : h("option", { value: "" }, "No projects yet"),
+      // PRD 26: "new project" is the last entry of the picker, not a toggle button beside it
+      projects.length ? h("option", { value: "__new" }, "+ New video project") : null);
     projSel.addEventListener("change", async () => {
+      if (projSel.value === "__new") {
+        S.showNew = true;
+        projSel.value = active ? active.id : "";
+        draw();
+        return;
+      }
       if (!projSel.value) return;
       S.projectId = projSel.value;
       S.activeStage = 1;
@@ -846,8 +841,6 @@
         active && active.format_preset ? K.chip(((d.format_presets || []).find((f) => f.id === active.format_preset) || {}).label || "Video", "line") : null,
         active && active.sent_to_launch ? K.chip("Staged in Launch", "good") : null),
       h("div", { class: "cvd-top-r" },
-        h("button", { type: "button", class: "btn line sm", onclick: () => { S.showNew = !S.showNew; draw(); } },
-          S.showNew ? "Close New Form" : "+ New Video Project"),
         active ? h("button", {
           type: "button",
           class: "btn primary sm",

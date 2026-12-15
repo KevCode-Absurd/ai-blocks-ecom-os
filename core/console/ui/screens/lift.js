@@ -219,16 +219,23 @@
   }
   function trueCard(d, ctx, reload) {
     const rv = d.roas_view || {}, f = d.factor || {}, sug = d.suggested_factor, be = rv.breakeven_roas;
-    const confirm = h("button", { type: "button", class: "btn primary sm", disabled: !ok(sug) }, ok(sug) ? `Use factor ${(+sug).toFixed(2)}` : "No factor to use yet");
-    confirm.addEventListener("click", () => confirmFactor(d, ctx, reload));
-    const off = h("button", { type: "button", class: "btn line sm" }, "Turn the factor off");
-    off.addEventListener("click", async () => {
-      try {
-        await ctx.api("/api/lift/factor", { method: "POST", body: { off: true, why: "turned off in the console" } });
-        window.UI.toast("Factor off: true ROAS is Meta ROAS again.", "ok");
-        reload();
-      } catch (e) { window.UI.toast(e.message, "err"); }
-    });
+    // the factor is on or off, so it is a switch (PRD 26). Turning it on still asks first (the modal), so the switch
+    // stays off until that is saved; a newer suggestion while it is on gets one small "Use" button.
+    const swBox = h("span", { class: "lf-sw" });
+    const sw = window.UI.charts.toggle(swBox, { on: !!f.confirmed, label: f.confirmed || ok(sug) ? "Use the factor on every screen" : "No factor to use yet",
+      onChange: async (on) => {
+        if (on) { sw.set(false); confirmFactor(d, ctx, reload); return; }
+        try {
+          await ctx.api("/api/lift/factor", { method: "POST", body: { off: true, why: "turned off in the console" } });
+          window.UI.toast("Factor off: true ROAS is Meta ROAS again.", "ok");
+          reload();
+        } catch (e) { sw.set(true); window.UI.toast(e.message, "err"); }
+      } });
+    if (!f.confirmed && !ok(sug)) sw.input.disabled = true;
+    sw.input.setAttribute("aria-label", "Incrementality factor");
+    const newer = f.confirmed && ok(sug) && Math.abs(+sug - +f.value) >= 0.005;
+    const confirm = newer ? h("button", { type: "button", class: "btn line sm" }, `Use ${(+sug).toFixed(2)} instead`) : null;
+    if (confirm) confirm.addEventListener("click", () => confirmFactor(d, ctx, reload));
     const max = Math.max(...[rv.meta_roas_30d, rv.true_roas_30d, rv.if_suggested, be, rv.target_roas].filter(ok).map(Number), 1) * 1.12;
     const b1 = h("div"), b2 = h("div"), b3 = h("div");
     const opt = { breakeven: be, target: ok(rv.target_roas) && rv.target_roas !== be ? rv.target_roas : null, max, fmt: x2 };
@@ -242,7 +249,7 @@
         ? `Confirmed by ${f.set_by || "the owner"} on ${String(f.set_at || "").slice(0, 10)}. Source: ${f.source || "—"}.`
         : "No other screen changes until you confirm a factor.")],
       body: (b) => b.append(h("div", { class: "lf-bul" }, b1, b2, b3),
-        h("div", { class: "lf-act" }, confirm, f.confirmed ? off : null)) });
+        h("div", { class: "lf-act" }, swBox, confirm)) });
   }
 
   /* ------------------------------------------------------------ the organic baseline (regression) */
@@ -303,25 +310,33 @@
     const e = d.estimate || {}, charts = window.UI.charts;
     const chartBox = h("div", { class: "lf-mde" }), side = h("div", { class: "lf-side" });
     let dz = d.design;
-    const share = h("input", { class: "field", type: "number", min: 5, max: 50, step: 5, value: 20, id: "lf-share" });
-    const days = h("input", { class: "field", type: "number", min: 7, max: 120, step: 7, value: 28, id: "lf-days" });
-    const hold = h("input", { class: "field", type: "number", min: 5, max: 50, step: 5, value: 10, id: "lf-hold" });
-    if (dz.geo && dz.geo.chosen) { share.value = Math.round(dz.geo.chosen.share * 100); days.value = dz.geo.chosen.days; }
-    if (dz.lift && ok(dz.lift.holdout)) hold.value = Math.round(dz.lift.holdout * 100);
-    const go = h("button", { type: "button", class: "btn line sm" }, "Size the tests");
-    go.addEventListener("click", async () => {
-      go.disabled = true;
+    // the three test settings are sliders that show their value; moving one re-sizes the tests (nothing is saved). PRD 26.
+    const P0 = { share: 20, days: 28, hold: 10 };
+    if (dz.geo && dz.geo.chosen) { P0.share = Math.round(dz.geo.chosen.share * 100); P0.days = dz.geo.chosen.days; }
+    if (dz.lift && ok(dz.lift.holdout)) P0.hold = Math.round(dz.lift.holdout * 100);
+    let busy = 0;
+    const resize = async () => {
+      const my = ++busy;
       try {
-        dz = await ctx.api("/api/lift/design", { method: "POST", body: { share: +share.value / 100, days: +days.value, holdout: +hold.value / 100 } });
+        const r = await ctx.api("/api/lift/design", { method: "POST", body: { share: share.get() / 100, days: days.get(), holdout: hold.get() / 100 } });
+        if (my !== busy) return;
+        dz = r;
         paint();
-        K.toast("Tests re-sized. Nothing saved.", "ok");
-      } catch (er) { window.UI.toast(er.message, "err"); } finally { go.disabled = false; }
-    });
-    const fl = (id, label, el, tip) => h("label", { class: "lf-fl", for: id }, h("span", null, label, tip ? K.help(tip) : null), el);
-    const form = h("div", { class: "lf-dform" },
-      fl("lf-share", "Regions off %", share, "Geo holdout: share of regions where Meta is switched off."),
-      fl("lf-days", "Days", days, "How long the test runs."),
-      fl("lf-hold", "Lift holdout %", hold, "Conversion Lift: share of people Meta keeps from seeing the ads."), go);
+      } catch (er) { window.UI.toast(er.message, "err"); }
+    };
+    const lever = (label, tip, o) => {
+      const box = h("div", { class: "lf-sl" });
+      const sl = charts.slider(box, { label, ...o, onChange: resize });
+      const lab = sl.el.querySelector("label");
+      if (lab && tip) lab.append(" ", K.help(tip));
+      return { sl, box };
+    };
+    const pctF = (v) => v + "%";
+    const shareL = lever("Regions off", "Geo holdout: share of regions where Meta is switched off.", { min: 5, max: 50, step: 5, value: P0.share, fmt: pctF });
+    const daysL = lever("Days", "How long the test runs.", { min: 7, max: 119, step: 7, value: P0.days, fmt: (v) => `${v} days` });
+    const holdL = lever("Lift holdout", "Conversion Lift: share of people Meta keeps from seeing the ads.", { min: 5, max: 50, step: 5, value: P0.hold, fmt: pctF });
+    const share = shareL.sl, days = daysL.sl, hold = holdL.sl;
+    const form = h("div", { class: "lf-dform" }, shareL.box, daysL.box, holdL.box);
 
     function series(plan) {
       const T = { geo: dz.geo, lift: dz.lift, time: dz.time_split }[plan] || {};
@@ -481,9 +496,10 @@
       factor: () => confirmFactor(d, ctx, reload),
     };
     el.append(takeaway(d, act));
-    // one main thing at a time: the estimate leads; the evidence and the tests sit behind tabs
-    const seg = K.seg(TABS, st.tab, (v) => show(v), { small: true, label: "Show" });
-    el.append(h("div", { class: "lf-tabs" }, seg.el));
+    // one main thing at a time: the estimate leads; the evidence and the tests are the other views, named in the
+    // path in the title and in the sidebar rather than a row of tabs on the page. PRD 26.
+    const seg = K.views(TABS, st.tab, (v) => show(v), { label: "Lift views" });
+    el.append(seg.el);
     const lay = K.layout(el, "lift", [methodsCard(d), trueCard(d, ctx, reload), organicCard(d), dailyCard(d), dipsCard(d), designCard(d, ctx),
       testsCard(d, ctx, reload), recordCard(d, ctx, reload)].filter(Boolean));
     const show = (v) => {

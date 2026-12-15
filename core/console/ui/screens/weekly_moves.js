@@ -165,7 +165,8 @@
     // one job at a time (PRD 25: one main thing per screen); budget moves lead, the other four are tabs
     const TABS = [{ value: "budget", label: "Budget" }, { value: "fatigue", label: "Tired ads" }, { value: "briefs", label: "Briefs" },
       { value: "purchases", label: "Purchase check" }, { value: "holdout", label: "Holdout" }];
-    const tabs = K.seg(TABS, S.tab, (v) => { S.tab = v; draw(); }, { label: "This week's jobs" });
+    // the five jobs are the last level of the page path, not a tab row (PRD 26)
+    const tabs = K.views(TABS, S.tab, (v) => { S.tab = v; draw(); }, { label: "This week's jobs" });
     const card = { budget: () => budgetCard(d.budget || {}), fatigue: () => fatigueCard(d.fatigue || {}), briefs: () => briefsCard(d),
       purchases: () => purchasesCard(d.purchases || {}), holdout: () => holdoutCard(d.holdout || {}) }[S.tab] || (() => budgetCard(d.budget || {}));
     const one = card();

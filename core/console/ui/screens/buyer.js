@@ -256,14 +256,15 @@
   function open(options) {
     let disposed = false, serial = 0;
     const body = h("div", { class: "bd-body", "aria-live": "polite" });
-    const nav = h("nav", { class: "bd-nav", "aria-label": "Buying desk sections" }, VIEWS.map(([view, label]) =>
-      h("button", { class: "btn line sm", type: "button", "aria-pressed": "false", value: view, onclick: () => load(view) }, label)));
+    // six sections are one pick from a list (a dropdown), not a row of buttons (PRD 26). A drawer, so not K.views.
+    const nav = h("nav", { class: "bd-nav", "aria-label": "Buying desk sections" });
+    const navSeg = window.UI.charts.segmented(nav, VIEWS.map(([value, label]) => ({ value, label })), options.view || "review", (v) => load(v), { label: "Buying desk section" });
     const hide = drawer({ title: "Buying desk", sub: options.entity?.name || "Ad account",
       width: "min(730px, 100vw)", body: (target) => target.append(nav, body) });
     const close = () => { disposed = true; hide(); };
     async function load(view) {
       const token = ++serial;
-      for (const b of nav.children) b.setAttribute("aria-pressed", String(b.value === view));
+      navSeg.set(view);
       body.replaceChildren(note("Loading report…"));
       const params = new URLSearchParams({ view, from: options.from, to: options.to });
       if (view === "diagnose" && options.entity) {

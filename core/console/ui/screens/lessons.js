@@ -397,14 +397,15 @@
     const segs = [...new Set(E.heat.map((c) => c.segment))].sort((a, b) => SEG_ORDER(a) - SEG_ORDER(b));
     const box = h("div", { class: "ls-heatw" });
     const firmN = (e) => E.heat.filter((c) => c.element === e && c.firm).length;
-    const chips = h("div", { class: "ls-chips", role: "group", "aria-label": "Element" }, els.map((e) => h("button", { class: "ls-chip", type: "button", "aria-pressed": String(e === pick), dataset: { el: e }, onclick: () => { pick = e; paint(); } },
-      e, firmN(e) ? h("b", { class: "num" }, String(firmN(e))) : null)));
+    // one pick from a list of elements: a dropdown (the count is the firm cells), not a row of pills. PRD 26.
+    const pickSel = h("select", { "aria-label": "Element", onchange: (ev) => { pick = ev.target.value; paint(); } },
+      els.map((e) => h("option", { value: e, selected: e === pick || null }, firmN(e) ? `${e} (${firmN(e)} firm)` : e)));
+    const chips = h("div", { class: "ls-chips" }, pickSel);
     const colour = (v) => {
       const t = Math.max(-1, Math.min(1, Math.log(v) / Math.log(2)));     // 0.5x .. 2x
       return t >= 0 ? `color-mix(in oklab, var(--accent) ${Math.round(8 + 62 * t)}%, var(--panel))` : `color-mix(in oklab, var(--neg) ${Math.round(8 + 55 * -t)}%, var(--panel))`;
     };
     function paint() {
-      chips.querySelectorAll(".ls-chip").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.el === pick)));
       const cells = E.heat.filter((c) => c.element === pick);
       const spendOf = (v) => cells.filter((c) => c.value === v).reduce((x, c) => x + c.spend, 0);
       const values = [...new Set(cells.map((c) => c.value))].sort((a, b) => spendOf(b) - spendOf(a));

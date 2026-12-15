@@ -321,6 +321,27 @@ Five Meta jobs done for you each week, under Meta Ads.
 - **Meta's purchases against real orders:** fewer Meta purchases than store orders is normal. More than the store took means duplicate events, and none for two days while the store sells means events stopped. Either goes into the brief.
 - **Holdout test plan:** the cheapest test that can show what Meta really adds (a geo holdout when orders carry a region, else Meta Conversion Lift, else a time split), with a start, an end and a read date. *Save the plan* puts it on Incrementality & Lift; you set the test up yourself.
 
+## Bottleneck analysis {#bottleneck}
+
+Net sales went down and you need to say why on Monday. Revenue falling is a symptom: something moved first. This screen walks a fixed method down to the one lever that moved, so you fix that and not ten other things.
+
+1. **The revenue equation.** Net sales = gross sales − discounts − returns − tax in the price + shipping charged. Gross sales = sessions × conversion rate × order value. Discounts, returns, tax and shipping are judged as a share of gross sales, so a busy week with the same discount rate is not a problem.
+2. **New vs returning.** The change is split by customer type. A returning drop points at email, SMS and owned channels; a new drop points at paid and cold traffic.
+3. **Seasonal or structural.** Every number is also compared with the same weeks last year: *seasonal* (last year moved the same way), *structural* (it did not), or *both* (seasonal, but worse than last year).
+4. **Walk the tree.** Each number is a formula, so its change splits exactly into its parts. The page opens already walked down the biggest part at each level. Click any box to walk a different branch.
+5. **Three likely causes.** At the bottom of the path the app names up to three causes it knows for that lever.
+6. **Try to kill each one.** Each cause gets a data check: *holds*, *killed* (the data rules it out) or *can't check* (with what is missing). The one that survives is the lead.
+7. **The fix and the time it needs.** Some fixes work at once (a broken page), some take weeks (an ad account flagged for quality). The time is written down so a fix is not dropped too early.
+8. **One change at a time.** *Track this fix* writes the change down with the date to judge it. Another fix can't start until that date passes or you stop it.
+
+How each level splits: a product (sessions × conversion × order value) splits by the log of each part's change, so the parts add up to the whole. A sum (sessions by source) splits by each part's own change. Under Meta, clicks = spend ÷ cost per click, and cost per click = CPM ÷ click-through rate.
+
+Pick **7 days**, **28 days** or **vs last year**, and **all**, **new** or **returning** customers. When sales rose, the page names what drove it and then walks the biggest drag instead.
+
+Watch for loops: lower conversion makes Meta charge more and spend gets cut, which drops sessions too. When the path ends at spend and conversion also fell, fix conversion first.
+
+Sessions come from GA4. Without GA4, orders split into Meta link clicks × orders per click. Bot traffic in either window can make conversion look worse or better, so the bot check looks for a region that jumped with almost no purchases. Shopify's own order value leaves out shipping charged; here shipping has its own line.
+
 ## Value rules {#valuerules}
 
 A value rule tells Meta a sale from some people is worth more (or less) to you, so it bids more (or less) for them: age, gender, state, device or placement, from -90% to +1000% (placements -50% to +300%). Up to 10 rules a set, and Meta uses only the first rule that matches a person. Up to 6 sets an account, one per ad set. Not allowed with a ROAS goal or a bid cap. The rules here stay between -50% and +50% unless you change that in tuning.

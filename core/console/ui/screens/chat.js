@@ -1040,12 +1040,9 @@
                     disabled: busy,
                     onclick: () => runScheduleOp(job, "run_now"),
                   }, busy ? "Working…" : "Run now"),
-                  h("button", {
-                    type: "button",
-                    class: "cp-job-btn cancel",
-                    disabled: busy,
-                    onclick: () => runScheduleOp(job, "cancel"),
-                  }, "Cancel"))
+                  // the one primary stays visible; cancelling the job is in the row's ⋯ menu (PRD 26)
+                  K.rowMenu([{ label: "Cancel this action", hint: "Disarm it so it never runs", danger: true, disabled: busy, onClick: () => runScheduleOp(job, "cancel") }],
+                    `More for ${job.entity_name || job.title || "this action"}`))
               : h("div", { class: "cp-job-time" }, "Executing via Claude Meta MCP…"))
         );
       }
@@ -1118,21 +1115,15 @@
           h("i", { class: "cp-model-dot", "aria-hidden": "true" }),
           h("span", { class: "cp-model-lbl" }, modelText),
           h("span", { class: "cp-model-chg" }, "Switch")),
-        h("button", {
-          type: "button",
+        // how fresh the live Meta data is; the tape at the top refreshes it, so no second Sync button here (PRD 26)
+        h("div", {
           class: "cp-model-badge",
-          style: { width: "100%", textAlign: "left", cursor: "pointer" },
-          title: "Sync live Meta campaigns and today's spend",
-          onclick: async () => {
-            if (window.UI && window.UI.syncLiveMeta) {
-              await window.UI.syncLiveMeta({ quiet: false, force: true });
-            }
-          },
+          style: { width: "100%", textAlign: "left" },
+          title: "Live Meta campaigns and today's spend. Refresh them from the tape at the top.",
         },
           h("i", { class: "cp-model-dot", style: { background: "var(--pos, #10b981)" }, "aria-hidden": "true" }),
           h("span", { class: "cp-model-lbl" },
-            S.liveStatusAsOf ? `Meta live · ${formatRelativeShort(S.liveStatusAsOf)}` : "Meta live status"),
-          h("span", { class: "cp-model-chg" }, "↻ Sync"))),
+            S.liveStatusAsOf ? `Meta live · ${formatRelativeShort(S.liveStatusAsOf)}` : "Meta live status"))),
       h("div", { class: "cp-sec-h" },
         h("span", null, "Conversations"),
         h("span", { class: "num" }, String((S.threads || []).length))),
@@ -1215,27 +1206,15 @@
           : "Pick a date & time";
       });
 
-      const schedOpt = h("button", {
-        type: "button",
-        class: ["cp-time-opt", !ov.immediate && "on"],
-        onclick: () => {
-          ov.immediate = false;
-          if (!ov.runAt) ov.runAt = defaultMidnightLocal();
-          syncAllViews({ keepComposer: true });
-        },
-      }, "Scheduled");
-
-      const nowOpt = h("button", {
-        type: "button",
-        class: ["cp-time-opt", ov.immediate && "on"],
-        onclick: () => {
-          ov.immediate = true;
-          syncAllViews({ keepComposer: true });
-        },
-      }, "Run now");
+      // Scheduled or Run now is one pick of two: a segmented control (PRD 26)
+      const timing = K.seg([{ value: "sched", label: "Scheduled" }, { value: "now", label: "Run now" }], ov.immediate ? "now" : "sched", (v) => {
+        ov.immediate = v === "now";
+        if (!ov.immediate && !ov.runAt) ov.runAt = defaultMidnightLocal();
+        syncAllViews({ keepComposer: true });
+      }, { small: true, label: "Execution timing" });
 
       timeBar = h("div", { class: "cp-acard-time" },
-        h("div", { class: "cp-time-toggle", role: "group", "aria-label": "Execution timing" }, schedOpt, nowOpt),
+        timing.el,
         dtInput,
         hintEl);
     }
@@ -1598,9 +1577,8 @@
         class: "btn line sm",
         onclick: () => { S.mobileSideOpen = !S.mobileSideOpen; syncMobileSide(); },
       }, h("span", { html: MENU_ICON, style: { display: "contents" } }), "Chats & Schedules"),
-      armed ? h("span", { class: "cp-armed-pill" }, `${armed} armed`) : null,
-      h("span", { class: "grow" }),
-      h("button", { type: "button", class: "btn primary sm", onclick: () => threadOp("new") }, "+ New")
+      ...(armed ? [h("span", { class: "cp-armed-pill" }, `${armed} armed`)] : [])   // replaceChildren(null) would print "null"
+      // "+ New chat" is at the top of Chats & Schedules, so the bar does not repeat it (PRD 26)
     );
   }
 
@@ -1633,18 +1611,11 @@
             title: "View armed scheduled actions",
             onclick: () => { S.dockSchedOpen = !S.dockSchedOpen; renderDockHeaderAndSched(); },
           }, `${armed} armed`),
-          h("button", {
-            type: "button",
-            class: "btn text sm",
-            title: "Start a new chat",
-            onclick: () => threadOp("new"),
-          }, "+ New"),
-          h("button", {
-            type: "button",
-            class: "btn line sm",
-            title: "Expand to full screen (#chat)",
-            onclick: () => { closeDock(); location.hash = "#chat"; },
-          }, "Expand ↗"),
+          // PRD 26: New chat and Expand sit in one ⋯ menu; the × stays as the way out
+          K.rowMenu([
+            { label: "New chat", hint: "Start a fresh conversation", onClick: () => threadOp("new") },
+            { label: "Expand to full screen", hint: "Open Atlas AI as a page", onClick: () => { closeDock(); location.hash = "#chat"; } },
+          ], "Atlas AI actions"),
           h("button", {
             type: "button",
             class: "icon-btn",
