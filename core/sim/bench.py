@@ -38,6 +38,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from core.engine import currency as _cur
 from core.engine.drivers import Driver, analyse
 
 LEVELS = {
@@ -327,13 +328,18 @@ def _derive(g: pd.DataFrame, level: str, be: float, min_spend: float | None) -> 
     return g.reset_index(drop=True)
 
 
+def outcomes() -> dict:
+    """OUTCOMES with their words in the active brand's money ("Profit per $1 of ads")."""
+    return {k: {**v, "label": _cur.words(v["label"]), "why": _cur.words(v["why"])} for k, v in OUTCOMES.items()}
+
+
 def catalog(level: str | None = None) -> list[dict]:
-    return [{"id": k, "label": v[0], "kind": v[1], "group": v[2], "levels": v[3] or list(LEVELS), "why": v[4],
+    return [{"id": k, "label": _cur.words(v[0]), "kind": v[1], "group": v[2], "levels": v[3] or list(LEVELS), "why": _cur.words(v[4]),
              "identity": k in IDENTITY} for k, v in CATALOG.items() if level is None or v[3] is None or level in v[3]]
 
 
 def presets() -> list[dict]:
-    return [{"id": k, **v} for k, v in PRESETS.items()]
+    return [{"id": k, **v, **({"why": _cur.words(v["why"])} if "why" in v else {})} for k, v in PRESETS.items()]
 
 
 def _drivers(ids: list[str], level: str) -> list[Driver]:
@@ -391,7 +397,7 @@ def run(root: Path, outcome: str, drivers: list[str], level: str = "campaign_wee
     sc = OUTCOMES[outcome]["scale"]
     weight = None if level == "account_day" else "spend"
     res = analyse(d, outcome, dv, weight=weight, cluster=LEVELS[level]["cluster"], reps=reps, scale=sc)
-    res.update({"outcome_id": outcome, "outcome_label": OUTCOMES[outcome]["label"], "level": level,
+    res.update({"outcome_id": outcome, "outcome_label": _cur.words(OUTCOMES[outcome]["label"]), "level": level,
                 "level_label": LEVELS[level]["label"], "months": months, "asked": drivers,
                 "period": {"from": str(pd.to_datetime(d.date).min().date()) if len(d) else None,
                            "to": str(pd.to_datetime(d.date).max().date()) if len(d) else None},
@@ -447,7 +453,7 @@ def _say(r: dict, res: dict, helps: bool) -> str:
         x = r["times"]
         size = f"{abs(x - 1):.0%} {'more' if x > 1 else 'less'} {o.lower()}"
     else:
-        size = f"₹{abs(r['change']):,.0f} {'more' if r['change'] > 0 else 'less'} {o.lower()}"
+        size = f"{_cur.sym()}{abs(r['change']):,.0f} {'more' if r['change'] > 0 else 'less'} {o.lower()}"
     return f"{r['per'][0].upper() + r['per'][1:]}: {size} ({'good' if helps else 'bad'} for the goal)."
 
 
@@ -548,7 +554,7 @@ def watch(root: Path, con=None) -> list[dict]:
         out.append({**{k: t[k] for k in ("driver", "label", "outcome")}, "last_7": a, "prev_12_weeks": b,
                     "change": None if ch is None else round(ch, 4), "good": good,
                     "say": None if ch is None else f"{t['label']} {'up' if ch > 0 else 'down'} {abs(ch):.0%} on the 12 weeks "
-                    f"before ({'good' if good else 'bad'} for {OUTCOMES[t['outcome']]['label'].lower()})."})
+                    f"before ({'good' if good else 'bad'} for {_cur.words(OUTCOMES[t['outcome']]['label']).lower()})."})
     return out
 
 
@@ -562,7 +568,7 @@ def rule_from(root: Path, res: dict, driver: str, by: str, text: str | None = No
         raise ValueError(f"{driver} is not in this result")
     ev = (f"Regression bench {res['period']['from']} to {res['period']['to']} ({res['level_label'].lower()}, "
           f"{res['rows']} rows): {m['per']} -> {res['outcome_label']} "
-          + (f"x{m['times']}" if 'times' in m else f"₹{m['change']:+,.0f}")
+          + (f"x{m['times']}" if 'times' in m else f"{_cur.sym()}{m['change']:+,.0f}")
           + f"; share of R² {m.get('share_of_explained', 0):.0%}; model R² {res['r2']:.2f}, adjusted {res.get('r2_adj')}, "
           f"held-out {res.get('r2_holdout')}; {'firm' if m.get('firm') else 'not firm'}.")
     claim = (text or (f["say"] if f else f"Watch {m['driver']} for {res['outcome_label']}.")).strip()
@@ -596,7 +602,7 @@ def _brief(root: Path) -> None:
     L = ["# Drivers the owner asked the agent to watch", "",
          "From the regression bench (deterministic, the brand's own past). Patterns, not proof: test before acting on one.", ""]
     for t in items:
-        L.append(f"- {t['label']} for {OUTCOMES[t['outcome']]['label']}: better when it goes {t['helps_when']}; "
+        L.append(f"- {t['label']} for {_cur.words(OUTCOMES[t['outcome']]['label'])}: better when it goes {t['helps_when']}; "
                  f"{t.get('per') or ''} -> {t.get('effect')}; share of R² {t.get('share_of_r2')}; "
                  f"{'firm' if t.get('firm') else 'not firm'}; model R² {t.get('r2')}, held-out {t.get('r2_holdout')} "
                  f"({t['period']['from']} to {t['period']['to']}).")
@@ -689,7 +695,7 @@ def rankings(root: Path, con=None) -> dict:
                                               if str(r[c]).startswith("BELOW_AVERAGE"))})
     out["flags"].sort(key=lambda f: -f["spend_7d"])
     low_sp = sum(f["spend_7d"] for f in out["flags"])
-    out["say"] = (f"{len(out['flags'])} ads ranked below average on at least one ranking: ₹{low_sp:,.0f} "
+    out["say"] = (f"{len(out['flags'])} ads ranked below average on at least one ranking: {_cur.sym()}{low_sp:,.0f} "
                   f"({low_sp / tot:.0%}) of the last 7 days' spend. Rankings are saved daily from {snap.snapshot_date.min()}; "
                   f"once about 8 weeks are held they join the regression bench as drivers.")
     return out

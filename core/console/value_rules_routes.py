@@ -50,6 +50,22 @@ LIVE_STATES = {"staged": "Staged in Meta's draft: not live yet", "applied": "Liv
                "rollback_staged": "Switch-off staged: not live yet"}
 
 
+_NAMES = ("adset_name", "campaign_name", "name", "segment", "label_meta", "site")
+
+
+def _in_brand_money(x, key: str = ""):
+    """Sentences saved in proposals.json before the brand's currency was known ("the true return per rupee moves")
+    read in the brand's money. Names and segment values are left as Meta has them. INR comes back unchanged."""
+    from core.engine import currency
+    if isinstance(x, dict):
+        return {k: _in_brand_money(v, k) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_in_brand_money(v, key) for v in x]
+    if isinstance(x, str) and key not in _NAMES:
+        return currency.words(x)
+    return x
+
+
 def _proposals(root: Path) -> dict:
     p = Path(root) / "outputs" / "value_rules" / "proposals.json"
     try:
@@ -160,9 +176,12 @@ def screen(root: Path, q: dict, ctx: dict) -> dict:
         hit = _SCREEN_CACHE.get(key)
         if hit and hit[0] == sig:
             return hit[1]
+    from core.engine import currency
     d = _proposals(root)
     if not d:
         return {"status": "NOT_RUN", "reason": "No proposals yet. Press Recompute (it reads the warehouse only)."}
+    if not currency.is_inr():
+        d = _in_brand_money(d)
     cfg = controls.config(root)
     states = state_by_adset(root)
     for a in d.get("adsets") or []:

@@ -416,9 +416,14 @@ def scale_headroom(goal: dict) -> dict:
                    "they beat 'ROAS stays the same' on this brand."}
 
 
+def metrics() -> dict:
+    """METRICS with their words in the active brand's money ("Revenue per dollar of ad spend")."""
+    return {m: {**v, "why": _cur.words(v["why"])} for m, v in METRICS.items()}
+
+
 def rubric(goal: dict, be: float) -> dict:
     """What the agent is judged on under this goal, in words and numbers."""
-    lines = [{"metric": m, "label": METRICS[m]["label"], "weight": w, "why": METRICS[m]["why"]}
+    lines = [{"metric": m, "label": METRICS[m]["label"], "weight": w, "why": _cur.words(METRICS[m]["why"])}
              for m, w in goal["weights"].items()]
     fl = []
     for k, v in goal["floors"].items():
@@ -516,7 +521,7 @@ def brief_md(goal: dict, freed: str, knobs: dict, ev: dict | None) -> str:
     w = ", ".join(f"{METRICS[m]['label']} {int(round(v * 100))}%" for m, v in goal["weights"].items())
     fl = [f"- {FLOOR_LABELS[k]}: {v:g}" for k, v in goal["floors"].items() if v is not None]
     lines = [f"# Business goal: {goal['label']}", "",
-             f"Optimise for, in this order: {w}. Every recommendation says what it does to each of these, in rupees "
+             f"Optimise for, in this order: {w}. Every recommendation says what it does to each of these, in {_cur.unit_word()}s "
              "(or x for ROAS), and tickets are ranked by the same weights.", "",
              "Floors (never crossed to win the goal):", *(fl or ["- none"]), "",
              f"Freed budget: {'moved to the rest of the account' if freed == 'move' else 'not spent'}.",

@@ -46,6 +46,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from core.engine import currency as _cur
+
 # ------------------------------------------------------------------ Meta's vocabulary
 
 META_LIMITS = {"audience": (-0.90, 10.0), "placement": (-0.50, 3.0)}   # (lowest, highest) bid change Meta accepts
@@ -832,7 +834,7 @@ def analyse(root: str | Path, today: date | None = None, k: dict | None = None, 
                                   f"({econ_source}), so no location rules")
     out["location_method"] = {"meta": "Meta's purchases by region, times what each state's orders keep",
                               "store": ("Meta gives no purchases by region, so each state's value is the contribution its "
-                                        "store orders kept, per rupee Meta spent there, against the account's average. "
+                                        f"store orders kept, per {_cur.unit_word()} Meta spent there, against the account's average. "
                                         "Store orders include every channel, so a state that sells well without ads "
                                         "looks better than ads alone made it; the rules are the same for every ad set."),
                               None: None}[method]
@@ -893,7 +895,7 @@ def analyse(root: str | Path, today: date | None = None, k: dict | None = None, 
                             "base_roas": _r(r["base_roas"]), "true_roas": _r(r["true_roas"]), "ratio": _r(r["ratio"], 3),
                             "shrunk_ratio": _r(r["shrunk_ratio"], 3), "true_ratio": _r(r["true_ratio"], 3),
                             "lo90": _r(r["lo90"], 3), "hi90": _r(r["hi90"], 3), "orders_in_state": r.get("orders_in_state"),
-                            "window": r.get("window"), "value_kind": "store profit per rupee" if (dim == "region" and lvl == "account") else "ROAS",
+                            "window": r.get("window"), "value_kind": f"store profit per {_cur.unit_word()}" if (dim == "region" and lvl == "account") else "ROAS",
                             "site": (sig.get(dim) or {}).get(str(r["segment"])) or (sig.get(dim) or {}).get(next(
                                 (kk for kk in (sig.get(dim) or {}) if _norm(kk) == _norm(r["segment"])), ""))}
                     if not r["enough"]:
@@ -964,7 +966,7 @@ def impact(rules: list[dict], st: pd.DataFrame, aid: str, cid: str, levels: dict
     lo, hi = min(lo, hi), max(lo, hi)
     out = {"by_dimension": {d: round(v, 4) for d, v in lifts.items()}, "roas_lift_low": round(lo, 4), "roas_lift_high": round(hi, 4),
            "label": "estimate", "how": ("If Meta moves this ad set's spend toward each segment in proportion to its bid "
-                                       "change, the true return per rupee moves by this much. Low: the biggest single "
+                                       f"change, the true return per {_cur.unit_word()} moves by this much. Low: the biggest single "
                                        "kind of rule; high: all kinds added up. People who match two rules make the "
                                        "real number smaller.")}
     if be and spend30:
@@ -1103,10 +1105,10 @@ def readout(root: Path, adset_id: str, applied_at: str, days: int | None = None,
     if n >= days and a["purchases"] >= float(k["min_segment_purchases"]) and b["roas"] and a["roas"] is not None:
         drop = 1 - a["roas"] / b["roas"]
         if drop > float(k["rollback_drop"]) and (be is None or a["roas"] < max(be, b["roas"])):
-            call, why = "roll_back", (f"Return per rupee fell {drop:.0%} ({b['roas']:.2f} to {a['roas']:.2f}) in the {days} days "
+            call, why = "roll_back", (f"Return per {_cur.unit_word()} fell {drop:.0%} ({b['roas']:.2f} to {a['roas']:.2f}) in the {days} days "
                                       "after the rules went live. Suggest switching them off.")
         else:
-            call, why = "keep", f"Return per rupee {b['roas']:.2f} before, {a['roas']:.2f} after: keep the rules."
+            call, why = "keep", f"Return per {_cur.unit_word()} {b['roas']:.2f} before, {a['roas']:.2f} after: keep the rules."
     elif n >= days:
         why = f"{a['purchases']:.0f} purchases since the rules went live: too few to judge yet."
     mix_out = None

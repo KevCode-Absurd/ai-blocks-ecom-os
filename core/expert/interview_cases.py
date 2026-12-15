@@ -41,6 +41,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from core.engine import currency as _cur
 from core.engine.tuning import Tuning
 
 EVENT_COLS = ("campaign_id", "day", "action", "change_pct", "old_budget", "new_budget", "actor", "campaign_name", "pre_spend",
@@ -103,11 +104,26 @@ def num(x) -> float | None:
     return None if math.isnan(v) or math.isinf(v) else v
 
 
+_CODE_OF = {s: c for c, s in _cur.SYMBOLS.items()}
+
+
+def code_of(sym: str) -> str:
+    """The currency a symbol stands for ("$" -> USD); a code written as the symbol ("XYZ ") stays that code."""
+    return _CODE_OF.get(sym) or _cur.code(sym)
+
+
+def unit(sym: str = "₹") -> str:
+    """One unit of that money in words: "rupee", "dollar"."""
+    return _cur.word(code_of(sym))
+
+
 def inr(x, sym: str = "₹") -> str:
-    """₹34,730 / ₹3.29 lakh / ₹1.25 crore (Indian grouping)."""
+    """₹34,730 / ₹3.29 lakh / ₹1.25 crore (Indian grouping). Any other currency: $34,730 / $329K / $12.5M."""
     v = num(x)
     if v is None:
         return "n/a"
+    if sym != "₹":
+        return _cur.fmt_money(v, code_of(sym)).replace(_cur.MINUS, "-")
     sign, v = ("-" if v < 0 else ""), abs(v)
     if v >= 1e7:
         return f"{sign}{sym}{v / 1e7:.2f} crore"
@@ -172,8 +188,10 @@ class History:
         rm = _csv(r / "outputs/data-analyst/retro_monthly.csv")
         brain = _json(r / "brand_brain.json")
         targets = brain.get("targets") or {}
-        self.currency = brain.get("currency") or "INR"
-        self.sym = "₹" if self.currency == "INR" else self.currency + " "
+        ident = {**(brain.get("identity") or {})}
+        ident["currency"] = ident.get("currency") or brain.get("currency")
+        self.currency = _cur.brand_currency(r, ident)   # brand_brain.json identity.currency, workspace.yaml, founder.yaml
+        self.sym = _cur.symbol(self.currency)
         self.be = num(self.summary.get("breakeven_roas")) or num(_json(r / "outputs/data-analyst/retro_summary.json").get("breakeven_roas")) \
             or num(targets.get("breakeven_roas"))
         gp = dict(zip(rm.month.astype(str), rm.gp_ratio_used)) if rm is not None and "gp_ratio_used" in rm else {}
@@ -365,11 +383,11 @@ def _step_words(h: History, r, action: str) -> str:
     if action == "scale_up" and pre_s and post_s is not None and post_s < pre_s:
         out += "; spend fell the week after, so the raise bought no extra sales"
     elif action == "scale_up":
-        out += {"paid": f"; each extra rupee of spend brought back {mr:.2f} in sales, so the extra money paid for itself" if mr is not None else "",
+        out += {"paid": f"; each extra {unit(h.sym)} of spend brought back {mr:.2f} in sales, so the extra money paid for itself" if mr is not None else "",
                 "broke": "; ROAS fell and the extra money did not pay for itself",
                 "held_but_unprofitable": "; ROAS held up but the extra money did not pay for itself"}.get(str(r.verdict), "")
     else:
-        out += (f"; each rupee you took out had been bringing back {mr:.2f}, above break-even ({roas(h.be)})"
+        out += (f"; each {unit(h.sym)} you took out had been bringing back {mr:.2f}, above break-even ({roas(h.be)})"
                 if str(r.verdict) == "cut_a_payer" and mr is not None else
                 "; the money you took out had been earning below break-even" if str(r.verdict) == "right_cut" else "")
     acct = num(r.acct_roas_change)
@@ -906,7 +924,7 @@ def _template(c: dict, sym: str = "₹", be: float | None = None) -> list[dict]:
                 _q("What do you check before a raise like this, and when would you not do it even if ROAS looks good?", "rule")]
     if cat == "cut_a_payer":
         mr = s0.get("marginal_roas")
-        return [_q(f"On {d} you cut its budget{f', but the money you removed had been bringing back {mr:.2f} per rupee' if mr else ''} "
+        return [_q(f"On {d} you cut its budget{f', but the money you removed had been bringing back {mr:.2f} per {unit(sym)}' if mr else ''} "
                    f"(break-even is {roas(be)}). What made you cut it?", "case_label"),
                 _q("Was something going on that the ad numbers do not show, such as stock, cash, a sale ending or moving money to another "
                    "campaign? Tell the agent what it was.", "fact")]
@@ -923,7 +941,7 @@ def _template(c: dict, sym: str = "₹", be: float | None = None) -> list[dict]:
                    "decisions.kill_floor_cpa_multiple")]
     if cat == "launch_never_paid":
         return [_q(f"What did you expect from it when you launched it on {d}, and when did you know it would not work?", "case_label"),
-                _q("How much would you let a new campaign like this spend before you call it, in rupees or in sales?", "threshold",
+                _q(f"How much would you let a new campaign like this spend before you call it, in {unit(sym)}s or in sales?", "threshold",
                    "decisions.kill_floor_cpa_multiple")]
     if cat == "slow_starter":
         return [_q(f"Its first 14 days were below break-even (ROAS {roas(f.get('first14_roas'))}), but you kept it and it paid back. "

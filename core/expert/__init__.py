@@ -619,7 +619,7 @@ def _when(c: dict) -> str:
 
 def sheet_md(s: dict, brand_root: Path) -> str:
     """The readable sheet: each case's evidence, its questions and a blank slot under each (read back by `answers`)."""
-    from core.expert.interview_cases import inr
+    from core.expert.interview_cases import inr, unit
 
     sym, m, cases, b, lo = s["sym"], s["materiality"], s["cases"], s["basis"], s["left_out"]
     ranked = [c for c in cases if c.get("rupees") is not None]
@@ -634,11 +634,11 @@ def sheet_md(s: dict, brand_root: Path) -> str:
              f"When you are done, run `python -m core.expert answers {_brand_arg(brand_root)} {s['sheet']}.json`. Each answer "
              "becomes a draft; you check each one (`python -m core.expert show`, then `confirm`), and `compile` puts it into the "
              "agent. Or open Claude Code and say \"run my interview\": it asks you one case at a time and fills this in with you.", "",
-             f"**What is in here.** {len(ranked)} cases ranked by rupees at stake (gross profit, never spend), then "
-             f"{len(cases) - len(ranked)} about habits and numbers with no rupee figure. The bar is {inr(m['bar'], sym)}: {bar}."
+             f"**What is in here.** {len(ranked)} cases ranked by {unit(sym)}s at stake (gross profit, never spend), then "
+             f"{len(cases) - len(ranked)} about habits and numbers with no {unit(sym)} figure. The bar is {inr(m['bar'], sym)}: {bar}."
              + (f" {lo['n']} smaller cases, worth {inr(lo['rupees'], sym)} together, were left out; to see them, run the interview "
                 "with `--min-rupees 0`." if lo["n"] else ""), "",
-             f"**Words used.** ROAS = sales per rupee of ads, as Meta reports them. Break-even ROAS = {b['breakeven_roas']}: below "
+             f"**Words used.** ROAS = sales per {unit(sym)} of ads, as Meta reports them. Break-even ROAS = {b['breakeven_roas']}: below "
              f"it, ads lose money after product costs. Gross profit = {b['gross_profit']}. "
              + (f"Target cost per sale: {inr(b['target_cpa'], sym)}. " if b.get("target_cpa") else "")
              + "\"The agent's switch-off point\" = a campaign has spent at least 1.5 times your target cost per sale and its "

@@ -758,27 +758,61 @@
     ["net_revenue", "Net revenue", "n"], ["cogs", "Goods", "n"], ["shipping", "Shipping", "n"], ["gateway", "Fee", "n"], ["p_rto", "RTO chance", "n"],
     ["contribution", "Contribution", "n"], ["state", "State"], ["courier", "Courier"]];
   const OUTCOME = { delivered: "Delivered", rto: "Returned (RTO)", returned: "Returned", open: "On the road", cancelled: "Cancelled" };
-  function ordersTab(el, d) {
+  function ordersTab(el, d, ctx) {
     const all = d.orders || [];
     if (!all.length) return empty(el, "No orders yet");
+    // A big store's report carries only its newest orders (orders_capped): every filter, sort, total and "show more"
+    // then asks the server, which holds them all (GET /api/desk/founder/orders).
+    const server = !!(d.orders_capped && ctx);
+    let got = [], seq = 0;
+    const pageUrl = (offset, limit) => {
+      const p = new URLSearchParams(st.query || "");
+      p.set("mode", O.mode); p.set("outcome", O.outcome); p.set("sort", O.sort); p.set("dir", O.dir < 0 ? "desc" : "asc");
+      if (O.q) p.set("q", O.q);
+      if (O.excluded) p.set("excluded", "1");
+      p.set("offset", String(offset)); p.set("limit", String(limit));
+      return `/api/desk/founder/orders?${p}`;
+    };
     const O = st.ord, box = h("div"), sum = h("div", { class: "fd-osum" });
     const search = h("input", { class: "field fd-q", type: "search", placeholder: "Order, product or state", value: O.q, "aria-label": "Search orders" });
     let qT = 0;
     search.addEventListener("input", () => { clearTimeout(qT); qT = setTimeout(() => { O.q = search.value.trim().toLowerCase(); O.limit = 200; draw(); }, 150); });
     const exc = h("span", { class: "fd-chk" });
     window.UI.charts.toggle(exc, { on: !!O.excluded, label: "Show test orders", onChange: (on) => { O.excluded = on; draw(); } });
-    const draw = () => {
+    const draw = async () => {
+      if (server) {
+        const my = ++seq;
+        let r;
+        try { r = await ctx.api(pageUrl(0, Math.min(O.limit, 1000))); } catch (e) { if (my === seq) { box.replaceChildren(); empty(box, "Orders could not load", e.message); } return; }
+        if (my !== seq) return;
+        got = r.orders || [];
+        return show(got, +r.total || 0, (r.sum || {}).net_revenue, (r.sum || {}).contribution);
+      }
       let R = all.filter((o) => (O.excluded || !o.excluded) && (O.mode === "all" || o.mode === O.mode)
         && (O.outcome === "all" || o.outcome === O.outcome || (O.outcome === "rto" && o.outcome === "returned"))
         && (!O.q || [o.order, o.products, o.state, o.courier].some((x) => String(x || "").toLowerCase().includes(O.q))));
       const key = O.sort, num = ORD_COLS.find((c) => c[0] === key)?.[2] === "n";
       R = R.slice().sort((a, b) => { const x = a[key], y = b[key]; return (num ? (+x || 0) - (+y || 0) : String(x || "").localeCompare(String(y || ""))) * O.dir; });
       const tot = (k) => R.filter((o) => !o.excluded).reduce((a, o) => a + (+o[k] || 0), 0);
-      sum.replaceChildren(h("span", null, h("b", { class: "num" }, fmt.num(R.length)), " orders"), h("span", null, "Net revenue ", h("b", { class: "num" }, fmt.inr(tot("net_revenue")))),
-        h("span", null, "Contribution ", amount(tot("contribution"), { pl: true, short: true })));
+      show(R.slice(0, O.limit), R.length, tot("net_revenue"), tot("contribution"));
+    };
+    const showMore = async () => {
+      O.limit += 300;
+      if (!server) return draw();
+      const my = ++seq;
+      let r;
+      try { r = await ctx.api(pageUrl(got.length, 300)); } catch (e) { toast(e.message, "err"); return; }
+      if (my !== seq) return;
+      got = got.concat(r.orders || []);
+      show(got, +r.total || 0, (r.sum || {}).net_revenue, (r.sum || {}).contribution);
+    };
+    // shown: the rows on screen; total, net, contrib: the whole filtered set
+    const show = (shown, total, net, contrib) => {
+      sum.replaceChildren(h("span", null, h("b", { class: "num" }, fmt.num(total)), " orders"), h("span", null, "Net revenue ", h("b", { class: "num" }, fmt.inr(+net || 0))),
+        h("span", null, "Contribution ", amount(+contrib || 0, { pl: true, short: true })));
       const head = h("tr", null, ORD_COLS.map(([k, lab, n]) => h("th", { class: n, "aria-sort": O.sort === k ? (O.dir < 0 ? "descending" : "ascending") : "none" },
         h("button", { type: "button", class: "fd-sort", onclick: () => { if (O.sort === k) O.dir *= -1; else { O.sort = k; O.dir = n ? -1 : 1; } draw(); } }, lab, O.sort === k ? (O.dir < 0 ? " ▼" : " ▲") : ""))));
-      const rows = R.slice(0, O.limit).map((o) => {
+      const rows = shown.map((o) => {
         const open = o.outcome === "open", pr = ok(o.p_rto) && +o.p_rto > 0 ? (+o.p_rto >= 1 ? "100%" : fmt.pct(o.p_rto)) : "—";
         const openNote = `Still on the road: counted at a ${pr} chance of coming back (the ${String(o.mode).toUpperCase()} RTO rate).`;
         const shipNote = o.shipping_basis === "estimate" ? (o.shipping_note ? `Estimate: ${o.shipping_note}.` : EST_NOTE.shipping) : null;
@@ -804,9 +838,9 @@
         };
         return h("tr", { class: [o.excluded && "fd-ex"] }, ORD_COLS.map(([k, , n]) => h("td", { class: [n, n && "num", k === "products" && "fd-prod"] }, cell(k))));
       });
-      const more = R.length > O.limit ? h("button", { type: "button", class: "btn line sm fd-more", onclick: () => { O.limit += 300; draw(); } }, `Show ${fmt.num(Math.min(300, R.length - O.limit))} more`) : null;
+      const more = total > shown.length ? h("button", { type: "button", class: "btn line sm fd-more", onclick: showMore }, `Show ${fmt.num(Math.min(300, total - shown.length))} more`) : null;
       box.replaceChildren(tw(h("table", { class: "t wide fd-st fd-ord" }, h("thead", null, head), h("tbody", null, rows)), "fd-tall"), more);
-      if (!R.length) empty(box, "No orders match", "Try another filter.");
+      if (!total) empty(box, "No orders match", "Try another filter.");
     };
     const modeSeg = K.seg([{ value: "all", label: "All" }, { value: "cod", label: "COD" }, { value: "prepaid", label: "Prepaid" }], O.mode, (v) => { O.mode = v; O.limit = 200; draw(); }, { small: true, label: "Payment mode" });
     const outSeg = K.seg([{ value: "all", label: "All" }, { value: "delivered", label: "Delivered" }, { value: "rto", label: "RTO" }, { value: "open", label: "On the road" }, { value: "cancelled", label: "Cancelled" }],
@@ -1059,6 +1093,7 @@
     const rd = reqDates(cr);
     const isMax = cr.preset === "max";
     const q = !isMax && rd.from && rd.to ? `?start=${encodeURIComponent(rd.from)}&end=${encodeURIComponent(rd.to)}` : "";
+    st.query = q;   // the Orders view asks for its pages with the same dates, so the server reuses the same report
     return ctx.api(`/api/desk/founder${q}`, { fresh });
   }
 
@@ -1091,7 +1126,7 @@
       if (t === "overview") overview(body, d, go, ctx, reload);
       else if (t === "pl") plTab(body, d);
       else if (t === "unit") unitTab(body, d);
-      else if (t === "orders") ordersTab(body, d);
+      else if (t === "orders") ordersTab(body, d, ctx);
       else if (t === "cash") cashTab(body, d);
       else if (t === "balance") balanceTab(body, d);
       else if (t === "gst") gstTab(body, d);

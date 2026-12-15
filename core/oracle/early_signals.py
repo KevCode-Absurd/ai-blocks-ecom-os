@@ -1407,7 +1407,9 @@ def early_signals(root: Path, segment: str = "all", target: str = "roas", window
     if not fresh and not custom and path.is_file():
         try:
             hit = json.loads(path.read_text(encoding="utf-8"))
-            if hit.get("version") == ver:
+            # its sentences carry money ("the quarter above $14.9"): a file written in another currency is rebuilt.
+            # Files from before the cache noted it were written in rupees.
+            if hit.get("version") == ver and _cur.code(hit.get("currency")) == _cur.active():
                 out = hit["result"]
                 out["cached"] = True
                 return out
@@ -1521,7 +1523,7 @@ def early_signals(root: Path, segment: str = "all", target: str = "roas", window
             for sid, res in results.items():
                 p = cdir / f"{_key(sid, target, window, horizon, campaign_ids, level)}.json"
                 tmp = p.with_suffix(".tmp")
-                tmp.write_text(json.dumps({"version": ver, "result": res}, ensure_ascii=False, default=str),
+                tmp.write_text(json.dumps({"version": ver, "currency": _cur.active(), "result": res}, ensure_ascii=False, default=str),
                                encoding="utf-8")
                 tmp.replace(p)
         except OSError:
