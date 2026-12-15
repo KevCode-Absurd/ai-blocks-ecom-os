@@ -180,6 +180,13 @@ def test_inr_formatters_unchanged(fn, v, old):
         assert "₹" not in f(v) and "$" in f(v)
 
 
+def test_learnings_seed_names_no_other_brands_margins(brands):
+    for cur in ("USD", "INR"):
+        learn = brands[cur]["brand_brain/12_learnings.md"]
+        line = next(x for x in learn.splitlines() if "Margin basis:" in x)
+        assert not re.search(r"chain|bracelet|\d+%", line, re.I), line
+
+
 def test_learnings_seed_money_unchanged_for_inr():
     sys.path.insert(0, str(REPO / "agents" / "d2c-meta-media-buyer" / "skills" / "record-keeper" / "scripts"))
     import learnings_seed

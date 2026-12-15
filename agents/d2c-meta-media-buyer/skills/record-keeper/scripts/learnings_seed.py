@@ -21,6 +21,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
 from core.engine import currency  # noqa: E402
 
 START, END = "<!-- seed:start -->", "<!-- seed:end -->"
+MARGIN_BASIS = {   # where this brand's margins come from; never another brand's figures
+    "POAS_EXACT": "product cost per SKU from the brand's cost sheet",
+    "POAS_ESTIMATED": "the owner's category margins (inputs/category_margins.csv); costs per order are still estimates",
+    "ROAS_MER_FALLBACK": "no product costs yet, so profit lines are rough; ask the owner for product costs per SKU or a "
+                         "margin per category",
+    "unknown": "not known yet; ask the owner what a typical order costs to make and ship",
+}
 LOG = "## Log (record-keeper appends below)"
 
 
@@ -60,8 +67,7 @@ def lines(root: Path) -> list[str]:
     lessons = {x.get("lesson"): x for x in load(out, "decision-planner/lessons.json").get("lessons", [])}
     margin = retro.get("margin_mode", "unknown")
     L = [f"Rebuilt {date.today():%d %b %Y} by record-keeper/scripts/learnings_seed.py from the latest job outputs. "
-         f"Margin basis: {margin} (the owner's category margins, chains and bracelets 60%, the rest 50%; costs per order "
-         "are still guesses). ROAS and purchases are Meta-attributed unless a line says store. Do not edit by hand: change "
+         f"Margin basis: {margin} ({MARGIN_BASIS.get(margin, MARGIN_BASIS['unknown'])}). ROAS and purchases are Meta-attributed unless a line says store. Do not edit by hand: change "
          "the inputs and rerun.", ""]
 
     L.append("### Money and attribution")
