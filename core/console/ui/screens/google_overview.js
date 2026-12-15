@@ -77,8 +77,16 @@
     const routeSel = h("select", { class: "field sm" },
       h("option", { value: "api", selected: (conn.route || "api") === "api" || null }, "Read-only Google Ads API (GAQL)"),
       h("option", { value: "csv", selected: conn.route === "csv" || null }, "Google Ads CSV Exports"));
-    const histIn = h("input", { class: "field sm num", type: "number", min: "1", max: "1095", value: String(conn.history_days || 365) });
-    const lookIn = h("input", { class: "field sm num", type: "number", min: "1", max: "90", value: String(conn.lookback_days || 30) });
+    // PRD 26: day counts with fixed bounds are sliders that show the value (.value reads the same as the old boxes)
+    const dayKnob = (min, max, val, label) => {
+      const out = h("b", { class: "num" }, `${val} days`);
+      const inp = h("input", { type: "range", min: String(min), max: String(max), step: "1", value: String(val), "aria-label": label });
+      inp.addEventListener("input", () => { out.textContent = `${inp.value} days`; });
+      inp.knob = h("span", { class: "gad-knob" }, inp, out);
+      return inp;
+    };
+    const histIn = dayKnob(1, 1095, conn.history_days || 365, "History days");
+    const lookIn = dayKnob(1, 90, conn.lookback_days || 30, "Look-back days");
 
     const slots = conn.env_slots || [
       { name: "GOOGLE_ADS_DEVELOPER_TOKEN", set: false, required: true },
@@ -116,8 +124,8 @@
           h("div", { class: "gad-form-grid" },
             h("label", { class: "gad-fl" }, h("span", null, "Customer ID"), cidIn),
             h("label", { class: "gad-fl" }, h("span", null, K.label("How data comes in", "Read-only API, or CSV files you export from Google Ads.")), routeSel),
-            h("label", { class: "gad-fl" }, h("span", null, "History days"), histIn),
-            h("label", { class: "gad-fl" }, h("span", null, "Look-back days"), lookIn)),
+            h("label", { class: "gad-fl" }, h("span", null, "History"), histIn.knob),
+            h("label", { class: "gad-fl" }, h("span", null, "Look-back"), lookIn.knob)),
           h("div", { class: "gad-form-grid" }, ...secRows)));
       },
       actions: [
@@ -764,11 +772,15 @@
         statusChip(d.status),
         d.connection && d.connection.customer_id ? h("span", { class: "gad-cid num" }, `ID ${d.connection.customer_id}`) : null,
         revSeg.el),
+      // PRD 26: Settings and Import CSV share one menu. Before Google Ads is connected, the Connect card below
+      // carries Import CSV, so the bar keeps only Connect.
       h("div", { class: "gad-bar-r" },
         d.has_google_ads || d.status === "connected"
-          ? h("button", { type: "button", class: "btn line sm", onclick: () => openConnectModal(d, reload) }, "Settings")
+          ? K.rowMenu([
+            { label: "Settings", hint: "Account, route and history", onClick: () => openConnectModal(d, reload) },
+            { label: "Import CSV", hint: "Google Ads campaign export", onClick: () => openImportCsvModal(d, reload, "campaigns") },
+          ], "Google Ads options")
           : K.setup.button("google_ads", { kind: "line", onDone: reload }),
-        h("button", { type: "button", class: "btn line sm", onclick: () => openImportCsvModal(d, reload, "campaigns") }, "Import CSV"),
         syncBtn));
 
     el.replaceChildren();

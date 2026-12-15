@@ -26,8 +26,10 @@
       ],
       tools: [
         h("button", { class: "btn line sm", type: "button", onclick: async () => { if (await C.leadForm()) reload(); } }, "Add lead"),
-        h("button", { class: "btn line sm", type: "button", onclick: () => C.importDrawer(() => reload()) }, "Bring in leads"),
-        h("button", { class: "btn text sm", type: "button", onclick: () => C.settingsDrawer(reload) }, "Settings"),
+        K.rowMenu([
+          { label: "Bring in leads", hint: "Paste or import a list", onClick: () => C.importDrawer(() => reload()) },
+          { label: "CRM settings", onClick: () => C.settingsDrawer(reload) },
+        ], "More sales actions"),
       ],
     }));
 

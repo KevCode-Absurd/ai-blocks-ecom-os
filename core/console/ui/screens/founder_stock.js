@@ -168,15 +168,18 @@
   /* ------------------------------------------------------------ header */
   function header(d, ctx, openSettings) {
     const c = d.counts || {}, need = d.cash_needed || {}, dead = d.dead_stock || {}, acc = d.accuracy || {}, cash = d.cash || {};
-    const exp = h("a", { class: "btn line sm", href: "/api/desk/reorder/export.csv", download: "" }, "Export purchase list");
-    tipped(exp, "A CSV of what to order now and soon, by supplier: quantity, cost, GST and the order-by date. Nothing is sent.");
-    const set = h("button", { type: "button", class: "btn line sm", "data-role": "owner", onclick: openSettings }, "Settings");
+    // one visible action (read stock, the day's job); the export and the settings sit in the ⋯ menu
+    const exportCsv = () => { const a = h("a", { href: "/api/desk/reorder/export.csv", download: "", style: { display: "none" } }); document.body.append(a); a.click(); a.remove(); };
     const src = d.stock_source || {};
     const read = src.can_refresh ? tipped(h("button", { type: "button", class: "btn line sm", "data-role": "editor",
       onclick: () => readStock(ctx, false) }, `Read stock from ${src.store}`),
       src.stale ? `The counts are old. Reads today's counts from ${src.store}, read only. Also runs each night.`
         : `Reads today's counts from ${src.store}, read only. Also runs each night.`) : null;
     if (read && src.stale) read.classList.replace("line", "primary");
+    const more = K.rowMenu([
+      { label: "Export purchase list", hint: "CSV by supplier: quantity, cost, GST, order-by date", onClick: exportCsv },
+      { label: "Stock settings", onClick: openSettings },
+    ], "More stock actions");
     return K.takeaway({
       id: "fs-head", headline: d.takeaway,
       verdict: cash.short ? "bad" : (c.order_now_total ? "attention" : "good"),
@@ -193,7 +196,7 @@
         { id: "fs-acc", label: "Forecast error", value: ok(acc.error_pct) ? pct(acc.error_pct) : NA, sub: ok(acc.daily_error_pct) ? `${pct(acc.daily_error_pct)} day by day` : "not enough history",
           help: acc.say },
       ],
-      tools: [read, exp, set].filter(Boolean),
+      tools: [read, more].filter(Boolean),
       more: { title: "How it is worked out", body: (b) => b.append(...(d.method || []).map((m) => h("section", { class: "dr-sec" }, h("h3", null, m.name), h("p", null, m.formula)))) },
     });
   }
@@ -374,12 +377,14 @@
   function ordersCard(d, ctx) {
     const o = d.orders || [];
     if (!o.length) return null;
+    const setStatus = async (r, status) => { try { await ctx.api("/api/desk/reorder/order_status", { method: "POST", body: { id: r.id, status } }); toast(`${r.name}: ${status}.`, "ok"); refresh(ctx); } catch (e) { toast(e.message, "err"); } };
     const act = (r, status, label) => { const b = h("button", { type: "button", class: "btn text sm", "data-role": "editor" }, label);
       b.addEventListener("click", async () => { b.disabled = true; try { await ctx.api("/api/desk/reorder/order_status", { method: "POST", body: { id: r.id, status } }); toast(`${r.name}: ${status}.`, "ok"); refresh(ctx); } catch (e) { toast(e.message, "err"); b.disabled = false; } });
       return b; };
     return K.card({ id: "orders", title: "On the way (marked here)", span: 6, sub: `${o.length}`, help: "Orders and runs you marked. They count as incoming until received or cancelled.",
       body: h("ul", { class: "fs-ord" }, o.map((r) => h("li", null, h("div", null, h("b", null, `${num(r.qty)} ${r.name}`), h("small", null, ` due ${day(r.expected_date)}${r.counted ? "" : " · not counted"}`)),
-        r.counted || !r.why ? null : h("small", { class: "fs-muted" }, brief(r.why)), h("div", { class: "fs-oa" }, act(r, "received", "Received"), act(r, "cancelled", "Cancel"))))) });
+        r.counted || !r.why ? null : h("small", { class: "fs-muted" }, brief(r.why)), h("div", { class: "fs-oa" }, act(r, "received", "Received"),
+          K.rowMenu([{ label: "Cancel this order", danger: true, onClick: () => setStatus(r, "cancelled") }], `More for ${r.name}`))))) });
   }
 
   function eventsCard(d, openSettings) {
@@ -397,21 +402,32 @@
     const names = (d.items || []).map((p) => [p.key, p.name]);
     window.UI.drawer({ title: "Stock settings", sub: "Saved for this brand", width: "min(640px, 100vw)", body: (b) => {
       const field = (label, input, hint) => h("label", { class: "fs-f" }, h("span", null, label, hint ? K.help(hint) : null), input);
+      const sfield = (label, box, hint) => h("div", { class: "fs-f" }, h("span", null, label, hint ? K.help(hint) : null), box);
       const numIn = (v, attrs = {}) => h("input", { type: "number", class: "fs-in", value: ok(v) ? String(v) : "", ...attrs });
       const sl = h("select", { class: "fs-in" }, [0.9, 0.95, 0.98, 0.99].map((x) => h("option", { value: String(x), selected: Math.abs((s.service_level || 0.95) - x) < 1e-6 || null }, `${Math.round(x * 100)}%`)));
+      // a short bounded range (a window in days, weeks, a percent) is a slider that shows its value; returns the range input
+      const sliders = {};
+      const slide = (k, v, min, max, unit, fallback) => {
+        const box = h("div", { class: "fs-sl" });
+        const r = window.UI.charts.slider(box, { min, max, step: 1, value: ok(v) ? Math.max(min, Math.min(max, Math.round(+v))) : fallback, label: "", fmt: (x) => `${x}${unit}` });
+        sliders[k] = box;
+        return r.input;
+      };
       const f = { target_cover_days: numIn(s.target_cover_days, { min: 1, max: 365 }), safety_days: numIn(s.safety_days, { min: 0, max: 180 }),
-        max_trend_per_month: numIn(Math.round((s.max_trend_per_month || 0) * 100), { min: 0, max: 100 }), default_lead_time_days: numIn(s.default_lead_time_days, { min: 1, max: 365, placeholder: "not set" }),
-        default_moq: numIn(s.default_moq, { min: 0 }), default_case_pack: numIn(s.default_case_pack, { min: 1 }), now_days: numIn(s.now_days, { min: 0, max: 30 }),
-        soon_days: numIn(s.soon_days, { min: 1, max: 90 }), dead_days: numIn(s.dead_days, { min: 7, max: 365 }), plan_weeks: numIn(s.plan_weeks, { min: 4, max: 26 }) };
+        max_trend_per_month: slide("max_trend_per_month", ok(s.max_trend_per_month) ? Math.round(+s.max_trend_per_month * 100) : null, 0, 100, "%", 30), default_lead_time_days: numIn(s.default_lead_time_days, { min: 1, max: 365, placeholder: "not set" }),
+        default_moq: numIn(s.default_moq, { min: 0 }), default_case_pack: numIn(s.default_case_pack, { min: 1 }), now_days: slide("now_days", s.now_days, 0, 30, " days", 3),
+        soon_days: slide("soon_days", s.soon_days, 1, 90, " days", 14), dead_days: numIn(s.dead_days, { min: 7, max: 365 }), plan_weeks: slide("plan_weeks", s.plan_weeks, 4, 26, " weeks", 12) };
       b.append(h("section", { class: "dr-sec" }, h("h3", null, "Planning"), h("div", { class: "fs-fg" },
         field("Service level", sl, "Chance of not running out while an order is on its way. Higher keeps more safety stock."),
         field("Target cover (days)", f.target_cover_days, "Days of sales each order should cover after it lands, for example 45 or 60."),
         field("Default lead time (days)", f.default_lead_time_days, "Days from order (or start of making) to stock on the shelf."),
-        field("Safety days for new items", f.safety_days, "Used when there is too little history to measure how much sales swing."),
-        field("Trend cap (% a month)", f.max_trend_per_month, "The most the trend may add or take each month."),
-        field("Default minimum order", f.default_moq), field("Default case pack or batch", f.default_case_pack),
-        field("Order now window (days)", f.now_days), field("Order soon window (days)", f.soon_days),
-        field("Slow after (days with no sale)", f.dead_days), field("Weeks in the make plan", f.plan_weeks))));
+        field("Safety days for new items", f.safety_days, "Used when there is too little history to measure how much sales swing.")),
+        K.disclose({ summary: "More planning settings", body: h("div", { class: "fs-fg" },
+          sfield("Order now window", sliders.now_days), sfield("Order soon window", sliders.soon_days),
+          sfield("Trend cap (a month)", sliders.max_trend_per_month, "The most the trend may add or take each month."),
+          sfield("Weeks in the make plan", sliders.plan_weeks),
+          field("Default minimum order", f.default_moq), field("Default case pack or batch", f.default_case_pack),
+          field("Slow after (days with no sale)", f.dead_days)) })));
       // rows editors
       const rowsBox = (title, hint, cols, init, make) => {
         const list = h("div", { class: "fs-rows" });

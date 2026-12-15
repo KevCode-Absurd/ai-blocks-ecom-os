@@ -85,7 +85,7 @@
 /* guided setup interview */
 .su-int { display:grid; gap:14px; }
 .su-int-sub { font:500 12px var(--sans); color:var(--muted); }
-.su-int-secs { display:flex; flex-wrap:wrap; gap:6px; }
+.su-int-secs { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
 .su-int-sec { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:var(--r-md); border:1px solid var(--line); background:var(--panel-2); color:var(--text-2); font:500 12px/1 var(--sans); cursor:pointer; }
 .su-int-sec:hover { border-color:var(--line-2); color:var(--text); }
 .su-int-sec.on { background:var(--raise); border-color:var(--text-2); color:var(--text); }

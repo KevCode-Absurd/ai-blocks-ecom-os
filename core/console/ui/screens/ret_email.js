@@ -158,13 +158,15 @@
     if (FRAME.getAttribute("src") !== src) FRAME.setAttribute("src", src);
     FRAME.classList.toggle("is-mobile", S.mode === "mobile");
     const id = encodeURIComponent(em.id);
+    const get = (f) => { const a = h("a", { href: `/api/desk/ret/email/export?id=${id}&format=${f}`, download: "", hidden: true }); document.body.append(a); a.click(); a.remove(); };
     return K.card({ id: "rem-preview", title: "Preview", span: 7, tools: [seg.el],
       help: "The exact HTML that would be pushed. Mobile and Dark show phone width and dark-mode inboxes.",
       body: h("div", { class: "rem-prev" },
         h("div", { class: "rem-frame-wrap" }, FRAME),
+        // one primary action (push to Klaviyo); the two exports share one ⋯ menu. PRD 26.
         h("div", { class: "rem-acts" },
-          h("a", { class: "btn line sm", href: `/api/desk/ret/email/export?id=${id}&format=html`, download: "" }, "Export HTML"),
-          h("a", { class: "btn text sm", href: `/api/desk/ret/email/export?id=${id}&format=json`, download: "" }, "JSON"),
+          K.rowMenu([{ label: "Export HTML", hint: "The email as one HTML file", onClick: () => get("html") },
+            { label: "Export JSON", hint: "The blocks and copy as data", onClick: () => get("json") }], "Export this email"),
           h("span", { class: "rem-grow" }),
           h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy || null,
             onclick: () => R().push(CTX, { platform: "klaviyo", objectType: "email", objectId: em.id, title: "Push to Klaviyo as draft" }) },
@@ -261,10 +263,11 @@
         warn.length ? h("div", null, h("strong", null, "Design points to look at"),
           h("ul", { class: "ret-notes" }, warn.map((x) => h("li", null, R().noDash(x))))) : null,
         h("label", { class: "ret-fl" }, h("span", null, "Describe a change"), box),
-        h("div", null,
+        // one primary action; switching to blocks replaces the design and cannot be undone here, so it sits in ⋯. PRD 26.
+        h("div", { class: "rem-acts" },
           h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy || null, onclick: ask }, S.busy === "rev" ? "Changing..." : "Change it"),
-          " ",
-          h("button", { type: "button", class: "btn line sm", disabled: !!S.busy || null, onclick: flat }, "Switch to block editor"))) });
+          (() => { const mb = K.rowMenu([{ label: "Switch to the block editor", hint: "Replaces this design with blocks", danger: true, onClick: flat }], "More for this design");
+            if (S.busy) mb.disabled = true; return mb; })())) });
   }
   function modulesCard() {
     const em = S.email;
@@ -274,13 +277,16 @@
     const list = h("ol", { class: "rem-mods" }, mods.map((m, i) => h("li", { class: ["rem-mod", i === S.sel && "on"] },
       h("button", { type: "button", class: "rem-mod-b", onclick: () => { S.sel = i; S.draft = JSON.parse(JSON.stringify(m)); draw(); } },
         h("span", { class: "rem-mod-t" }, R().humanize(m.type)), h("small", { class: "ret-muted" }, modSummary(m))),
-      h("span", { class: "rem-mod-a" },
-        h("button", { type: "button", class: "btn text sm", title: "Move up", "aria-label": "Move up", disabled: i === 0 || !!S.busy || null,
-          onclick: () => { S.sel = i - 1; revise({ move: { index: i, direction: "up", to: i - 1 } }); } }, "\u2191"),
-        h("button", { type: "button", class: "btn text sm", title: "Move down", "aria-label": "Move down", disabled: i === mods.length - 1 || !!S.busy || null,
-          onclick: () => { S.sel = i + 1; revise({ move: { index: i, direction: "down", to: i + 1 } }); } }, "\u2193"),
-        h("button", { type: "button", class: "btn text sm", title: "Remove", "aria-label": "Remove", disabled: !!S.busy || null,
-          onclick: () => { S.sel = Math.max(0, i - 1); revise({ remove: { index: i } }, "Block removed."); } }, "\u00d7")))));
+      // move up, move down and remove share one ⋯ menu per block; a click on the block opens it. PRD 26.
+      h("span", { class: "rem-mod-a" }, (() => {
+        const mb = K.rowMenu([
+          { label: "Move up", disabled: i === 0, onClick: () => { S.sel = i - 1; revise({ move: { index: i, direction: "up", to: i - 1 } }); } },
+          { label: "Move down", disabled: i === mods.length - 1, onClick: () => { S.sel = i + 1; revise({ move: { index: i, direction: "down", to: i + 1 } }); } },
+          { label: "Remove", danger: true, onClick: () => { S.sel = Math.max(0, i - 1); revise({ remove: { index: i } }, "Block removed."); } },
+        ], `More for the ${R().humanize(m.type)} block`);
+        if (S.busy) mb.disabled = true;
+        return mb;
+      })()))));
     const addSel = R().select(MODULE_TYPES, S.addType, (v) => { S.addType = v; }, { auto: null });
     const add = h("div", { class: "rem-add" }, addSel,
       h("button", { type: "button", class: "btn line sm", disabled: !!S.busy || null,

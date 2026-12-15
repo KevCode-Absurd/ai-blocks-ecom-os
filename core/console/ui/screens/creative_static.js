@@ -687,25 +687,28 @@
         changedNote,
         receiptLine(item.grounding_receipt)),
       promptDetails,
+      // PRD 26: one visible action per tile (Render until there is an image, then Send to Launch); the rest in ⋯
       h("div", { class: "cst-foot" },
-        h("button", {
-          type: "button",
-          class: item.rendered_image_url ? "btn line sm" : "btn primary sm",
-          disabled: !!busy || !!S.busy,
-          onclick: () => renderItemImage(item),
-        }, busy === "rendering" ? "Rendering..." : (item.rendered_image_url ? "Re-render" : "Render Image")),
-        h("button", {
-          type: "button",
-          class: "btn line sm",
-          onclick: () => copyText(item.prompt_nano_banana || item.prompt_gpt_image || "", "Prompt"),
-        }, "Copy Prompt"),
+        item.rendered_image_url
+          ? h("button", {
+            type: "button",
+            class: "btn line sm",
+            disabled: !!S.busy,
+            onclick: () => sendToLaunch([item.id]),
+          }, "Send to Launch →")
+          : h("button", {
+            type: "button",
+            class: "btn primary sm",
+            disabled: !!busy || !!S.busy,
+            onclick: () => renderItemImage(item),
+          }, busy === "rendering" ? "Rendering..." : "Render Image"),
         h("span", { class: "grow" }),
-        h("button", {
-          type: "button",
-          class: "btn line sm",
-          disabled: !!S.busy,
-          onclick: () => sendToLaunch([item.id]),
-        }, "Send to Launch →")));
+        K.rowMenu([
+          item.rendered_image_url
+            ? { label: busy === "rendering" ? "Rendering..." : "Re-render", disabled: !!busy || !!S.busy, onClick: () => renderItemImage(item) }
+            : { label: "Send to Launch", disabled: !!S.busy, onClick: () => sendToLaunch([item.id]) },
+          { label: "Copy Prompt", onClick: () => copyText(item.prompt_nano_banana || item.prompt_gpt_image || "", "Prompt") },
+        ], "Concept actions")));
   }
 
   function draw() {
@@ -733,23 +736,24 @@
     const searchInp = h("input", { class: "field sm", type: "search", placeholder: "Filter concepts...", value: S.search });
     searchInp.addEventListener("input", () => { S.search = searchInp.value; draw(); });
 
+    // PRD 26: one select-all checkbox replaces "Select Visible" and "Clear" (unticking clears the selection)
+    const visSel = filtered.filter((it) => S.selected.has(it.id)).length;
+    const allBox = h("input", { type: "checkbox", disabled: !filtered.length || null, "aria-label": "Select all shown" });
+    allBox.checked = !!filtered.length && visSel === filtered.length;
+    allBox.indeterminate = (visSel > 0 && visSel < filtered.length) || (!visSel && S.selected.size > 0);
+    allBox.addEventListener("change", () => {
+      if (allBox.checked) filtered.forEach((it) => S.selected.add(it.id));
+      else S.selected.clear();
+      draw();
+    });
+    const selAll = h("label", { class: "cst-selall" }, allBox, h("span", null, S.selected.size ? `${S.selected.size} selected` : "Select all"));
+
     const filterBar = h("div", { class: "cst-filter" },
       h("div", { class: "cst-filter-l" },
         batchSel,
         searchInp,
         h("span", { class: "muted num", style: { fontSize: "12px" } }, `${filtered.length} shown`)),
-      h("div", { class: "cst-filter-r" },
-        h("button", {
-          type: "button",
-          class: "btn text sm",
-          disabled: !filtered.length,
-          onclick: () => { filtered.forEach((it) => S.selected.add(it.id)); draw(); },
-        }, "Select Visible"),
-        S.selected.size ? h("button", {
-          type: "button",
-          class: "btn text sm",
-          onclick: () => { S.selected.clear(); draw(); },
-        }, "Clear") : null));
+      h("div", { class: "cst-filter-r" }, selAll));
 
     const gallery = filtered.length
       ? h("div", { class: "cst-grid" }, filtered.map(renderCard))
@@ -761,16 +765,12 @@
       });
 
     const studioTab = S.studioTab || "generate";
-    const tabBar = h("div", { class: "mo-tabs", role: "tablist", "aria-label": "Static Ads views" },
-      [
-        ["generate", "Generate & Headlines"],
-        ["audit", "Creative Gap Audit"],
-        ["gallery", `Gallery (${items.length})`],
-      ].map(([id, lbl]) => h("button", {
-        type: "button",
-        class: `mo-tab${studioTab === id ? " on" : ""}`,
-        onclick: () => { S.studioTab = id; draw(); },
-      }, lbl)));
+    // PRD 26: the views are the last level of the path in the title, not a hand-built tab row
+    const tabBar = K.views([
+      { value: "generate", label: "Generate & Headlines" },
+      { value: "audit", label: "Creative Gap Audit" },
+      { value: "gallery", label: `Gallery (${items.length})` },
+    ], studioTab, (v) => { S.studioTab = v; draw(); }, { label: "Static Ads views" }).el;
 
     const bodyNodes = studioTab === "audit"
       ? [window.MetaGuard ? window.MetaGuard.conceptStrip(CTX) : null, auditCard(d)].filter(Boolean)

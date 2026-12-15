@@ -215,15 +215,15 @@
   function draw() {
     const d = S.data;
     if (!d || !ROOT) return;
-    const tabs = K.seg([
+    const tabs = K.views([
       { value: "checks", label: "Launch checks" },
       { value: "setup", label: `Set-up steps (${d.manual_done}/${(d.manual || []).length})` },
       { value: "watch", label: "Search Console" },
       { value: "pages", label: `Pages to build (${(d.pages || []).length})` },
       { value: "community", label: "Community" },
-    ], S.tab, (v) => { S.tab = v; draw(); });
+    ], S.tab, (v) => { S.tab = v; draw(); }, { label: "SEO launch views" });
     const body = S.tab === "setup" ? setupTab(d) : S.tab === "watch" ? watchTab(d) : S.tab === "pages" ? pagesTab(d) : S.tab === "community" ? communityTab(d) : checksTab(d);
-    ROOT.replaceChildren(h("div", { class: "sl-wrap" }, header(d), h("div", null, tabs.el), body));
+    ROOT.replaceChildren(h("div", { class: "sl-wrap" }, header(d), tabs.el, body));
   }
 
   async function render(el, ctx) {

@@ -166,7 +166,7 @@
     return K.takeaway({
       verdict: score == null ? "neutral" : (score >= 80 ? "good" : (score >= 50 ? "attention" : "bad")),
       status: b ? `${b.strategy || "mobile"} · ${srcLabel}` : "Ready to benchmark",
-      say: b && b.psi_error ? b.psi_error : "Measure Core Web Vitals, third-party app bloat, and safely optimize local theme code.",
+      say: b && b.psi_error ? b.psi_error : (b ? "" : "No speed check yet."),
       numbers: [
         { id: "lps-score", label: "Perf Score", value: score != null ? `${score}/100` : "-", sub: b ? srcLabel : "PageSpeed / Local" },
         { id: "lps-lcp", label: "LCP", value: b && b.lcp_ms != null ? `${(b.lcp_ms / 1000).toFixed(2)}s` : "-", sub: "Target < 2.5s" },
@@ -185,8 +185,8 @@
       { value: "desktop", label: "Desktop" },
     ], S.strategy, (v) => { S.strategy = v; }, { small: true });
 
-    const gtChk = h("input", { type: "checkbox", checked: !!S.includeGtmetrix });
-    gtChk.addEventListener("change", () => { S.includeGtmetrix = !!gtChk.checked; });
+    const gtSw = h("span", { class: "lps-chk" });
+    UI.charts.toggle(gtSw, { on: !!S.includeGtmetrix, label: "Include GTmetrix", onChange: (on) => { S.includeGtmetrix = !!on; } });
 
     const b = d.latest_benchmark;
     const vitals = b ? h("div", { class: "lps-cwv-grid", style: { marginTop: "12px" } },
@@ -217,15 +217,19 @@
     impTa.value = S.importRaw;
     impTa.addEventListener("input", () => { S.importRaw = impTa.value; });
 
-    const impDet = h("details", { style: { marginTop: "12px" } },
-      h("summary", { style: { cursor: "pointer", fontSize: "12.5px", fontWeight: "600", color: "var(--muted)" } }, "Or Import Offline Lighthouse / GTmetrix JSON"),
-      h("div", { style: { display: "grid", gap: "8px", marginTop: "8px" } },
+    // a rarely used path: closed until asked for, one primary (Import); the file picker is a quiet text button
+    const impDet = K.disclose({
+      summary: "Import a Lighthouse or GTmetrix file",
+      open: !!S.importRaw,
+      body: h("div", { style: { display: "grid", gap: "8px" } },
         h("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" } },
           srcSel, impFile,
-          h("button", { type: "button", class: "btn line sm", onclick: () => impFile.click() }, "Upload JSON"),
+          h("button", { type: "button", class: "btn text sm", onclick: () => impFile.click() }, "Choose file"),
+          h("span", { class: "grow" }),
           h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runImportJson },
             S.busy === "imp" ? "Importing..." : "Import JSON")),
-        impTa));
+        impTa),
+    });
 
     return K.card({
       id: "lps-bench",
@@ -239,8 +243,7 @@
             h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runBenchmark },
               S.busy === "bench" ? "Running..." : "Run Speed Benchmark"))),
         h("div", { class: "lps-opt-row" },
-          h("label", { class: "lps-chk" },
-            gtChk, h("span", null, "Include GTmetrix"),
+          h("span", { class: "lps-chk" }, gtSw,
             (d.providers || {}).gtmetrix_key ? null : K.help("GTmetrix is not set up yet. It has no setup steps here yet.")),
           (d.providers || {}).pagespeed_key ? null : K.setup.button("pagespeed", { label: "Set up PageSpeed", kind: "line", onDone: async () => { await reloadState(); draw(); } })),
         b && b.psi_error ? h("p", { class: ["lps-note", b.psi_status === "local_fallback" ? "muted" : "warn"] },
@@ -276,7 +279,7 @@
       h("td", { class: "n num" }, "Defer offscreen")));
 
     const emptyMsg = b
-      ? `Scanned ${bl.script_count || 0} scripts and ${bl.image_count || 0} images — no leftover app scripts or non-WebP images detected${bl.missing_dimensions_count ? ` (${bl.missing_dimensions_count} images missing explicit width/height).` : "."}`
+      ? `Scanned ${bl.script_count || 0} scripts and ${bl.image_count || 0} images: no leftover app scripts or non-WebP images detected${bl.missing_dimensions_count ? ` (${bl.missing_dimensions_count} images missing explicit width/height).` : "."}`
       : "Run a speed check above first.";
 
     return K.card({
@@ -337,6 +340,17 @@
       activeRun ? h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: () => runRollback(activeRun.run_id) },
         S.busy === "rollback" ? "Rolling back..." : "1-Click Rollback") : null) : null;
 
+    // one primary: the next step in scan, preview, apply. The other two stay in the ⋯ menu.
+    const applyBlocked = !patches.length || (prev && prev.regression && !prev.regression.passed);
+    const steps = {
+      scan: { label: S.busy === "scan" ? "Scanning..." : (scan ? "Scan again" : "Scan local theme"), disabled: !!S.busy, onClick: runScanCodebase },
+      preview: { label: S.busy === "preview" ? "Testing..." : "Preview diff", disabled: !!S.busy || !patches.length, onClick: () => runOptimize(false) },
+      apply: { label: S.busy === "apply" ? "Applying..." : "Apply patches", disabled: !!S.busy || applyBlocked, onClick: () => runOptimize(true) },
+    };
+    const next = !patches.length ? "scan" : (prev && prev.regression && prev.regression.passed ? "apply" : "preview");
+    const primaryBtn = h("button", { type: "button", class: "btn primary sm", disabled: steps[next].disabled || null, onclick: steps[next].onClick }, steps[next].label);
+    const others = Object.keys(steps).filter((k) => k !== next).map((k) => ({ label: steps[k].label, disabled: steps[k].disabled, onClick: steps[k].onClick }));
+
     return K.card({
       id: "lps-codebase",
       title: "Local theme optimizer",
@@ -345,17 +359,7 @@
       body: h("div", { class: "lps-card-body" },
         h("div", { class: "lps-bar" },
           h("label", { class: "lps-fl" }, h("span", null, "Local theme folder"), dirIn),
-          h("div", { class: "lps-bar-acts" },
-            h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: runScanCodebase },
-              S.busy === "scan" ? "Scanning..." : "Scan Local Theme"),
-            h("button", { type: "button", class: "btn line sm", disabled: !!S.busy || !patches.length, onclick: () => runOptimize(false) },
-              S.busy === "preview" ? "Testing..." : "Preview Diff"),
-            h("button", {
-              type: "button",
-              class: "btn primary sm",
-              disabled: !!S.busy || !patches.length || (prev && prev.regression && !prev.regression.passed),
-              onclick: () => runOptimize(true),
-            }, S.busy === "apply" ? "Applying..." : "Apply Patches"))),
+          h("div", { class: "lps-bar-acts" }, primaryBtn, K.rowMenu(others, "More theme actions"))),
         patchTbl,
         regBlock,
         runsBlock),

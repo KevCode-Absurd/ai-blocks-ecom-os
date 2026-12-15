@@ -28,6 +28,13 @@
 
   const SHORT_STAGE = { problem: "Prob", explore: "Expl", compare: "Comp", choose: "Pick", buy: "Buy" };
   const noDash = (s) => String(s || "").replace(/—/g, " - ");
+  // PRD 26: on/off is a switch, not a pair of words on a button
+  const onOff = (on, label, onChange) => {
+    const box = h("span", { class: "ab-sw", title: label });
+    const t = UI.charts.toggle(box, { on, onChange });
+    t.input.setAttribute("aria-label", label);
+    return box;
+  };
   // Answers arrive as markdown: keep the words, drop link targets, bold marks and heading hashes.
   const plain = (s) => String(s || "")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
@@ -234,9 +241,11 @@
         q.custom ? h("span", { class: "ab-tag" }, "yours") : null,
         h("span", { class: "grow" }),
         stageSel,
-        h("button", { type: "button", class: "ab-ic", title: q.enabled === false ? "Turn on" : "Turn off", onclick: () => act("/api/desk/seo/aeo/query", { action: "toggle", id: q.id }) }, q.enabled === false ? "Off" : "On"),
-        h("button", { type: "button", class: "ab-ic", title: "Edit", onclick: () => { S.editId = q.id; S.editText = q.query; draw(); } }, "Edit"),
-        h("button", { type: "button", class: "ab-ic del", title: "Delete", onclick: () => act("/api/desk/seo/aeo/query", { action: "delete", id: q.id }, "Deleted.") }, "×")));
+        onOff(q.enabled !== false, "Ask this question in runs", () => act("/api/desk/seo/aeo/query", { action: "toggle", id: q.id })),
+        K.rowMenu([
+          { label: "Edit", onClick: () => { S.editId = q.id; S.editText = q.query; draw(); } },
+          { label: "Delete", danger: true, onClick: () => act("/api/desk/seo/aeo/query", { action: "delete", id: q.id }, "Deleted.") },
+        ], "Question actions")));
   }
 
   function questionsTab(d) {
@@ -482,7 +491,7 @@
       h("label", { class: "ab-fl" }, "Subject", h("input", { class: "field sm", value: st.subject || "", oninput: (e) => { st.subject = e.target.value; } })),
       h("label", { class: "ab-fl" }, "Message", h("textarea", { class: "field", rows: 9, oninput: (e) => { st.body = e.target.value; } }, st.body || "")),
       h("div", { class: "ab-row" },
-        h("button", { type: "button", class: "btn sm", onclick: () => actIns("/api/desk/seo/aeo/pitch/update", { site: p.site, subject: st.subject, body: st.body, contact: st.contact, email: st.email }, "Saved.") }, "Save"),
+        h("button", { type: "button", class: "btn sm primary", onclick: () => actIns("/api/desk/seo/aeo/pitch/update", { site: p.site, subject: st.subject, body: st.body, contact: st.contact, email: st.email }, "Saved.") }, "Save"),
         h("button", { type: "button", class: "btn sm", onclick: () => copyText(`${st.subject}\n\n${st.body}`) }, "Copy to send"),
         h("span", { class: "ab-sub" }, "Nothing is sent from here.")));
   }
@@ -655,7 +664,7 @@
   function draw() {
     const d = S.data;
     if (!d || !ROOT) return;
-    const tabs = K.seg([
+    const tabs = K.views([
       { value: "questions", label: `Questions (${d.neutral_count || 0})` },
       { value: "answers", label: "Answers side by side" },
       { value: "sites", label: `Sites to reach (${(d.sources || {}).site_count || 0})` },
@@ -666,7 +675,7 @@
       { value: "quotable", label: "Make pages quotable" },
       { value: "agents", label: "Shopping agents" },
       { value: "changes", label: "Changes" },
-    ], S.tab, (v) => { S.tab = v; draw(); });
+    ], S.tab, (v) => { S.tab = v; draw(); }, { label: "AEO board views" });
     let body;
     if (S.tab === "answers") body = answersTab(d);
     else if (S.tab === "sites") body = sitesTab(d);
@@ -678,7 +687,7 @@
     else if (S.tab === "quotable") body = quotableTab(d);
     else if (S.tab === "changes") body = changesTab();
     else body = questionsTab(d);
-    ROOT.replaceChildren(h("div", { class: "ab-wrap" }, header(d), movesStrip(), runBar(d), h("div", { class: "ab-bar" }, tabs.el), body));
+    ROOT.replaceChildren(h("div", { class: "ab-wrap" }, header(d), movesStrip(), runBar(d), tabs.el, body));
   }
 
   async function render(el, ctx) {

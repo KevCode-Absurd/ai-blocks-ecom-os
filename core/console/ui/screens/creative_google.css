@@ -79,3 +79,8 @@ table.cgc-tbl td { white-space:normal; vertical-align:middle; }
 @media (max-width:980px) {
   .cgc-serp-grid, .cgc-vel-grid, .cgc-pair-grid { grid-template-columns:minmax(0, 1fr); }
 }
+
+/* PRD 26: click a line to copy it; the banner closes with × */
+button.cgc-copy { display:inline; border:0; background:none; padding:0; margin:0; font:inherit; color:inherit; text-align:left; cursor:copy; }
+button.cgc-copy:hover { color:var(--violet); }
+.cgc-x { min-width:28px; padding:0 6px; }

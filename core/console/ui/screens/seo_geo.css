@@ -60,3 +60,11 @@
 @media (max-width:960px) {
   .sg-lost-row, .sg-levels { grid-template-columns:minmax(0, 1fr); }
 }
+
+/* PRD 26: compact sliders, switches and the click-to-copy question */
+.sg-knob .sg-knob-row { display:inline-flex; align-items:center; gap:8px; }
+.sg-knob input[type=range] { width:110px; accent-color:var(--text); }
+.sg-knob b { font:600 12px var(--sans); color:var(--text); min-width:26px; }
+.sg-sw .sw { gap:0; }
+button.sg-q-copy { border:0; background:none; padding:0; text-align:left; cursor:copy; }
+button.sg-q-copy:hover { color:var(--violet); }

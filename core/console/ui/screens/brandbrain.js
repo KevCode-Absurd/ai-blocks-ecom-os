@@ -221,18 +221,23 @@
     const legacyCount = (d.files || []).filter((f) => f.kind === "legacy").length;
     const missingCount = (rev.missing_files || []).length;
 
+    // PRD 26: one primary action (Scrape Website); the other jobs sit in one "More" menu
+    const busyWord = { review: "Reviewing...", sync_meta: "Syncing...", bootstrap: "Migrating..." }[S.busy];
+    const moreMenu = K.menuBtn({
+      label: busyWord || "More",
+      items: [
+        { label: "Run Grounding Review", hint: "Score the files for grounding", disabled: !!S.busy, onClick: runReview },
+        { label: "Sync Meta Winners", hint: "Pull winning ads into the brain", disabled: !!S.busy, onClick: runSyncMeta },
+        missingCount > 0 && legacyCount > 0
+          ? { label: "Bootstrap Legacy", hint: "Migrate the legacy files into the 9 canonical files", disabled: !!S.busy, onClick: runBootstrap }
+          : null,
+      ],
+    });
     const tools = [
-      h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: runReview },
-        S.busy === "review" ? "Reviewing..." : "Run Grounding Review"),
-      h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: runSyncMeta },
-        S.busy === "sync_meta" ? "Syncing..." : "Sync Meta Winners"),
+      moreMenu,
       h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: openScrapeModal },
         S.busy === "scrape" ? "Scraping..." : "Scrape Website"),
     ];
-    if (missingCount > 0 && legacyCount > 0) {
-      tools.unshift(h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: runBootstrap },
-        S.busy === "bootstrap" ? "Migrating..." : "Bootstrap Legacy"));
-    }
 
     return K.takeaway({
       verdict,
@@ -815,6 +820,12 @@
       S.busy = ""; draw();
     };
 
+    // Preview on or off is a switch, not a button that changes its own label (PRD 26)
+    const previewSwitch = () => {
+      const box = h("span", { class: "bb-prev-sw" });
+      UI.charts.toggle(box, { on: !!S.previewMode, label: "Preview", onChange: (on) => { S.previewMode = on; draw(); } });
+      return box;
+    };
     const editorCard = h("section", { class: "card" },
       h("div", { class: "bb-ed-head" },
         h("div", null,
@@ -828,8 +839,7 @@
           liveEmCount > 0 && !isLegacy ? h("button", { type: "button", class: "btn line sm", onclick: () => {
             S.editorText = noEmDash(S.editorText); S.dirty = true; draw();
           } }, "Strip Em Dashes") : null,
-          h("button", { type: "button", class: "btn line sm", onclick: () => { S.previewMode = !S.previewMode; draw(); } },
-            S.previewMode ? "Edit Markdown" : "Preview"),
+          previewSwitch(),
           !isLegacy ? h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: saveFile },
             S.busy === "save" ? "Saving..." : "Save File") : null)),
       liveEmCount > 0 ? h("div", { class: "bb-em-warn" },
@@ -1097,18 +1107,19 @@
   function draw() {
     if (!ROOT || !S.data) return;
     const d = S.data;
-    const tabsSeg = K.seg([
+    // PRD 26: the screen's views are the last level of the path title and links in the sidebar, not a tab row
+    const tabsSeg = K.views([
       { value: "overview", label: "Overview" },
       { value: "grounding", label: "Grounding & Copy QA" },
       { value: "files", label: "9 Canonical Files" },
       { value: "avatars", label: "Avatars & Grounding" },
-      { value: "assets", label: `Product Assets (${d.assets?.image_count || 0})` },
+      { value: "assets", label: "Product Assets" },
       { value: "log", label: "Living Log" },
     ], S.tab, async (v) => {
       S.tab = v;
       if (v === "files" && !S.fileData) await loadFile(S.selectedFile, { force: true });
       draw();
-    });
+    }, { label: "Brand Brain views" });
 
     let body = null;
     if (S.tab === "overview") body = overviewTab(d);
@@ -1120,7 +1131,7 @@
 
     ROOT.replaceChildren(h("div", { class: "bb-wrap" },
       headerBar(d),
-      h("div", { class: "bb-bar" }, tabsSeg.el),
+      tabsSeg.el,
       body));
   }
 

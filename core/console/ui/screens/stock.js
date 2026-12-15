@@ -419,12 +419,9 @@
       { label: "Back in stock", value: fmt.num(back.length), help: "Products the agent hid that are in stock again." },
     ]));
     const tools = h("div", { class: "sk-cat-tools" });
-    if (hide.length) {
-      const b = h("button", { type: "button", class: "btn line sm", "data-role": "owner" }, `Hide ${hide.length}`);
-      b.addEventListener("click", () => confirmApply(ctx, d, "hide", hide, redraw));
-      tools.append(b);
-    }
-    if (back.length) {
+    // "Hide N" is the headline's action above whenever there is something to hide, and "Show again N" is the headline's
+    // action when nothing is sold out, so each shows here only when the headline does not already carry it. PRD 26.
+    if (back.length && (hide.length || ads.length)) {
       const b = h("button", { type: "button", class: "btn line sm", "data-role": "owner" }, `Show again ${back.length}`);
       b.addEventListener("click", () => confirmApply(ctx, d, "show", back, redraw));
       tools.append(b);
@@ -440,16 +437,18 @@
       tools.append(ck);
     }
     if (d.has_catalogue && d.auto) {
-      const cb = h("input", { type: "checkbox", checked: !!d.auto.on, "aria-label": d.auto.label });
-      cb.addEventListener("change", async () => {
+      // the nightly hide and show is on or off, so it is a switch. PRD 26.
+      const lab = h("span", { class: "sk-auto" });
+      const sw = window.UI.charts.toggle(lab, { on: !!d.auto.on, label: d.auto.label, onChange: async (on) => {
         cb.disabled = true;
         try {
-          await ctx.api("/api/desk/catalog-stock/auto", { method: "POST", body: { on: cb.checked } });
-          window.UI.toast(cb.checked ? "On: every night it hides sold-out products and shows them again when back." : "Off: nothing changes without your click.", "ok");
-        } catch (e) { cb.checked = !cb.checked; window.UI.toast(e.message, "err"); }
+          await ctx.api("/api/desk/catalog-stock/auto", { method: "POST", body: { on } });
+          window.UI.toast(on ? "On: every night it hides sold-out products and shows them again when back." : "Off: nothing changes without your click.", "ok");
+        } catch (e) { sw.set(!on); window.UI.toast(e.message, "err"); }
         cb.disabled = false;
-      });
-      const lab = h("label", { class: "sk-auto", "data-role": "owner" }, cb, " ", d.auto.label);
+      } });
+      const cb = sw.input;
+      cb.setAttribute("data-role", "owner");
       K.tip(lab, { body: "Off by default. When on, each night it hides sold-out products and shows them again when back.", more: "catalog-auto" });
       tools.append(lab);
     }

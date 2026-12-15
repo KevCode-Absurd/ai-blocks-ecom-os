@@ -64,8 +64,8 @@
     const dfs = d.dataforseo || {};
     const capLabel = `$${Number(dfs.used_usd || 0).toFixed(2)} / $${Number(dfs.monthly_cap_usd || 10).toFixed(0)}`;
     const say = dfs.configured
-      ? `DataForSEO BYOK connected (${capLabel} used this month). Research buyer keywords, spy on competitor collections, and cut wasted paid clicks.`
-      : "Zero-cost mode ready: mine keywords from your store, Search Console, and Google Ads at $0, or add a DataForSEO key for live search volumes and competitor spy.";
+      ? `DataForSEO connected: ${capLabel} used this month.`
+      : "Zero-cost mode: keywords from your store, Search Console and Google Ads.";
     return K.takeaway({
       verdict: sum.cannibalization_count > 0 ? "attention" : (sum.saved_keywords > 0 ? "good" : "neutral"),
       status: dfs.configured ? "DataForSEO Ready" : "Zero-Cost Mode",
@@ -92,17 +92,8 @@
       ["tracker", `Rank Tracker (${sum.tracked_count || 0})`],
       ["overlap", `Paid vs. Organic (${sum.cannibalization_count || 0})`],
     ];
-    return h("div", { class: "sr-tabs", role: "tablist", "aria-label": "SEO Research views" },
-      ...items.map(([id, label]) =>
-        h("button", {
-          type: "button",
-          role: "tab",
-          class: ["sr-tab", S.tab === id && "on"],
-          "aria-selected": S.tab === id ? "true" : "false",
-          onclick: () => { S.tab = id; draw(); },
-        }, label)
-      )
-    );
+    // PRD 26: the views are the last level of the path in the title, not a hand-built tab row
+    return K.views(items.map(([value, label]) => ({ value, label })), S.tab, (v) => { S.tab = v; draw(); }, { label: "SEO Research views" }).el;
   }
 
   function keywordsPanel(d) {
@@ -163,7 +154,7 @@
         )
       : h("div", { class: "sr-empty" },
           h("b", null, "No commercial keywords saved yet"),
-          h("p", { class: "sr-sub" }, "Click 'Mine Store & Ads Seeds ($0)' above to pull real terms from your store and Search Console, or enter seed category terms."));
+          h("p", { class: "sr-sub" }, "Mine your store and ads above, or enter seed terms."));
 
     return K.card({
       id: "sr-kw-card",
@@ -244,7 +235,7 @@
         )
       : h("div", { class: "sr-empty" },
           h("b", null, dfs.configured ? "Enter any D2C competitor domain above" : "Connect DataForSEO BYOK to run live Competitor Spy"),
-          h("p", { class: "sr-sub" }, "Reveals which /collections/ and /products/ pages bring your competitors free organic buyers so you can build matching high-converting pages."));
+          h("p", { class: "sr-sub" }, "Their collection and product pages that win free buyers."));
 
     return K.card({
       id: "sr-comp-card",
@@ -322,7 +313,7 @@
         )
       : h("div", { class: "sr-empty" },
           h("b", null, "Track your Top 25-50 money keywords"),
-          h("p", { class: "sr-sub" }, "Focus only on collection and hero SKU terms that directly lower blended CAC."));
+          h("p", { class: "sr-sub" }, "Collection and hero product terms only."));
 
     return K.card({
       id: "sr-track-card",
@@ -365,7 +356,7 @@
             )))
           )
         )
-      : h("p", { class: "sr-sub" }, "No paid-on-top-3 organic cannibalization found yet. Click Run Paid vs. Organic Check ($0) once Google Ads search terms and Search Console are synced.");
+      : h("p", { class: "sr-sub" }, "No overlap found yet. Run the check once Google Ads and Search Console are synced.");
 
     const missTbl = miss.length
       ? h("div", { class: "sr-table-wrap" },
@@ -392,7 +383,7 @@
       span: 12,
       body: h("div", { class: "sr-stack" },
         h("div", { class: "sr-bar" },
-          h("span", { class: "sr-sub sr-grow" }, `Cross-checks Google Ads search spend (${ov.paid_terms_checked || 0} terms) against Search Console & tracked organic ranks (${ov.organic_terms_checked || 0} terms) at $0 cost.`),
+          h("span", { class: "sr-sub sr-grow" }, `${ov.paid_terms_checked || 0} paid terms vs ${ov.organic_terms_checked || 0} organic terms`),
           runBtn
         ),
         h("h4", { class: "sr-h4" }, "1. Paying for Clicks You Already Win Organically"),

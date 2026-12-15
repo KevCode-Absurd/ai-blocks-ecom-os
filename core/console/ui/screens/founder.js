@@ -377,25 +377,24 @@
               editHost.hidden = false;
               ta.focus();
             };
-            const reopenBtn = h("button", {
-              type: "button",
-              class: "btn text sm",
-              onclick: async () => {
+            // Edit and Reopen share one ⋯ menu per resolved check. PRD 26.
+            const rowMenu = K.rowMenu([
+              { label: "Edit the context", onClick: openEdit },
+              { label: "Reopen", hint: "Show it as a warning again", onClick: async () => {
                 try {
                   await ctx.api("/api/desk/founder/warnings/reopen", { method: "POST", body: { key: r.key } });
                   toast("Reopened check.", "ok");
                   await reload();
                 } catch (e) { toast(e.message, "err"); }
-              },
-            }, "Reopen");
-            const editBtn = h("button", { type: "button", class: "btn text sm", onclick: openEdit }, "Edit");
+              } },
+            ], "More for this check");
             const when = r.resolved_at ? `${fmt.date(r.resolved_at)} ${String(r.resolved_at).slice(11, 16)}` : "";
             rlist.append(h("li", { class: "fd-wrow is-res" },
               h("span", { class: "fd-wi is-ok", "aria-hidden": "true" }, "✓"),
               h("div", { class: "fd-wcol" },
                 h("div", { class: "fd-wmain" },
                   h("span", { class: "fd-wtxt" }, r.text),
-                  h("span", { class: "fd-wrbtns" }, editBtn, reopenBtn)),
+                  h("span", { class: "fd-wrbtns" }, rowMenu)),
                 h("div", { class: "fd-wnote" },
                   h("b", null, "Context: "), r.note || "",
                   h("small", { class: "fd-wmeta" }, [when, r.saved_to_memory ? "Saved to AI memory" : null, r.match_topic ? "Topic rule" : null].filter(Boolean).join(" · "))),
@@ -766,7 +765,8 @@
     const search = h("input", { class: "field fd-q", type: "search", placeholder: "Order, product or state", value: O.q, "aria-label": "Search orders" });
     let qT = 0;
     search.addEventListener("input", () => { clearTimeout(qT); qT = setTimeout(() => { O.q = search.value.trim().toLowerCase(); O.limit = 200; draw(); }, 150); });
-    const exc = h("label", { class: "fd-chk" }, h("input", { type: "checkbox", checked: O.excluded || null, onchange: (e) => { O.excluded = e.target.checked; draw(); } }), "Show test orders");
+    const exc = h("span", { class: "fd-chk" });
+    window.UI.charts.toggle(exc, { on: !!O.excluded, label: "Show test orders", onChange: (on) => { O.excluded = on; draw(); } });
     const draw = () => {
       let R = all.filter((o) => (O.excluded || !o.excluded) && (O.mode === "all" || o.mode === O.mode)
         && (O.outcome === "all" || o.outcome === O.outcome || (O.outcome === "rto" && o.outcome === "returned"))
@@ -1077,20 +1077,11 @@
       return empty(box, "No founder report", (d && d.why) || "Founder mode is off for this brand.", "box");
     }
     const body = h("div", { class: "fd-body" });
-    const tabs = h("div", { class: "seg fd-tabs", role: "tablist", "aria-label": "Founder views" });
     const go = (id) => { st.tab = id; history.replaceState(null, "", id === "overview" ? "#founder" : `#founder/${id}`); drawTabs(); drawBody(); };
-    const tabBadge = (id) => {
-      if (id === "overview" && (d.warnings || []).length) return { text: String(d.warnings.length), cls: "warn" };
-      if (id === "orders" && ok((d.headline || {}).orders_open) && +d.headline.orders_open > 0) return { text: String(d.headline.orders_open), cls: "hold" };
-      if (id === "balance" && d.balance_sheet && Math.abs(+d.balance_sheet.check || 0) < 1) return { text: "✓", cls: "ok" };
-      return null;
-    };
+    // the ten views are the last level of the path in the title (a searchable list) and links in the sidebar, not a
+    // tab row on the page. PRD 26.
     function drawTabs() {
-      tabs.replaceChildren(...TABS.map(([id, label]) => {
-        const bg = tabBadge(id);
-        return h("button", { type: "button", role: "tab", "aria-selected": String(st.tab === id), "aria-pressed": String(st.tab === id),
-          onclick: () => { if (st.tab !== id) go(id); } }, tabLabel(id, label), bg ? h("span", { class: ["fd-tb", bg.cls] }, bg.text) : null);
-      }));
+      K.views(TABS.map(([id, label]) => ({ value: id, label: tabLabel(id, label) })), st.tab, (id) => go(id), { label: "Founder views" });
     }
     const reload = async () => { st.data = d = await load(ctx, { fresh: true }); drawTabs(); drawBody(); };
     function drawBody() {
@@ -1108,14 +1099,9 @@
       else if (t === "cogs") cogsTab(body, d, ctx);
       else if (t === "settings") settingsTab(body, ctx, reload);
     }
-    const r = d.range || {};
-    const metaText = r.start && r.end
-      ? (r.start === r.end ? fmt.date(r.start, { year: true }) : `${fmt.date(r.start, { year: true })} – ${fmt.date(r.end, { year: true })}`)
-      : d.as_of ? `as of ${fmt.date(d.as_of, { year: true })}` : null;
-    const qbar = K.quickRangeBar(ctx, { metaText });
-    const bar = h("div", { class: "fd-bar" }, tabs);
+    // the dates come from the global date picker at the top (this screen reads ctx.range), so no second range bar here.
     drawTabs();
-    el.append(qbar, bar, body);
+    el.append(body);
     drawBody();
   }
 

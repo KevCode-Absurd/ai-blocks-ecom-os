@@ -228,7 +228,7 @@
         const consent = h("div", { class: D.consent ? "crm-note" : "crm-warn", role: "note" },
           h("b", null, D.consent ? "Recording consent confirmed." : "Confirm recording consent first."), " ",
           K().help("Tell everyone on a call it is recorded and why, every time. Many places require it by law."), " ",
-          owner ? h("button", { class: "btn line sm", type: "button", onclick: () => consentModal(!D.consent) }, D.consent ? "Turn recording off" : "I confirm") : h("span", { class: "muted" }, "Only the owner can confirm this."));
+          owner ? consentSwitch() : h("span", { class: "muted" }, "Only the owner can confirm this."));
         const pull = (src, label) => {
           const ok = D.sources[src];
           const b = h("button", { class: "btn line sm", type: "button", disabled: !ok || !D.consent || null,
@@ -264,12 +264,22 @@
             row("Wispr Flow", null, "A dictation tool. It does not record calls, so it cannot be a source.")));
       },
     });
-    function consentModal(on) {
+    // a switch, still behind the confirm dialog: it flips back until the owner confirms
+    function consentSwitch() {
+      const box = h("span", { class: "crm-consent-sw" });
+      let cur = !!D.consent;
+      const sw = UI.charts.toggle(box, { on: cur, label: "Recording consent", onChange: (on) => {
+        sw.set(cur);
+        consentModal(on, () => { cur = on; sw.set(on); });
+      } });
+      return box;
+    }
+    function consentModal(on, done) {
       UI.modal({ title: on ? "Confirm recording consent" : "Turn recording off",
         body: (b) => b.append(h("p", null, on ? ["Your team tells every caller they are recorded. ", K().help("Before recording starts, and you delete a recording when asked. Pulls and webhooks turn on.")] :
           ["Pulls and webhooks stop. ", K().help("Calls already here stay until you delete them.")])),
         actions: [{ label: "Cancel", kind: "text" }, { label: on ? "I confirm" : "Turn off", kind: "primary", onClick: async () => {
-          await C.post("calls/consent", { on }); UI.toast(on ? "Recording consent confirmed." : "Recording is off."); reload();
+          await C.post("calls/consent", { on }); UI.toast(on ? "Recording consent confirmed." : "Recording is off."); if (done) done(); reload();
         } }] });
     }
   }

@@ -135,18 +135,15 @@
     return h("div", { class: ["am-verdict", "k-" + tone] },
       h("i", { class: "k-hd-dot", "aria-hidden": "true" }),
       h("p", { class: "am-v-text num" }, text),
-      d.includes_today && window.UI.syncLiveMeta
-        ? h("button", { type: "button", class: "btn text sm am-v-btn", onclick: () => { forget(); window.UI.syncLiveMeta({ quiet: false, force: true }); } },
-            d.today_live_campaigns ? "↻ Sync live Meta" : "↻ Pull live today")
-        : null,
       hiddenZero > 0 ? h("button", { type: "button", class: "btn text sm am-v-btn", onclick: () => { S.show = "delivery"; render(S.el, S.ctx); } },
         `+${hiddenZero} at ₹0`) : null);
   }
 
   function head(d) {
-    const tabs = h("div", { class: "am-tabs", role: "group", "aria-label": "Ad hierarchy" }, LEVELS.map(([lv, label]) =>
-      h("button", { type: "button", class: "am-tab", dataset: { level: lv }, "aria-pressed": String(S.level === lv),
-        onclick: () => { if (S.level === lv) return; S.level = lv; S.open.clear(); S.sel.clear(); render(S.el, S.ctx); } }, glyph(lv), label)));
+    // Campaigns, Ad sets, Ads are the last level of the page path, not a tab row (PRD 26)
+    const tabs = K.views(LEVELS.map(([value, label]) => ({ value, label })), S.level, (lv) => {
+      if (S.level === lv) return; S.level = lv; S.open.clear(); S.sel.clear(); render(S.el, S.ctx);
+    }, { label: "Ad hierarchy" }).el;
     const q = h("input", { class: "field sm am-q", type: "search", placeholder: "Search " + LEVELS.find(([lv]) => lv === S.level)[1].toLowerCase(),
       value: S.q, "aria-label": "Search by name or ID" });
     let t0 = 0;

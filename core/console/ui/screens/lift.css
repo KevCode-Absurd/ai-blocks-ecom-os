@@ -53,6 +53,7 @@
 .lf .lf-dform { display:flex; flex-wrap:wrap; align-items:end; gap:var(--sp-3); margin-bottom:var(--sp-4); }
 .lf .lf-dform .lf-fl { width:136px; }
 .lf .lf-dform .field { width:100%; color:var(--text); }
+.lf .lf-dform .lf-sl { flex:1 1 200px; min-width:180px; max-width:280px; }
 .lf .lf-dz { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); gap:var(--sp-5); align-items:start; }
 .lf .lf-mde { min-width:0; }
 .lf .lf-side { display:grid; gap:var(--sp-3); align-content:start; min-width:0; }

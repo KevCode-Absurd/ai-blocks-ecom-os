@@ -619,13 +619,16 @@
     if (!S.test) return [K.card({ id: "tiles", title: "Results", span: 12, body: (b) => K.emptyState(b, { art: "chart", title: "No test yet", action: { label: "Test on past year", onClick: runTest } }) })];
     const E = S.test.evaluation;
     R.useBtn = h("button", { type: "button", class: "btn primary sm", onclick: openUse }, "Use this goal");
-    const dl = (f, label) => h("a", { class: "btn line sm", href: `/api/goals/report?format=${f}`, download: "" }, svgEl(SVG.dl), label);
+    // one primary action (Use this goal); the two report downloads share one ⋯ menu. PRD 26.
+    const get = (f) => { const a = h("a", { href: `/api/goals/report?format=${f}`, download: "", hidden: true }); document.body.append(a); a.click(); a.remove(); };
+    const dlMenu = K.rowMenu([{ label: "Download the report", hint: "A web page you can share", onClick: () => get("html") },
+      { label: "Download as Markdown", hint: "Plain text for notes or docs", onClick: () => get("md") }], "Download the report");
     R.stale = h("div", { class: "goals-stale", role: "status", hidden: true },
       svgEl(UI.icons.warn.replace('class="i" ', "")), h("span", null, `Results are for ${E.goal.label}`),
       h("button", { type: "button", class: "btn line sm", onclick: runTest }, "Test again"));
     const breaks = E.goal_line.breaks || [];
     const tilesC = K.card({ id: "tiles", title: "By metric", sub: fmt.range(E.test_from, E.test_to), span: 12, cls: "goals-resc",
-      tools: [dl("html", "Report"), dl("md", "Markdown"), R.useBtn],
+      tools: [R.useBtn, dlMenu],
       help: "Each metric over the replay: the tested goal and today's rules, against what really happened. Hover a tile for totals.",
       body: (b) => b.append(...kids(R.stale,
         breaks.length ? h("p", { class: "goals-breaks" }, svgEl(UI.icons.warn.replace('class="i" ', "")), "Crosses a floor: " + breaks.join(", ")) : null,

@@ -176,10 +176,14 @@
           t.classList.remove("settings-flash"); void t.offsetWidth; t.classList.add("settings-flash");
         });
       };
+      // one step at a time: only the first open step carries a button; the ones after it just say "To do"
+      const nextI = items.findIndex((x) => !x.done);
       return h("ol", { class: "settings-steps", "aria-label": "Set-up steps" }, items.map((x, i) => h("li", { class: x.done ? "done" : "" },
         h("span", { class: "settings-sn", "aria-hidden": "true" }, x.done ? svgIcon(TICK, "settings-ti") : String(i + 1)),
         h("span", { class: "settings-st" }, x.label, h("span", { class: "sr" }, x.done ? " (done)" : " (to do)")),
-        x.done ? h("span", { class: "settings-sd" }, "Done") : h("button", { class: "btn text sm", type: "button", onclick: () => jump(x) }, x.cta + " ->"))));
+        x.done ? h("span", { class: "settings-sd" }, "Done")
+          : i === nextI ? h("button", { class: "btn text sm", type: "button", onclick: () => jump(x) }, x.cta + " ->")
+          : h("span", { class: "settings-sd" }, "To do"))));
     }
 
     // ------------------------------------------------------------ 2. the permission matrix
@@ -338,7 +342,8 @@
     // ------------------------------------------------------------ 5. modules this brand uses (mothership scoping)
 
     function modulesPanel() {
-      const box = h("div", { class: "settings-mods" }, h("p", { class: "settings-none" }, "Reading the modules…"));
+      const box = h("div", { class: "settings-mods" });
+      UI.skeleton(box, 4);
       api("/api/desk/modules").then((M) => paintModules(box, M), (e) => box.replaceChildren(h("p", { class: "settings-none" }, "Could not read the modules: " + e.message)));
       return box;
     }
@@ -417,28 +422,27 @@
     const advStack = h("div", { class: "settings-adv-stack" },
       K.disclose({
         summary: "Agent permissions & Meta guardrails",
-        hint: "Choose what runs automatically vs asks for approval, plus target CPA and 72-hour protection.",
+        hint: "What runs alone or asks first; target CPA",
         meta: `${autoCount} auto, ${askCount} ask`,
         open: false,
         body: h("div", { class: "settings-disc-grid" }, cards.autonomy, cards.guardrails),
       }),
       K.disclose({
         summary: "Notifications, approval channels & AI models",
-        hint: "Morning briefs, quiet hours, Slack/WhatsApp/Email delivery, and model routing.",
+        hint: "Brief, alerts, where approvals go, which model",
         meta: CH[S.channel.current]?.label || "Channels & models",
         open: false,
         body: h("div", { class: "settings-disc-grid" }, cards.notify, cards.channel, cards.models),
       }),
       K.disclose({
         summary: "Modules this brand uses",
-        hint: "Turn individual desks and hubs on or off for this workspace.",
-        meta: "Workspace switches",
+        meta: "On or off",
         open: false,
         body: h("div", { class: "settings-disc-grid" }, cards.modules),
       }),
       K.disclose({
         summary: "Meta launch defaults",
-        hint: "Creative extras, ad placements, and UTM tracking tags for newly created campaigns.",
+        hint: "Creative extras, placements, tracking tags",
         meta: "3 defaults",
         open: false,
         body: h("div", { class: "settings-disc-grid" }, cards.extras, cards.placements, cards.utms),

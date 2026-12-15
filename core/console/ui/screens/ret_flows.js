@@ -190,12 +190,15 @@
       h("div", null, h("dt", null, "Stops when"), h("dd", null, R().arr(f.exit_conditions).length ? R().arr(f.exit_conditions).map((x) => R().noDash(R().txt(x))).join("; ") : "Runs to the end")),
       f.goal || (bp && bp.goal) ? h("div", null, h("dt", null, "Goal"), h("dd", null, R().noDash(f.goal || bp.goal))) : null,
       replen ? h("div", null, h("dt", null, "Refill timing"), h("dd", null, typeof replen === "object" ? R().txt(replen.days ?? replen.value ?? JSON.stringify(replen)) + " days" : `${replen} days`)) : null);
-    const gen = h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy || null, onclick: generateAll },
-      S.busy === "gen" ? "Writing..." : (S.flow ? "Generate all messages again" : "Generate all messages"));
-    const push = S.flow ? h("button", { type: "button", class: "btn line sm", disabled: !!S.busy || null,
-      onclick: () => R().push(CTX, { platform: "klaviyo", objectType: "flow", objectId: S.flow.id, title: "Push flow to Klaviyo as draft",
-        onDone: async () => { S.plan = await CTX.api("/api/desk/ret/flows/plan", { fresh: true }).catch(() => S.plan); draw(); } }) },
-    "Push flow to Klaviyo as draft") : null;
+    // one primary: write the flow first; once written, pushing it is the next step and writing again moves to ⋯
+    const doPush = () => R().push(CTX, { platform: "klaviyo", objectType: "flow", objectId: S.flow.id, title: "Push flow to Klaviyo as draft",
+      onDone: async () => { S.plan = await CTX.api("/api/desk/ret/flows/plan", { fresh: true }).catch(() => S.plan); draw(); } });
+    const genLabel = S.busy === "gen" ? "Writing..." : (S.flow ? "Generate all messages again" : "Generate all messages");
+    const gen = S.flow
+      ? K.rowMenu([{ label: genLabel, disabled: !!S.busy, onClick: generateAll }], "More flow actions")
+      : h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy || null, onclick: generateAll }, genLabel);
+    const push = S.flow ? h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy || null, onclick: doPush },
+      "Push to Klaviyo as draft") : null;
     return K.card({ id: "rfl-flow", title: R().noDash(f.name || R().humanize(S.key)),
       sub: S.flow ? `Built ${R().when(S.flow.updated_at || S.flow.created_at)}` : "Blueprint, not built yet",
       help: "Trigger, filters, exit and each step with its wait and channel. Email steps open in Email studio.",
@@ -354,14 +357,15 @@
     }
     const seg = S.rb.segments || {};
     const f = rbFlow();
-    const tabs = h("div", { class: "rfl-rb-tabs", role: "tablist" }, RB_FLOWS.map(([k, label]) =>
-      h("button", { type: "button", role: "tab", class: ["rfl-pi", k === S.rbKey && "on"], "aria-selected": k === S.rbKey ? "true" : "false",
-        onclick: () => { S.rbKey = k; draw(); } }, label)));
+    const tabs = K.seg(RB_FLOWS.map(([value, label]) => ({ value, label })), S.rbKey, (v) => { S.rbKey = v; draw(); }, { small: true, label: "Repeat buyer flow" }).el;
     const written = f && ["email", "whatsapp"].some((c) => f[c] && f[c].state === "written");
-    const write = h("button", { type: "button", class: "btn primary sm", disabled: !!S.rbBusy || null, onclick: rbWrite },
-      S.rbBusy === "write" ? "Writing..." : (written ? "Write with AI again" : "Write with AI"));
-    const ask = h("button", { type: "button", class: "btn line sm", disabled: !!S.rbBusy || !written || null, onclick: rbAsk,
-      title: written ? "Posts an approval card on the Board. Nothing is sent." : "Write the messages first." }, S.rbBusy === "ask" ? "Asking..." : "Ask to send");
+    // one primary: write first; once written, Ask to send is the next step and writing again moves to ⋯
+    const writeLabel = S.rbBusy === "write" ? "Writing..." : (written ? "Write with AI again" : "Write with AI");
+    const write = written
+      ? K.rowMenu([{ label: writeLabel, disabled: !!S.rbBusy, onClick: rbWrite }], "More repeat buyer actions")
+      : h("button", { type: "button", class: "btn primary sm", disabled: !!S.rbBusy || null, onclick: rbWrite }, writeLabel);
+    const ask = written ? h("button", { type: "button", class: "btn primary sm", disabled: !!S.rbBusy || null, onclick: rbAsk,
+      title: "Posts an approval card on the Board. Nothing is sent." }, S.rbBusy === "ask" ? "Asking..." : "Ask to send") : null;
     const flowBody = f ? h("div", { class: "rfl-body" },
       h("dl", { class: "rfl-facts" },
         h("div", null, h("dt", null, "Who gets it"), h("dd", null, `${f.segment_size || 0} ${f.segment === "gifters" ? "gifters" : "collectors"}`)),

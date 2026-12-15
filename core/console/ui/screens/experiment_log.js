@@ -434,7 +434,7 @@
               }),
             }, "Test +1 Var"),
           w.navigate_hash
-            ? h("a", { class: "btn text sm", href: w.navigate_hash }, "Open in Desk ->")
+            ? K.rowMenu([{ label: "Open in its desk", onClick: () => { location.hash = w.navigate_hash; } }], "More for this winner")
             : null))))
       : h("p", { class: "muted", style: { fontSize: "12.5px" } }, "No proven winners yet.", K.help("Add winning ads or page wins, or record a won test."));
 
@@ -479,10 +479,9 @@
               disabled: !!S.busy,
               onclick: () => startMutationTest(m),
             }, busy ? "Starting..." : "Start Test"),
-            h("button", {
-              type: "button",
-              class: "btn line sm",
-              onclick: () => openCreateModal({
+            // one primary action (Start Test); customising first and opening the desk share one ⋯ menu. PRD 26.
+            K.rowMenu([
+              { label: "Customize, then log", onClick: () => openCreateModal({
                 title: m.title,
                 hypothesis: m.hypothesis,
                 desk: m.desk,
@@ -492,9 +491,9 @@
                 parent_experiment_id: m.parent_experiment_id,
                 grounded_cards: m.grounded_cards || [],
                 status: "draft",
-              }),
-            }, "Customize"),
-            h("a", { class: "btn text sm", href: m.navigate_hash || "#today" }, "Open in Desk ->")));
+              }) },
+              { label: "Open in its desk", onClick: () => { location.hash = m.navigate_hash || "#today"; } },
+            ], "More for this test")));
       }))
       : h("p", { class: "muted", style: { fontSize: "12.5px" } }, "No next tests yet.");
 
@@ -590,12 +589,7 @@
       statusSeg.el,
       deskSel,
       axisSel,
-      searchIn,
-      h("button", {
-        type: "button",
-        class: "btn primary sm",
-        onclick: () => openCreateModal(),
-      }, "+ Log Experiment"));
+      searchIn);   // "+ Log Experiment" is the header's action, so it is not repeated here
 
     const q = S.search.trim().toLowerCase();
     const filtered = all.filter((e) => {
@@ -627,29 +621,7 @@
               K.chip(e.desk_label || deskLabel(e.desk), "line"),
               K.chip(e.mutation_axis_label || axisLabel(e.mutation_axis), "neutral"),
               probChip),
-            h("div", { class: "elg-card-acts" },
-              e.status === "draft" ? h("button", {
-                type: "button",
-                class: "btn line sm",
-                disabled: !!S.busy,
-                onclick: () => setRunningStatus(e),
-              }, "Mark Running") : null,
-              (e.status === "draft" || e.status === "running" || e.status === "paused") ? h("button", {
-                type: "button",
-                class: "btn primary sm",
-                onclick: () => openVerdictModal(e),
-              }, "Record Verdict") : null,
-              e.status === "won" ? h("button", {
-                type: "button",
-                class: "btn primary sm",
-                onclick: () => openIterateModal(e),
-              }, "Iterate Winner (+1 Var)") : null,
-              e.status === "inconclusive" || e.status === "lost" ? h("button", {
-                type: "button",
-                class: "btn line sm",
-                onclick: () => openVerdictModal(e),
-              }, "Edit Verdict") : null,
-              e.navigate_hash ? h("a", { class: "btn text sm", href: e.navigate_hash }, "Open in Desk ->") : null)),
+            h("div", { class: "elg-card-acts" }, ...rowActs(e))),
           h("div", { class: "elg-exp-body" },
             h("strong", { class: "elg-exp-title" }, clean(e.title), e.hypothesis ? K.help({ title: "Hypothesis", body: clean(e.hypothesis) }) : null),
             e.baseline_ref ? h("div", { class: "elg-meta-line" },
@@ -664,7 +636,6 @@
         art: "box",
         title: all.length ? "No tests match these filters" : "No tests logged yet",
         hint: all.length ? "Clear a filter or try another word." : "Start a next test, or log one.",
-        action: !all.length ? { label: "+ Log Experiment", onClick: () => openCreateModal() } : null,
       });
 
     return K.card({
@@ -679,14 +650,30 @@
     });
   }
 
+  /* one primary action for the row's state; the rest share one ⋯ menu. PRD 26. */
+  function rowActs(e) {
+    const open = e.status === "draft" || e.status === "running" || e.status === "paused";
+    let primary = null;
+    if (e.status === "draft") primary = h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: () => setRunningStatus(e) }, "Mark Running");
+    else if (open) primary = h("button", { type: "button", class: "btn primary sm", onclick: () => openVerdictModal(e) }, "Record Verdict");
+    else if (e.status === "won") primary = h("button", { type: "button", class: "btn primary sm", onclick: () => openIterateModal(e) }, "Iterate Winner (+1 Var)");
+    const items = [
+      e.status === "draft" ? { label: "Record Verdict", onClick: () => openVerdictModal(e) } : null,
+      e.status === "inconclusive" || e.status === "lost" ? { label: "Edit Verdict", onClick: () => openVerdictModal(e) } : null,
+      e.navigate_hash ? { label: "Open in its desk", onClick: () => { location.hash = e.navigate_hash; } } : null,
+    ].filter(Boolean);
+    return [primary, items.length ? K.rowMenu(items, "More for this test") : null].filter(Boolean);
+  }
+
   function draw() {
     if (!ROOT || !S.data) return;
     const d = S.data;
     const wrap = h("div", { class: "elg-wrap" }, headerTakeaway(d));
     // one main thing at a time: next tests lead; winners and the full log sit behind tabs
     const show = (v) => { S.tab = v; wrap.querySelectorAll("[data-card]").forEach((c) => { c.hidden = (TAB_OF[c.dataset.card] || "next") !== v; }); };
-    const seg = K.seg(TABS, S.tab, show, { small: true, label: "Show" });
-    wrap.append(h("div", { class: "elg-tabs" }, seg.el));
+    // the three parts are the screen's views: the last level of the path in the title and links in the sidebar. PRD 26.
+    const seg = K.views(TABS, S.tab, show, { label: "Experiment Log views" });
+    wrap.append(seg.el);
     K.layout(wrap, "experiment-log", [
       nextMutationsCard(d),
       provenWinnersCard(d),

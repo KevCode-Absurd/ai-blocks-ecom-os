@@ -291,9 +291,9 @@
 
   function draw() {
     if (!ROOT || !S.state) return;
-    const tabs = K.seg(TABS, S.channel, (v) => { S.channel = v; draw(); if (S.draft[v]) scheduleLint(); });
-    ROOT.replaceChildren(header(),
-      h("div", { class: "rms-tabs" }, tabs.el),
+    // the three channels are the screen's views: the last level of the path in the title and links in the sidebar. PRD 26.
+    const tabs = K.views(TABS, S.channel, (v) => { S.channel = v; draw(); if (S.draft[v]) scheduleLint(); }, { label: "Channel" });
+    ROOT.replaceChildren(header(), tabs.el,
       h("div", { class: "rms-grid" },
         h("div", { class: "rms-col" }, composerCard(), editorCard()),
         h("div", { class: "rms-col" }, previewCard(), savedCard())));

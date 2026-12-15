@@ -47,6 +47,8 @@
   let ROOT = null, CTX = null, COH_PILL = null;
 
   const noEmDash = (s) => String(s || "").replace(/\u2014/g, " - ");
+  // a download from a menu item: same file the old link gave, same name
+  const fetchDownload = (href, name) => { const a = h("a", { href, download: name, hidden: true }); document.body.append(a); a.click(); a.remove(); };
 
   function syncDraft(page) {
     if (!page) {
@@ -231,14 +233,13 @@
     const cloneIn = h("input", { class: "field sm", type: "url", placeholder: "https://competitor-or-inspiration.com/products/...", value: S.cloneUrl });
     cloneIn.addEventListener("input", () => { S.cloneUrl = cloneIn.value; });
 
-    const mirrorChk = h("input", { type: "checkbox", checked: S.cloneMode === "faithful_mirror" || null });
-    mirrorChk.addEventListener("change", () => { S.cloneMode = mirrorChk.checked ? "faithful_mirror" : "standard"; draw(); });
-    const mirrorOpt = h("label", { class: "lpb-chk" },
-      mirrorChk,
-      K.label("Faithful mirror", "Keep that page's order, colors, fonts and buttons. All words come from your brand files."));
+    const mirrorOpt = h("div", { class: "lpb-chk" });
+    UI.charts.toggle(mirrorOpt, { on: S.cloneMode === "faithful_mirror", label: "Faithful mirror",
+      onChange: (on) => { S.cloneMode = on ? "faithful_mirror" : "standard"; draw(); } });
+    mirrorOpt.append(K.help("Keep that page's order, colors, fonts and buttons. All words come from your brand files."));
 
-    const aiChk = h("input", { type: "checkbox", checked: !!S.useAi });
-    aiChk.addEventListener("change", () => { S.useAi = !!aiChk.checked; });
+    const aiSw = h("div", { class: "lpb-chk" });
+    UI.charts.toggle(aiSw, { on: !!S.useAi, label: "Write with AI", onChange: (on) => { S.useAi = !!on; } });
 
     const body = S.mode === "clone"
       ? h("div", { class: "lpb-form" },
@@ -261,7 +262,7 @@
       span: 12,
       tools: [
         modeSeg.el,
-        h("label", { style: { display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "12px", color: "var(--muted)", cursor: "pointer" } }, aiChk, h("span", null, "Write with AI")),
+        aiSw,
         S.mode === "clone"
           ? h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runClone }, S.busy === "clone" ? "Cloning..." : "Clone Structure")
           : h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runGenerate }, S.busy === "gen" ? "Building..." : "Build Funnel Page"),
@@ -300,6 +301,7 @@
       if (next) { syncDraft(next); S.previewNonce += 1; draw(); }
     });
 
+    const previewUrl = `/api/desk/lp/preview?id=${encodeURIComponent(active.id)}&v=${S.previewNonce}`;
     const vpSeg = K.seg([
       { value: "desktop", label: "Desktop" },
       { value: "mobile", label: "Mobile (390px)" },
@@ -313,9 +315,13 @@
         copySourceChip(active)),
       h("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" } },
         vpSeg.el,
-        h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, title: "Write the whole page again with AI, checked against Brand Brain", onclick: () => mutateSection("regenerate", {}) }, S.busy === "regenerate" ? (designed ? "Designing..." : "Rewriting...") : (designed ? "Design page again" : "Rewrite page with AI")),
-        h("a", { class: "btn line sm", href: `/api/desk/lp/export?id=${encodeURIComponent(active.id)}&format=html`, download: `${active.slug || "page"}.html` }, "Download HTML"),
-        h("a", { class: "btn primary sm", href: `/api/desk/lp/export?id=${encodeURIComponent(active.id)}&format=shopify`, download: `ecomos-${active.slug || "page"}-shopify-os2.zip` }, "Shopify OS 2.0 (.zip)")));
+        h("a", { class: "btn primary sm", href: `/api/desk/lp/export?id=${encodeURIComponent(active.id)}&format=shopify`, download: `ecomos-${active.slug || "page"}-shopify-os2.zip` }, "Shopify OS 2.0 (.zip)"),
+        K.rowMenu([
+          { label: S.busy === "regenerate" ? (designed ? "Designing..." : "Rewriting...") : (designed ? "Design page again" : "Rewrite page with AI"),
+            hint: "Whole page, checked against Brand Brain", disabled: !!S.busy, onClick: () => mutateSection("regenerate", {}) },
+          { label: "Download HTML", onClick: () => fetchDownload(`/api/desk/lp/export?id=${encodeURIComponent(active.id)}&format=html`, `${active.slug || "page"}.html`) },
+          { label: "Open preview in a new tab", onClick: () => window.open(previewUrl, "_blank", "noopener") },
+        ], "More page actions")));
 
     const secList = h("div", { class: "lpb-secs" }, secs.map((sec, idx) => {
       const isCur = sec.id === S.selectedSecId;
@@ -328,9 +334,17 @@
           h("strong", { style: { fontSize: "12.5px", display: "block" } }, noEmDash(sec.title || sec.type)),
           h("small", { class: "muted" }, noEmDash(sec.heading || sec.type).slice(0, 44))),
         h("div", { class: "lpb-sec-acts", onclick: (e) => e.stopPropagation() },
-          h("button", { type: "button", class: "btn text sm", disabled: idx === 0 || !!S.busy, title: "Move up", onclick: () => mutateSection("reorder", { section_id: sec.id, direction: "up" }) }, "↑"),
-          h("button", { type: "button", class: "btn text sm", disabled: idx === secs.length - 1 || !!S.busy, title: "Move down", onclick: () => mutateSection("reorder", { section_id: sec.id, direction: "down" }) }, "↓"),
-          h("button", { type: "button", class: "btn line sm", disabled: !!S.busy, onclick: () => mutateSection("toggle", { section_id: sec.id }) }, isOn ? "Hide" : "Show")));
+          (() => {
+            const sw = h("span", { title: isOn ? "Shown on the page" : "Hidden from the page" });
+            const t = UI.charts.toggle(sw, { on: isOn, label: "", onChange: () => mutateSection("toggle", { section_id: sec.id }) });
+            t.input.disabled = !!S.busy;
+            t.input.setAttribute("aria-label", `Show ${sec.title || sec.type}`);
+            return sw;
+          })(),
+          K.rowMenu([
+            { label: "Move up", disabled: idx === 0 || !!S.busy, onClick: () => mutateSection("reorder", { section_id: sec.id, direction: "up" }) },
+            { label: "Move down", disabled: idx === secs.length - 1 || !!S.busy, onClick: () => mutateSection("reorder", { section_id: sec.id, direction: "down" }) },
+          ], "Move section")));
     }));
 
     let editorNode = null;
@@ -393,7 +407,6 @@
       secList,
       editorNode);
 
-    const previewUrl = `/api/desk/lp/preview?id=${encodeURIComponent(active.id)}&v=${S.previewNonce}`;
     const iframe = h("iframe", {
       class: ["lpb-iframe", S.viewport === "mobile" && "mobile"],
       src: previewUrl,
@@ -401,9 +414,7 @@
     });
 
     const rightPane = h("section", { class: "lpb-pane" },
-      h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" } },
-        h("h3", { style: { fontSize: "13.5px" } }, "Live Isolated Preview"),
-        h("a", { class: "btn text sm", href: previewUrl, target: "_blank", rel: "noopener" }, "Open Tab ↗")),
+      h("h3", { style: { fontSize: "13.5px" } }, "Preview"),
       h("div", { class: "lpb-frame-wrap" }, iframe));
 
     const notes = designed ? [] : (active.copy_notes || []).slice(-4);
@@ -445,9 +456,7 @@
     };
 
     return h("section", { class: "lpb-pane", style: { display: "grid", gap: "10px", alignContent: "start" } },
-      h("h3", { style: { fontSize: "13.5px" } }, "Designed by AI"),
-      h("p", { class: "muted", style: { fontSize: "12px", margin: "0" } },
-        "Checked by Brand Brain",
+      h("h3", { style: { fontSize: "13.5px" } }, "Designed by AI",
         K.help("AI chose the layout, colors and words. Brand Brain checked facts, prices, claims and design rules.")),
       d.design_notes ? h("div", { style: { fontSize: "12px" } }, h("strong", null, "Designer's idea: "), noEmDash(d.design_notes)) : null,
       warnings.length ? h("div", { style: { display: "grid", gap: "4px" } },

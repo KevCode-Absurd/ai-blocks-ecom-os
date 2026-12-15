@@ -246,9 +246,11 @@
       counts ? h("small", { class: "ret-muted" }, counts) : null,
       !has && setupId ? h("div", { class: "rov-conn-a" }, K.setup.button(setupId, { onDone: () => load().then(draw).catch(() => {}) })) : null,
       c.key === "klaviyo" ? h("div", { class: "rov-conn-a" },
-        h("button", { type: "button", class: "btn line sm", disabled: !has || !!S.busy || null, title: has ? "Read-only pull" : "Set up Klaviyo first", onclick: () => runPull("klaviyo") },
-          S.busy === "pull" ? "Pulling..." : "Pull"),
-        h("button", { type: "button", class: "btn text sm", disabled: !!S.busy || null, onclick: openImport }, "Import CSV")) : null);
+        has ? h("button", { type: "button", class: "btn line sm", disabled: !!S.busy || null, title: "Read-only pull", onclick: () => runPull("klaviyo") },
+          S.busy === "pull" ? "Pulling..." : "Pull") : null,
+        K.rowMenu([
+          { label: "Import CSV", hint: "A flows, campaigns or lists export from Klaviyo", disabled: !!S.busy, onClick: openImport },
+        ], "More Klaviyo actions")) : null);
   }
 
   async function runPull(platform) {
@@ -337,11 +339,15 @@
 
   function flowsCard(st) {
     const flows = flowList(st);
-    const body = flows.length ? h("div", { class: "rov-flows" }, flows.map((f) => h("div", { class: ["rov-flow", f.fit === "later" && "is-later"] },
-      h("div", { class: "rov-flow-h" }, h("span", { class: "rov-n num" }, String(f.order)), h("strong", null, noDash(f.name))),
-      h("div", { class: "rov-flow-s" }, flowStatus(f.status), f.min ? h("small", { class: "ret-muted" }, `${humanize(f.min)}+`) : null),
-      h("button", { type: "button", class: "btn line sm", onclick: () => CTX.go("#control-center/env") },
-        String(f.status).startsWith("live") ? "Inspect" : "Configure"))))
+    // the whole tile opens the flow's setup (it was one "Inspect" / "Configure" button per tile, all to the same place)
+    const open = () => CTX.go("#control-center/env");
+    const body = flows.length ? h("div", { class: "rov-flows" }, flows.map((f) => h("div", {
+      class: ["rov-flow", "is-link", f.fit === "later" && "is-later"], role: "link", tabindex: "0",
+      title: String(f.status).startsWith("live") ? "Inspect" : "Configure",
+      onclick: open, onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } },
+    },
+      h("div", { class: "rov-flow-h" }, h("span", { class: "rov-n num" }, String(f.order)), h("strong", null, noDash(f.name)), h("span", { class: "rov-chev", "aria-hidden": "true" }, "›")),
+      h("div", { class: "rov-flow-s" }, flowStatus(f.status), f.min ? h("small", { class: "ret-muted" }, `${humanize(f.min)}+`) : null))))
       : K.emptyState(null, { art: "inbox", title: "No flow plan yet", action: { label: "Configure Connectors", onClick: () => CTX.go("#control-center/env") } });
     const live = flows.filter((f) => String(f.status).startsWith("live")).length;
     return K.card({ id: "rov-flows", title: "Core flows", span: 8, sub: flows.length ? `${live}/${flows.length} live` : "",
@@ -361,7 +367,7 @@
     const a = st.audit || st.last_audit || null;
     const score = a && Number.isFinite(+a.score) ? Math.round(+a.score) : null;
     const fixes = arr(a && (a.fixes || a.ranked_fixes)).slice(0, 8);
-    const btn = h("button", { type: "button", class: "btn line sm", disabled: !!S.busy || null, onclick: runAudit }, S.busy === "audit" ? "Running..." : (a ? "Run again" : "Run audit"));
+    const btn = a ? h("button", { type: "button", class: "btn line sm", disabled: !!S.busy || null, onclick: runAudit }, S.busy === "audit" ? "Running..." : "Run again") : null;
     const body = !a ? K.emptyState(null, { art: "search", title: "No audit yet", action: { label: "Run audit", onClick: runAudit } })
       : h("div", { class: "rov-audit" },
         h("div", { class: "rov-score" }, h("b", { class: "rov-big num" }, score === null ? "n/a" : String(score)), h("small", { class: "ret-muted" }, `out of 100 · ${when(a.ran_at || a.created_at || a.at)}`)),
@@ -371,7 +377,7 @@
             f.area ? K.chip(humanize(f.area), "line") : null,
             arr(f.cards).slice(0, 2).map((c) => K.chip(txt(c), "line"))))))
           : h("p", { class: "ret-muted" }, "Nothing to fix. Every check passed."));
-    return K.card({ id: "rov-audit", title: "Audit", span: 6, tools: [btn],
+    return K.card({ id: "rov-audit", title: "Audit", span: 6, tools: btn ? [btn] : [],
       help: "Checks lists, flows, store link, sending domain, unsubscribe, spam rate and caps. Fixes are ranked by how much they matter.",
       body });
   }
@@ -395,23 +401,28 @@
   function calendarCard(st) {
     const cal = st.calendar || null;
     const items = arr(cal && (cal.items || cal.campaigns || cal.sends));
-    const btn = h("button", { type: "button", class: "btn line sm", disabled: !!S.busy || null, onclick: runCalendar }, S.busy === "cal" ? "Planning..." : "Plan 4 weeks");
+    const btn = items.length ? h("button", { type: "button", class: "btn line sm", disabled: !!S.busy || null, onclick: runCalendar }, S.busy === "cal" ? "Planning..." : "Plan again") : null;
     let body;
     if (!items.length) {
       body = K.emptyState(null, { art: "inbox", title: "No campaigns planned", action: { label: "Plan 4 weeks", onClick: runCalendar } });
     } else {
       const caps = arr(cal.caps || cal.frequency_caps).map((c) => (typeof c === "string" ? c : `${humanize(c.segment || c.key)}: ${c.max || c.cap} a week`));
-      body = h("div", { class: "rov-cal" },
-        h("div", { class: "rov-cal-list" }, items.slice(0, 40).map((it) => h("div", { class: "rov-cal-row" },
+      const list = h("div", { class: "rov-cal-list" });
+      const row = (it) => h("div", { class: "rov-cal-row" },
           h("span", { class: "num rov-cal-d" }, it.date ? new Date(it.date).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) : (it.week ? `Week ${it.week}` : "")),
           h("span", { class: "rov-cal-n" }, h("strong", null, noDash(it.name || it.title || it.theme || "Campaign")),
             it.occasion ? h("small", { class: "ret-muted" }, ` ${noDash(it.occasion)}`) : null),
           h("span", { class: "rov-cal-m" },
             it.channel ? K.chip(humanize(it.channel), "line") : null,
-            it.segment ? h("small", { class: "ret-muted" }, noDash(humanize(it.segment))) : null)))),
+            it.segment ? h("small", { class: "ret-muted" }, noDash(humanize(it.segment))) : null));
+      // the first 8, then one "Show more" for the rest (up to 40, as before)
+      const all = items.slice(0, 40);
+      list.append(...all.slice(0, 8).map(row));
+      const more = all.length > 8 ? h("button", { type: "button", class: "btn text sm", onclick: () => { list.append(...all.slice(8).map(row)); more.remove(); } }, `Show ${all.length - 8} more`) : null;
+      body = h("div", { class: "rov-cal" }, list, more,
         caps.length ? h("p", { class: "ret-muted rov-caps" }, `Caps: ${caps.join(" · ")}`) : null);
     }
-    return K.card({ id: "rov-cal", title: "Campaign calendar", span: 12, tools: [btn],
+    return K.card({ id: "rov-cal", title: "Campaign calendar", span: 12, tools: btn ? [btn] : [],
       help: "Dated campaigns for the next weeks, with a cap per segment. A plan only: nothing is scheduled or sent.",
       body });
   }

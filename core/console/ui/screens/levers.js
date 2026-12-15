@@ -125,16 +125,16 @@
   /* "Do this every night by itself": the autonomy dial's catalog_visibility (owner only; off by default). */
   function autoEl(lv) {
     if (!lv.auto) return null;
-    const box = h("input", { type: "checkbox", checked: !!lv.auto.on, "aria-label": lv.auto.label });
-    box.addEventListener("change", async () => {
-      box.disabled = true;
+    // an on/off setting, so a switch
+    const lab = h("span", { class: "lv-auto", "data-role": "owner" });
+    const sw = UI.charts.toggle(lab, { on: !!lv.auto.on, label: lv.auto.label, onChange: async (on) => {
+      sw.input.disabled = true;
       try {
-        await UI.api("/api/desk/catalog-stock/auto", { method: "POST", body: { on: box.checked } });
-        UI.toast(box.checked ? "On: sold-out products hide and return each night." : "Off: nothing changes without your click.", "ok");
-      } catch (e) { box.checked = !box.checked; UI.toast(e.message, "err"); }
-      box.disabled = false;
-    });
-    const lab = h("label", { class: "lv-auto", "data-role": "owner" }, box, " ", lv.auto.label);
+        await UI.api("/api/desk/catalog-stock/auto", { method: "POST", body: { on } });
+        UI.toast(on ? "On: sold-out products hide and return each night." : "Off: nothing changes without your click.", "ok");
+      } catch (e) { sw.set(!on); UI.toast(e.message, "err"); }
+      sw.input.disabled = false;
+    } });
     K().tip && K().tip(lab, { body: "Off by default. When on, each night hides sold-out products, shows them when back, and logs a ticket.", more: "catalog-auto" });
     return lab;
   }

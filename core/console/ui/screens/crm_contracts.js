@@ -72,9 +72,12 @@
           h("td", { class: d.expired ? "late" : null }, d.status === "sent" || d.status === "viewed" ? C.day(d.expires_at) : "-"))))));
     } else K.emptyState(tbl, { art: "inbox", title: "No proposals or contracts yet", hint: "Make one from a lead, or here.", action: { label: "New document", onClick: newDoc } });
 
-    const tplBox = h("div", { class: "crm-form" },
-      h("ul", { class: "crm-plain" }, D.templates.map((t) => h("li", null, h("b", null, t.title), h("small", { class: "muted" }, ` ${t.kind} · ${t.builtin ? "built in" : "yours"} · fields: ${t.fields.join(", ")}`)))),
-      h("button", { class: "btn line sm", type: "button", onclick: () => editTemplate(D.templates) }, "Add your own template"));
+    // templates are set up once: folded away behind a details row
+    const tplBox = K.disclose({ summary: `${D.templates.length} ${D.templates.length === 1 ? "template" : "templates"}`,
+      hint: `${D.templates.filter((t) => !t.builtin).length} of your own`,
+      body: h("div", { class: "crm-form" },
+        h("ul", { class: "crm-plain" }, D.templates.map((t) => h("li", null, h("b", null, t.title), h("small", { class: "muted" }, ` ${t.kind} · ${t.builtin ? "built in" : "yours"} · fields: ${t.fields.join(", ")}`)))),
+        h("button", { class: "btn line sm", type: "button", onclick: () => editTemplate(D.templates) }, "Add your own template")) });
 
     K.layout(el, "crm-contracts", [
       K.card({ id: "docs", title: "Documents", span: 12, body: tbl,
@@ -153,18 +156,21 @@
         } catch (err) { UI.toast(err.message, "err"); btn.disabled = false; }
       } }, "Make signing link"));
     }
+    if (d.status === "signed") tools.push(h("a", { class: "btn primary sm", href: "/api/desk/crm/doc/record?id=" + encodeURIComponent(id) }, "Download signed copy"));
+    // New link and Void are secondary: one ⋯ menu
+    const more = [];
     if (d.status === "sent" || d.status === "viewed") {
-      tools.push(h("button", { class: "btn line sm", type: "button", onclick: async () => {
+      more.push({ label: "New link", hint: "The old link stops working", onClick: async () => {
         try { const r = await C.post("doc/link", { id, base: location.origin }); C.linkModal({ title: "New signing link", ...r, note: "The old link has stopped working." }); reload(); }
         catch (e) { UI.toast(e.message, "err"); }
-      } }, "New link"));
+      } });
     }
-    if (d.status === "signed") tools.push(h("a", { class: "btn primary sm", href: "/api/desk/crm/doc/record?id=" + encodeURIComponent(id) }, "Download signed copy"));
     if (d.status !== "signed" && d.status !== "void") {
-      tools.push(h("button", { class: "btn text sm", type: "button", onclick: () => UI.modal({ title: "Void this document?",
+      more.push({ label: "Void", danger: true, onClick: () => UI.modal({ title: "Void this document?",
         body: (b) => b.append(h("p", null, "Its link stops. It stays listed as voided.")),
-        actions: [{ label: "Cancel", kind: "text" }, { label: "Void", kind: "danger", onClick: async () => { await C.post("doc/void", { id }); UI.toast("Voided."); reload(); } }] }) }, "Void"));
+        actions: [{ label: "Cancel", kind: "text" }, { label: "Void", kind: "danger", onClick: async () => { await C.post("doc/void", { id }); UI.toast("Voided."); reload(); } }] }) });
     }
+    if (more.length) tools.push(K.rowMenu(more, "More document actions"));
 
     el.replaceChildren(
       h("div", { class: "crm-lead-head" }, h("a", { class: "btn text sm", href: "#crm-contracts" }, "‹ Documents"), h("h2", { class: "crm-lead-t" }, d.title), statusChip(d),

@@ -213,3 +213,9 @@
 textarea.ab-in { resize:vertical; margin-top:6px; }
 .ab-ag.lead { border-color:var(--violet); }
 .ab-geo-p { margin:4px 0 0; font:400 12.5px/1.55 var(--sans); color:var(--text); white-space:pre-wrap; }
+
+/* PRD 26: a compact switch in the question card's tag row */
+.ab-sw .sw { gap:0; }
+.ab-sw .sw i { width:28px; height:16px; }
+.ab-sw .sw i::after { top:2px; left:2px; width:12px; height:12px; }
+.ab-sw .sw input:checked + i::after { transform:translateX(12px); }

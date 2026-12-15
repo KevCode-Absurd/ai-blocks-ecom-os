@@ -64,3 +64,10 @@
 .cin-why { font:400 12px/1.45 var(--sans); color:var(--text-2); }
 .cin-src { font:400 11.5px/1.45 var(--sans); color:var(--muted); overflow-wrap:anywhere; }
 .cin-src a { color:var(--text-2); }
+
+/* PRD 26: count sliders and click-to-copy hooks */
+.cin-knob { display:flex; align-items:center; gap:8px; min-height:30px; }
+.cin-knob input[type=range] { flex:1; min-width:0; accent-color:var(--text); }
+.cin-knob b { font:600 12px var(--sans); color:var(--text); min-width:44px; text-align:right; }
+button.cin-copyline { border:0; background:none; padding:0; margin:0; font:inherit; color:inherit; text-align:left; cursor:copy; }
+button.cin-copyline:hover { color:var(--violet); }

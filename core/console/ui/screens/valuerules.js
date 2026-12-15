@@ -296,7 +296,8 @@
   }
 
   function controls(d, el, ctx) {
-    const tabs = K.seg(TABS, P.tab, (v) => { P.tab = v; render(el, ctx); }, { label: "View" });
+    // the screen's five views are the last level of the page path, not a tab row (PRD 26)
+    const tabs = K.views(TABS, P.tab, (v) => { P.tab = v; render(el, ctx); }, { label: "Value Rules views" });
     const bases = Object.entries((d && d.bases) || {}).map(([k, b]) => ({ value: k, label: b.short, title: b.say }));
     const basis = bases.length && P.tab !== "adset" ? K.seg(bases, (d && d.basis) || P.basis, (v) => { P.basis = v; P.newRes = null; render(el, ctx); }, { small: true, label: "Goal" }) : null;
     const win = P.tab !== "adset" ? K.seg(WINDOWS, WINDOWS.some((w) => w.value === P.days) ? P.days : null, (v) => { P.days = v; P.newRes = null; render(el, ctx); }, { small: true, label: "Look-back window" }) : null;
@@ -427,9 +428,10 @@
         noteHelp("Some rules overlap", c.overlap),
         c.lift ? K.stats([{ label: "Lift if Meta fully shifts (estimate)", value: lift(c.lift) },
           ok(c.lift.profit_low) ? { label: "Extra profit over the window (estimate)", value: `${money(c.lift)}` } : null].filter(Boolean)) : null,
+        // one primary (Attach); the setup sheet sits in the ⋯ menu beside it (PRD 26)
         h("div", { class: "vr-btns" },
-          c.sheet ? h("button", { type: "button", class: "btn line sm", onclick: () => sheetModal("Make this campaign's rule set in Ads Manager", c.sheet) }, "Setup sheet") : null,
-          c.eligible && ((c.rules || []).length || ((d.account || {}).rules || []).length) ? h("button", { type: "button", class: "btn primary sm", onclick: () => attachModal(c, d, el, ctx) }, "Attach to this campaign") : null));
+          c.eligible && ((c.rules || []).length || ((d.account || {}).rules || []).length) ? h("button", { type: "button", class: "btn primary sm", onclick: () => attachModal(c, d, el, ctx) }, "Attach to this campaign") : null,
+          c.sheet ? K.rowMenu([{ label: "Setup sheet", hint: "Make this rule set in Ads Manager", onClick: () => sheetModal("Make this campaign's rule set in Ads Manager", c.sheet) }], "Campaign actions") : null));
       return K.card({ id: "vrp-c-" + c.campaign_id, title: c.campaign_name || c.campaign_id, span: 12, sub: "Its numbers, pulled toward the account", body,
         help: "Thin readings lean on the account's value. 'Against account' shows where this campaign needs something different." });
     });

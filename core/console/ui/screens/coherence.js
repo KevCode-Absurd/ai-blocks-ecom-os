@@ -120,7 +120,7 @@
       status,
       say: started
         ? `${num(r.units_checked)} ads checked against their page. Baseline: ${BASE_LABEL[base.status] || base.status}.`
-        : "Press Check now to check every ad that has spent once.",
+        : "",
       numbers: [
         { id: "coh-checked", label: "Ads checked", num: Number(r.units_checked || 0), fmt: fmt.num, sub: `${num(r.units_skipped)} skipped` },
         { id: "coh-aligned", label: "Page agrees", value: r.aligned_pct == null ? "-" : `${r.aligned_pct}%`, sub: "of checked ads" },
@@ -170,7 +170,13 @@
       span: 12,
       help: "Runs once on every ad. Then the sync checks new ads. Opening this screen never checks.",
       tools: [engSel],
-      body: h("dl", { class: "coh-kv" }, rows.map(([k, v, more]) => h("div", { class: "coh-kv-row" }, h("dt", null, k), h("dd", null, v, more ? K.help(more) : null)))),
+      // the detail rows are reference, not the day's work: closed unless the model is not ready or a check is running
+      body: K.disclose({
+        summary: BASE_LABEL[base.status] || base.status || "Not started",
+        meta: lc ? `Last check ${when(lc.at)}` : null,
+        open: !eng.ready || !!(job && job.running),
+        body: h("dl", { class: "coh-kv" }, rows.map(([k, v, more]) => h("div", { class: "coh-kv-row" }, h("dt", null, k), h("dd", null, v, more ? K.help(more) : null)))),
+      }),
     });
   }
 
@@ -194,9 +200,12 @@
               f.campaign_name ? h("span", null, `· ${clean(f.campaign_name)}`) : null,
               (f.ad_ids || []).length > 1 ? h("span", null, `· ${f.ad_ids.length} ads use this copy`) : null)),
           h("div", { class: "coh-flag-acts" },
-            safeUrl(f.lp_url) ? h("a", { class: "btn line sm", href: safeUrl(f.lp_url), target: "_blank", rel: "noopener" }, "Open page") : null,
-            st === "open" ? h("button", { type: "button", class: "btn line sm", onclick: () => flagModal(f, "dismiss") }, "Dismiss") : null,
-            st === "open" ? h("button", { type: "button", class: "btn primary sm", onclick: () => flagModal(f, "resolve") }, "Mark fixed") : null)),
+            // one primary (Mark fixed); Open page and Dismiss sit in the ⋯ menu
+            st === "open" ? h("button", { type: "button", class: "btn primary sm", onclick: () => flagModal(f, "resolve") }, "Mark fixed") : null,
+            (safeUrl(f.lp_url) || st === "open") ? K.rowMenu([
+              safeUrl(f.lp_url) ? { label: "Open page", onClick: () => window.open(safeUrl(f.lp_url), "_blank", "noopener") } : null,
+              st === "open" ? { label: "Dismiss", onClick: () => flagModal(f, "dismiss") } : null,
+            ], "More for this flag") : null)),
         h("div", { class: "coh-quotes" },
           h("blockquote", { class: "coh-q" }, h("small", null, "The ad says"), h("p", null, `"${clean(f.ad_quote)}"`)),
           h("blockquote", { class: "coh-q" }, h("small", null, `The page says${f.page_type ? ` (${clean(f.page_type)} page)` : ""}`), h("p", null, `"${clean(f.page_quote)}"`))),
@@ -241,12 +250,12 @@
       title: `Ads not judged (${rows.length})`,
       span: 12,
       help: "Ads with no copy are skipped. Unreadable pages are tried again next check.",
-      body: h("div", { class: "coh-tw" }, h("table", { class: "t" },
+      body: K.disclose({ summary: "Show the list", body: h("div", { class: "coh-tw" }, h("table", { class: "t" },
         h("thead", null, h("tr", null, h("th", null, "Ad"), h("th", null, "Result"), h("th", null, "Why"))),
         h("tbody", null, rows.slice(0, 30).map((u) => h("tr", null,
           h("td", null, h("strong", null, clean(u.ad_name || u.key)), h("div", { class: "muted coh-small" }, clean(u.campaign_name || ""))),
           h("td", null, K.chip(label[u.result] || u.result, u.result === "error" ? "attention" : "line")),
-          h("td", { class: "coh-small" }, u.note ? K.help(clean(u.note)) : "-")))))),
+          h("td", { class: "coh-small" }, u.note ? K.help(clean(u.note)) : "-")))))) }),
     });
   }
 
@@ -291,13 +300,13 @@
       title: `Activity (${events.length})`,
       span: 12,
       help: "Fixes, dismissals and handoffs across the desks.",
-      body: h("div", { class: "coh-feed" }, events.map((ev) => h("div", { class: "coh-ev-row" },
+      body: K.disclose({ summary: "Show the activity", body: h("div", { class: "coh-feed" }, events.map((ev) => h("div", { class: "coh-ev-row" },
         h("div", { class: "coh-ev-main" },
           h("div", { class: "coh-ev-top" },
             K.chip(clean(ev.event_type || "sync"), ev.event_type === "coherence_resolved" ? "good" : "line"),
             h("span", { class: "coh-ev-route" }, `${clean(ev.source_desk || "desk")} -> ${clean(ev.target_desk || "brand_brain")}`),
             ev.summary ? K.help(clean(ev.summary)) : null)),
-        h("span", { class: "coh-ev-time num" }, when(ev.at))))),
+        h("span", { class: "coh-ev-time num" }, when(ev.at))))) }),
     });
   }
 
@@ -305,7 +314,7 @@
     if (!ROOT || !S.data) return;
     const d = S.data;
     const wrap = h("div", { class: "coh-wrap" }, headerTakeaway(d));
-    K.layout(wrap, "coherence", [statusCard(d), flagsCard(d), notJudgedCard(d), legacyCard(d), signalsCard(d), feedCard(d)].filter(Boolean));
+    K.layout(wrap, "coherence", [flagsCard(d), statusCard(d), notJudgedCard(d), legacyCard(d), signalsCard(d), feedCard(d)].filter(Boolean));
     ROOT.replaceChildren(wrap);
     schedulePoll();
   }

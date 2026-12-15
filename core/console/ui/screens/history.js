@@ -94,10 +94,11 @@
       status: d.has_pdf ? `${built}, PDF ready` : `${built}, page only`,
       verdict: c.known ? (ok(t.profit) && t.profit < 0 ? "bad" : "good") : "neutral",
       action: { label: "Download PDF", onClick: downloadPdf },
-      tools: [
-        h("button", { type: "button", class: "btn line sm", disabled: S.busy || null, onclick: rebuild }, S.busy ? "Building…" : "Rebuild"),
-        h("button", { type: "button", class: "btn line sm", onclick: openPage }, "Open page"),
-      ],
+      // Download PDF is the one action; Rebuild and Open page are secondary, in one ⋯ menu
+      tools: [K.rowMenu([
+        { label: S.busy ? "Building…" : "Rebuild", hint: "From the data already synced", disabled: S.busy || false, onClick: rebuild },
+        { label: "Open page", hint: "The page the PDF is printed from", onClick: openPage },
+      ], "More report actions")],
     });
   }
 
@@ -158,8 +159,7 @@
 
   function previewCard() {
     return K.card({ id: "preview", title: "The full report", span: 12,
-      help: "The page the PDF is printed from. Open it to read or print.",
-      tools: [h("button", { type: "button", class: "btn text sm", onclick: openPage }, "Open page")],
+      help: "The page the PDF is printed from. Open page is in the ⋯ menu at the top.",
       body: h("iframe", { class: "hx-frame", src: `/api/desk/history/html?t=${encodeURIComponent((S.data || {}).built_at || "")}`, title: "Account history report", loading: "lazy" }) });
   }
 

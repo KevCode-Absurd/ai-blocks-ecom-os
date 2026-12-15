@@ -207,6 +207,9 @@
     draw();
   }
 
+  // PRD 26: a line of copy copies itself on click, so rows carry no Copy button (each card keeps one "Copy all")
+  const copyCell = (text, label, content) => h("button", { type: "button", class: "cgc-copy", title: "Click to copy", onclick: () => copyText(text, label) }, content);
+
   function meterNode(len, limit) {
     const n = Number(len || 0);
     const lim = Number(limit || 30);
@@ -264,10 +267,7 @@
           sub: `${vel.video_google_count || 0}/${vel.video_target || 5} video · ${vel.copy_packs_count || 0} pack(s)`,
         },
       ],
-      tools: [
-        h("a", { class: "btn line sm", href: "#google-keywords" }, "Keywords Desk"),
-        h("a", { class: "btn line sm", href: "#google-audit" }, "RSA Audit"),
-      ],
+      // PRD 26: Keywords and the RSA audit are places in the sidebar, so no link buttons here
     });
   }
 
@@ -279,7 +279,7 @@
           K.chip("Prefilled from Google Desk", "good"),
           h("span", null, S.handoffBanner.source)),
         h("div", { class: "cgc-handoff-s" }, noEmDash(S.handoffBanner.summary).split(" · ").slice(0, 3).join(" · "))),
-      h("button", { type: "button", class: "btn line sm", onclick: dismissHandoffBanner }, "Dismiss"));
+      h("button", { type: "button", class: "btn ghost sm cgc-x", "aria-label": "Dismiss", title: "Dismiss", onclick: dismissHandoffBanner }, "×"));
   }
 
   function generatorCard(d) {
@@ -535,9 +535,9 @@
       tools: [
         h("button", {
           type: "button",
-          class: "btn line sm",
+          class: "btn text sm",
           onclick: () => copyText(hls.map((x) => x.text).join("\n"), "All 15 headlines"),
-        }, "Copy All 15"),
+        }, "Copy all"),
       ],
       body: h("div", { class: "cgc-tw" },
         h("table", { class: "led cgc-tbl" },
@@ -546,19 +546,13 @@
             h("th", null, "Headline"),
             h("th", { class: "n" }, "Chars"),
             h("th", null, "Angle"),
-            h("th", null, "Pin"),
-            h("th", null, "Copy"))),
+            h("th", null, "Pin"))),
           h("tbody", null, hls.map((hl, idx) => h("tr", null,
             h("td", { class: "num" }, String(idx + 1)),
-            h("td", null, h("b", null, noEmDash(hl.text))),
+            h("td", null, copyCell(hl.text, `Headline ${idx + 1}`, h("b", null, noEmDash(hl.text)))),
             h("td", { class: "n" }, meterNode(hl.chars ?? String(hl.text || "").length, hl.limit || 30)),
             h("td", null, K.chip(noEmDash(hl.angle || "Angle"), "neutral")),
-            h("td", null, K.chip(noEmDash(hl.pin || "Unpinned"), hl.pin && hl.pin !== "Unpinned" ? "good" : "line")),
-            h("td", null, h("button", {
-              type: "button",
-              class: "btn line sm",
-              onclick: () => copyText(hl.text, `Headline ${idx + 1}`),
-            }, "Copy"))))))),
+            h("td", null, K.chip(noEmDash(hl.pin || "Unpinned"), hl.pin && hl.pin !== "Unpinned" ? "good" : "line"))))))),
     });
 
     const descCard = K.card({
@@ -569,9 +563,9 @@
       tools: [
         h("button", {
           type: "button",
-          class: "btn line sm",
+          class: "btn text sm",
           onclick: () => copyText(descs.map((x) => x.text).join("\n"), "All descriptions"),
-        }, "Copy All"),
+        }, "Copy all"),
       ],
       body: h("div", { class: "cgc-tw" },
         h("table", { class: "led cgc-tbl" },
@@ -580,19 +574,13 @@
             h("th", null, "Description"),
             h("th", { class: "n" }, "Chars"),
             h("th", null, "Angle"),
-            h("th", null, "Pin"),
-            h("th", null, "Copy"))),
+            h("th", null, "Pin"))),
           h("tbody", null, descs.map((ds, idx) => h("tr", null,
             h("td", { class: "num" }, String(idx + 1)),
-            h("td", null, noEmDash(ds.text)),
+            h("td", null, copyCell(ds.text, `Description ${idx + 1}`, noEmDash(ds.text))),
             h("td", { class: "n" }, meterNode(ds.chars ?? String(ds.text || "").length, ds.limit || 90)),
             h("td", null, K.chip(noEmDash(ds.angle || "Benefit"), "neutral")),
-            h("td", null, K.chip(noEmDash(ds.pin || "Unpinned"), ds.pin && ds.pin !== "Unpinned" ? "good" : "line")),
-            h("td", null, h("button", {
-              type: "button",
-              class: "btn line sm",
-              onclick: () => copyText(ds.text, `Description ${idx + 1}`),
-            }, "Copy"))))))),
+            h("td", null, K.chip(noEmDash(ds.pin || "Unpinned"), ds.pin && ds.pin !== "Unpinned" ? "good" : "line"))))))),
     });
 
     return [hlCard, descCard];
@@ -609,9 +597,9 @@
       tools: [
         h("button", {
           type: "button",
-          class: "btn line sm",
+          class: "btn text sm",
           onclick: () => copyText(lhs.map((x) => x.text).join("\n"), "Long headlines"),
-        }, "Copy All 5"),
+        }, "Copy all"),
       ],
       body: h("div", { class: "cgc-tw" },
         h("table", { class: "led cgc-tbl" },
@@ -619,18 +607,12 @@
             h("th", null, "#"),
             h("th", null, "Long Headline"),
             h("th", { class: "n" }, "Chars"),
-            h("th", null, "Angle"),
-            h("th", null, "Copy"))),
+            h("th", null, "Angle"))),
           h("tbody", null, lhs.map((lh, idx) => h("tr", null,
             h("td", { class: "num" }, String(idx + 1)),
-            h("td", null, h("b", null, noEmDash(lh.text))),
+            h("td", null, copyCell(lh.text, `Long headline ${idx + 1}`, h("b", null, noEmDash(lh.text)))),
             h("td", { class: "n" }, meterNode(lh.chars ?? String(lh.text || "").length, lh.limit || 90)),
-            h("td", null, K.chip(noEmDash(lh.angle || "Benefit"), "neutral")),
-            h("td", null, h("button", {
-              type: "button",
-              class: "btn line sm",
-              onclick: () => copyText(lh.text, `Long headline ${idx + 1}`),
-            }, "Copy"))))))),
+            h("td", null, K.chip(noEmDash(lh.angle || "Benefit"), "neutral"))))))),
     });
   }
 
@@ -643,10 +625,15 @@
       title: "Sitelinks (4) & Callouts (4)",
       span: 12,
       sub: "Sitelink title <=25, desc1/desc2 <=35 · Callouts <=25",
+      tools: [h("button", {
+        type: "button",
+        class: "btn text sm",
+        onclick: () => copyText([...sls.map((sl) => `${sl.title}\n${sl.desc1}\n${sl.desc2}`), "", ...cos].join("\n\n"), "Sitelinks and callouts"),
+      }, "Copy all")],
       body: h("div", null,
         h("div", { class: "cgc-sl-grid" }, sls.map((sl, idx) => h("article", { class: "cgc-sl-card" },
           h("div", { class: "cgc-sl-head" },
-            h("b", { style: { fontSize: "13px" } }, noEmDash(sl.title)),
+            copyCell(`${sl.title}\n${sl.desc1}\n${sl.desc2}`, `Sitelink ${idx + 1}`, h("b", { style: { fontSize: "13px" } }, noEmDash(sl.title))),
             meterNode(String(sl.title || "").length, 25)),
           h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", fontSize: "12px", color: "var(--text-2)" } },
             h("span", null, noEmDash(sl.desc1)),
@@ -655,22 +642,12 @@
             h("span", null, noEmDash(sl.desc2)),
             meterNode(String(sl.desc2 || "").length, 35)),
           h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", paddingTop: "4px", borderTop: "1px solid var(--line)" } },
-            h("code", { style: { fontSize: "11px", color: "var(--faint)" } }, noEmDash(sl.url_hint || "/")),
-            h("button", {
-              type: "button",
-              class: "btn line sm",
-              onclick: () => copyText(`${sl.title}\n${sl.desc1}\n${sl.desc2}`, `Sitelink ${idx + 1}`),
-            }, "Copy"))))),
+            h("code", { style: { fontSize: "11px", color: "var(--faint)" } }, noEmDash(sl.url_hint || "/")))))),
         h("div", { class: "cgc-co-grid" },
           h("span", { style: { font: "600 11.5px var(--sans)", color: "var(--muted)", textTransform: "uppercase" } }, "Callouts"),
           cos.map((co, idx) => h("div", { class: "cgc-co-item" },
-            h("span", null, noEmDash(co)),
-            meterNode(String(co || "").length, 25),
-            h("button", {
-              type: "button",
-              class: "btn text sm",
-              onclick: () => copyText(co, `Callout ${idx + 1}`),
-            }, "Copy"))))),
+            copyCell(co, `Callout ${idx + 1}`, noEmDash(co)),
+            meterNode(String(co || "").length, 25))))),
     });
   }
 
@@ -689,17 +666,12 @@
         return h("div", { class: "cgc-shop-row" },
           h("div", { style: { flex: "1", minWidth: "240px" } },
             h("div", { style: { fontSize: "11px", fontWeight: 600, color: "var(--faint)", marginBottom: "4px" } }, `Variant ${idx + 1}`),
-            h("div", { style: { fontSize: "13px", lineHeight: "1.45" } },
+            copyCell(clean, `Shopping title ${idx + 1}`, h("span", { style: { fontSize: "13px", lineHeight: "1.45" } },
               h("span", { class: "cgc-zone70" }, z70),
               rest ? h("span", { class: "cgc-zone-mark" }, "70c") : null,
-              rest ? h("span", { class: "cgc-zone-rest" }, rest) : null)),
+              rest ? h("span", { class: "cgc-zone-rest" }, rest) : null))),
           h("div", { style: { display: "flex", alignItems: "center", gap: "8px" } },
-            meterNode(clean.length, 150),
-            h("button", {
-              type: "button",
-              class: "btn line sm",
-              onclick: () => copyText(clean, `Shopping title ${idx + 1}`),
-            }, "Copy")));
+            meterNode(clean.length, 150)));
       })),
     });
   }

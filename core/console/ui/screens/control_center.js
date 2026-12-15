@@ -197,8 +197,7 @@
       const issuesBox = H.issues.length
         ? h("section", { class: "cc-issues" },
             h("div", { class: "cc-issues-hd" },
-              h("h3", null, h("i", { class: ["cc-dot", H.overall] }), `${H.issues.length} item${H.issues.length > 1 ? "s" : ""} needing attention`),
-              h("span", { style: { fontSize: "12px", color: "var(--muted)" } }, "Fix directly in-app — no terminal needed")),
+              h("h3", null, h("i", { class: ["cc-dot", H.overall] }), `${H.issues.length} item${H.issues.length > 1 ? "s" : ""} needing attention`)),
             h("div", { class: "cc-issue-list" }, H.issues.map((it) =>
               h("div", { class: ["cc-issue-row", it.severity] },
                 h("div", { class: "cc-issue-main" },
@@ -216,8 +215,7 @@
                 }, it.fix_label || "Fix →")))))
         : h("section", { class: "cc-issues" },
             h("div", { class: "cc-issues-hd" },
-              h("h3", null, h("i", { class: "cc-dot ok" }), "All systems healthy — zero broken connectors or stale gates"),
-              h("button", { type: "button", class: "btn line sm", onclick: (e) => runSync("live", e.currentTarget) }, "Refresh live")));
+              h("h3", null, h("i", { class: "cc-dot ok" }), "All systems healthy: zero broken connectors or stale gates")));
 
       const flowGrid = h("div", { class: "cc-flow-grid" }, F.stages.map((st) =>
         h("div", { class: "cc-stage" },
@@ -239,15 +237,26 @@
         const cfg = selNode.config || {};
         const schedIn = h("input", { type: "text", value: cfg.schedule || "" });
         const routeIn = h("input", { type: "text", value: cfg.route || "" });
-        const enSel = h("select", null,
-          h("option", { value: "true", selected: cfg.enabled !== false || null }, "Enabled"),
-          h("option", { value: "false", selected: cfg.enabled === false || null }, "Paused"));
+        // Enabled / Paused is an on/off choice, so a switch (PRD 26)
+        const enBox = h("div");
+        const enSw = UI.charts.toggle(enBox, { on: cfg.enabled !== false, label: "Enabled (off pauses it)" });
+        const nodeMore = [
+          { label: selNode.sync_action === "mcp" ? "Manage MCPs" : selNode.sync_action === "agents" ? "Open Agent Command" : "Sync / Run now",
+            onClick: () => {
+              if (selNode.sync_action === "mcp") { S.tab = "mcp"; ensureTab("mcp").then(draw); }
+              else if (selNode.sync_action === "agents") { location.hash = "#agent-os"; }
+              else runSync(selNode.sync_action || "live", null);
+            } },
+          (cfg.env_keys && cfg.env_keys.length)
+            ? { label: `Edit ${cfg.env_keys[0]}`, onClick: () => { S.tab = "env"; S.highlightKey = cfg.env_keys[0]; ensureTab("env").then(draw); } }
+            : null,
+        ];
         insp = h("div", { class: "cc-inspector" },
           h("div", { class: "cc-field" },
             h("label", null, "Selected flow node"),
             h("div", { style: { fontSize: "14px", fontWeight: "600", padding: "6px 0", display: "flex", alignItems: "center", gap: "8px" } },
               h("i", { class: ["cc-dot", selNode.status] }), selNode.label)),
-          h("div", { class: "cc-field" }, h("label", null, "Status"), enSel),
+          h("div", { class: "cc-field" }, h("label", null, "Status"), enBox),
           h("div", { class: "cc-field" }, h("label", null, "Schedule / Trigger"), schedIn),
           h("div", { class: "cc-field" }, h("label", null, "Route / Engine"), routeIn),
           h("div", { class: "cc-actions" },
@@ -258,7 +267,7 @@
                 try {
                   const r = await api("/api/desk/control/flow/node", {
                     method: "POST",
-                    body: { id: selNode.id, enabled: enSel.value === "true", schedule: schedIn.value.trim(), route: routeIn.value.trim() },
+                    body: { id: selNode.id, enabled: enSw.get(), schedule: schedIn.value.trim(), route: routeIn.value.trim() },
                   });
                   S.flow = r.flow;
                   toast(`Updated ${selNode.label} configuration.`, "ok");
@@ -266,22 +275,7 @@
                 } catch (e) { toast(e.message, "err"); }
               },
             }, "Save node"),
-            h("button", {
-              type: "button",
-              class: "btn line sm",
-              onclick: (e) => {
-                if (selNode.sync_action === "mcp") { S.tab = "mcp"; ensureTab("mcp").then(draw); }
-                else if (selNode.sync_action === "agents") { location.hash = "#agent-os"; }
-                else runSync(selNode.sync_action || "live", e.currentTarget);
-              },
-            }, selNode.sync_action === "mcp" ? "Manage MCPs →" : selNode.sync_action === "agents" ? "Open Agent Command →" : "Sync / Run Now"),
-            (cfg.env_keys && cfg.env_keys.length)
-              ? h("button", {
-                  type: "button",
-                  class: "btn text sm",
-                  onclick: () => { S.tab = "env"; S.highlightKey = cfg.env_keys[0]; ensureTab("env").then(draw); },
-                }, `Edit ${cfg.env_keys[0]} →`)
-              : null));
+            K.rowMenu(nodeMore, `More for ${selNode.label}`)));
       }
 
       return h("div", { class: "cc-shell" },
@@ -289,10 +283,9 @@
         h("section", { class: "cc-flow-wrap" },
           h("div", { class: "cc-card-hd" },
             h("div", null,
-              h("h3", null, "Live Signal & Agent Flow Map"),
-              h("p", { style: { margin: "2px 0 0", fontSize: "12px", color: "var(--muted)" } }, "Click any node to edit its schedule, route, or API keys — or trigger an immediate sync.")),
+              h("h3", null, "Live Signal & Agent Flow Map", K.help("Click any node to edit its schedule, route or API keys, or to run it now."))),
+            // live data refreshes from the tape at the top; the orchestrator cycle is a distinct job
             h("div", { class: "cc-actions" },
-              h("button", { type: "button", class: "btn line sm", onclick: (e) => runSync("live", e.currentTarget) }, "Sync Live Now"),
               h("button", { type: "button", class: "btn primary sm", onclick: (e) => runSync("agents", e.currentTarget) }, "Run Orchestrator Cycle"))),
           flowGrid,
           insp));
@@ -386,8 +379,7 @@
       const oauthBar = oauthProvs.length
         ? h("section", { class: "cc-card" },
             h("div", { class: "cc-card-hd" },
-              h("h3", null, "1-Click OAuth & Token Expiry Monitor"),
-              h("span", { style: { fontSize: "12px", color: "var(--muted)" } }, "Proactive expiry alerts surface automatically in the shell Health Pill")),
+              h("h3", null, "1-Click OAuth & Token Expiry Monitor", K.help("Expiry alerts show in the Health Pill at the top."))),
             h("div", { class: "cc-sync-grid" }, oauthProvs.map((p) =>
               h("div", { class: "cc-sync-tile" },
                 h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" } },
@@ -399,8 +391,8 @@
         : null;
       const topBar = h("div", { class: "cc-card-hd" },
         h("div", null,
-          h("h3", null, `Private API Keys & .env Vault (${E.set_count}/${E.total} configured)`),
-          h("p", { style: { margin: "2px 0 0", fontSize: "12px", color: "var(--muted)" } }, "Stored locally in this brand's .env with automatic .bak backups. Raw secret values are never sent back to the browser.")),
+          h("h3", null, `Private API Keys & .env Vault (${E.set_count}/${E.total} configured)`,
+            K.help("Stored locally in this brand's .env with automatic .bak backups. Raw secret values are never sent back to the browser."))),
         h("div", { class: "cc-actions" },
           h("button", { type: "button", class: "btn primary sm", onclick: openAddKeyModal }, "+ Add Custom Key")));
 
@@ -439,30 +431,24 @@
                     } catch (err) { toast(err.message, "err"); e.currentTarget.disabled = false; }
                   },
                 }, "Save"),
-                h("button", {
-                  type: "button",
-                  class: "btn line sm",
-                  onclick: async () => {
+                K.rowMenu([
+                  { label: "Test", hint: "Checks the saved value works", onClick: async () => {
                     try {
                       const r = await api("/api/desk/control/test", { method: "POST", body: { target: item.name } });
                       toast(r.detail, r.ok ? "ok" : "warn");
                     } catch (err) { toast(err.message, "err"); }
-                  },
-                }, "Test"),
-                item.set && item.source === "brand"
-                  ? h("button", {
-                      type: "button",
-                      class: "btn text sm",
-                      onclick: async () => {
+                  } },
+                  item.set && item.source === "brand"
+                    ? { label: "Clear", danger: true, onClick: async () => {
                         if (!confirm(`Remove ${item.name} from this brand's .env?`)) return;
                         try {
                           await api("/api/desk/control/env/delete", { method: "POST", body: { key: item.name } });
                           toast(`Removed ${item.name}.`, "ok");
                           await loadAll();
                         } catch (err) { toast(err.message, "err"); }
-                      },
-                    }, "Clear")
-                  : null),
+                      } }
+                    : null,
+                ], `More for ${item.name}`)),
               h("div", { class: "cc-env-hint" }, item.hint));
           }))));
 
@@ -473,8 +459,7 @@
       const M = S.mcp || { servers: [], imported: [] };
       const topBar = h("div", { class: "cc-card-hd" },
         h("div", null,
-          h("h3", null, "Native MCP Server Registry"),
-          h("p", { style: { margin: "2px 0 0", fontSize: "12px", color: "var(--muted)" } }, "Add, edit, toggle, and probe HTTP, SSE, or local Stdio MCP servers directly inside AI Blocks D2C Town with zero Claude Code setup required.")),
+          h("h3", null, "Native MCP Server Registry", K.help("Add, edit, turn on or off, and probe HTTP, SSE or local Stdio MCP servers. No Claude Code setup needed."))),
         h("div", { class: "cc-actions" },
           h("button", { type: "button", class: "btn primary sm", onclick: () => openMcpModal(null) }, "+ Add MCP Server")));
 
@@ -498,33 +483,26 @@
           srv.notes ? h("div", { style: { fontSize: "12px", color: "var(--muted)" } }, srv.notes) : null,
           h("div", { class: "cc-actions", style: { marginTop: "auto", paddingTop: "4px" } },
             h("button", { type: "button", class: "btn primary sm", onclick: () => openMcpModal(srv) }, "Edit"),
-            h("button", { type: "button", class: "btn line sm", onclick: () => openMcpPlayground(srv) }, "Tools Playground"),
-            h("button", {
-              type: "button",
-              class: "btn line sm",
-              onclick: async (e) => {
-                e.currentTarget.disabled = true;
+            K.rowMenu([
+              { label: "Tools Playground", hint: "Call a tool and see the JSON", onClick: () => openMcpPlayground(srv) },
+              { label: "Test", hint: "Probe the server now", onClick: async () => {
                 try {
                   const r = await api("/api/desk/control/mcp/test", { method: "POST", body: { id: srv.id } });
                   toast(`${srv.name}: ${r.probe.detail}`, r.ok ? "ok" : "warn", { ms: 5000 });
                   await loadAll();
-                } catch (err) { toast(err.message, "err"); e.currentTarget.disabled = false; }
-              },
-            }, "Test"),
-            !srv.is_template
-              ? h("button", {
-                  type: "button",
-                  class: "btn text sm",
-                  onclick: async () => {
+                } catch (err) { toast(err.message, "err"); }
+              } },
+              !srv.is_template
+                ? { label: "Delete", danger: true, onClick: async () => {
                     if (!confirm(`Delete MCP server "${srv.name}"?`)) return;
                     try {
                       await api("/api/desk/control/mcp/delete", { method: "POST", body: { id: srv.id } });
                       toast(`Deleted ${srv.name}.`, "ok");
                       await loadAll();
                     } catch (err) { toast(err.message, "err"); }
-                  },
-                }, "Delete")
-              : null));
+                  } }
+                : null,
+            ], `More for ${srv.name}`)));
       }));
 
       return h("div", { class: "cc-shell" }, topBar, cards);
@@ -532,33 +510,33 @@
 
     function renderGuardrailsTab() {
       const g = (S.guardrails && S.guardrails.guardrails) || { control_mode: "dry_run", max_daily_spend_delta_pct: 20, roas_kill_floor: 1.8, max_auto_actions_per_day: 3, require_simulator_positive: true, pause_on_stockout_days: 5 };
-      const modeSel = h("select", { class: "field" }, [
-        ["dry_run", "Dry Run (Propose & Ask — Zero Live Ad Spend Writes)"],
-        ["live_publish", "Live Publish (Requires CONFIRM LIVE gate)"],
-      ].map(([v, l]) => h("option", { value: v, selected: g.control_mode === v || null }, l)));
-      const stepIn = h("input", { class: "field", type: "number", min: "5", max: "50", value: String(g.max_daily_spend_delta_pct) });
-      const floorIn = h("input", { class: "field", type: "number", step: "0.1", min: "0.5", max: "10", value: String(g.roas_kill_floor) });
-      const maxActIn = h("input", { class: "field", type: "number", min: "0", max: "25", value: String(g.max_auto_actions_per_day) });
-      const stockIn = h("input", { class: "field", type: "number", min: "1", max: "30", value: String(g.pause_on_stockout_days) });
-      const simChk = h("input", { type: "checkbox", checked: g.require_simulator_positive !== false || null });
+      // PRD 26: dry run vs live is an on/off switch; the bounded thresholds are sliders that show their value
+      const clampNum = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+      const modeBox = h("div");
+      const liveSw = UI.charts.toggle(modeBox, { on: g.control_mode === "live_publish", label: "Live publish" });
+      const stepBox = h("div"), floorBox = h("div"), maxActBox = h("div"), stockBox = h("div");
+      const stepIn = UI.charts.slider(stepBox, { min: 5, max: 50, step: 1, value: clampNum(g.max_daily_spend_delta_pct, 5, 50, 20), label: "Max daily spend change", fmt: (v) => v + "%" });
+      const floorIn = UI.charts.slider(floorBox, { min: 0.5, max: 10, step: 0.1, value: clampNum(g.roas_kill_floor, 0.5, 10, 1.8), label: "ROAS kill floor", fmt: (v) => (+v).toFixed(1) + "×" });
+      const maxActIn = UI.charts.slider(maxActBox, { min: 0, max: 25, step: 1, value: clampNum(g.max_auto_actions_per_day, 0, 25, 3), label: "Max auto actions a day", fmt: (v) => String(v) });
+      const stockIn = UI.charts.slider(stockBox, { min: 1, max: 30, step: 1, value: clampNum(g.pause_on_stockout_days, 1, 30, 5), label: "Auto pause when stock lasts under", fmt: (v) => v + (v === 1 ? " day" : " days") });
+      const simBox = h("div");
+      const simSw = UI.charts.toggle(simBox, { on: g.require_simulator_positive !== false, label: "Require a positive Simulator forecast" });
 
       const guardCard = h("section", { class: "cc-card" },
         h("div", { class: "cc-card-hd" },
           h("h3", null, "Agent Guardrails & Budget Circuit-Breaker"),
           h("span", { class: "cc-tag" }, g.control_mode === "live_publish" ? "LIVE PUBLISH" : "DRY-RUN SAFE")),
         h("div", { class: "cc-inspector" },
-          h("div", { class: "cc-field" }, h("label", null, "Execution Mode"), modeSel),
-          h("div", { class: "cc-field" }, h("label", null, "Max Daily Spend Delta (%)"), stepIn),
-          h("div", { class: "cc-field" }, h("label", null, "ROAS Kill Floor (×)"), floorIn),
-          h("div", { class: "cc-field" }, h("label", null, "Max Auto-Actions / Day"), maxActIn),
-          h("div", { class: "cc-field" }, h("label", null, "Auto-Pause on Stockout (< N days)"), stockIn),
-          h("label", { style: { display: "flex", alignItems: "center", gap: "8px", fontSize: "12.5px" } }, simChk, "Require Simulator positive forecast")),
+          h("div", { class: "cc-field" }, h("label", null, "Execution Mode", K.help("Off is Dry Run: the agent proposes and asks, with no live ad spend writes. On needs you to type CONFIRM LIVE when you save.")), modeBox),
+          stepBox, floorBox, maxActBox, stockBox,
+          simBox),
         h("div", { class: "cc-actions" },
           h("button", {
             type: "button", class: "btn primary sm",
             onclick: async () => {
               let confirmPhrase = "";
-              if (modeSel.value === "live_publish" && g.control_mode !== "live_publish") {
+              const mode = liveSw.get() ? "live_publish" : "dry_run";
+              if (mode === "live_publish" && g.control_mode !== "live_publish") {
                 confirmPhrase = prompt('Type "CONFIRM LIVE" to enable live publish mode:') || "";
                 if (confirmPhrase.trim().toUpperCase() !== "CONFIRM LIVE") { toast("Live publish cancelled.", "warn"); return; }
               }
@@ -566,12 +544,12 @@
                 await api("/api/desk/control/guardrails", {
                   method: "POST",
                   body: {
-                    control_mode: modeSel.value,
-                    max_daily_spend_delta_pct: parseInt(stepIn.value, 10) || 20,
-                    roas_kill_floor: parseFloat(floorIn.value) || 1.8,
-                    max_auto_actions_per_day: parseInt(maxActIn.value, 10) || 3,
-                    pause_on_stockout_days: parseInt(stockIn.value, 10) || 5,
-                    require_simulator_positive: simChk.checked,
+                    control_mode: mode,
+                    max_daily_spend_delta_pct: Math.round(stepIn.get()) || 20,
+                    roas_kill_floor: Math.round(floorIn.get() * 10) / 10 || 1.8,
+                    max_auto_actions_per_day: Math.round(maxActIn.get()),
+                    pause_on_stockout_days: Math.round(stockIn.get()) || 5,
+                    require_simulator_positive: simSw.get(),
                     confirm_phrase: confirmPhrase,
                   },
                 });
@@ -584,14 +562,12 @@
       const cfgs = (S.configs && S.configs.configs) || [];
       const cfgCard = h("section", { class: "cc-card" },
         h("div", { class: "cc-card-hd" },
-          h("h3", null, "Inline Workspace & Config Editor (Zero YAML CLI)"),
-          h("span", { style: { fontSize: "12px", color: "var(--muted)" } }, "Every save validates YAML, writes a .bak snapshot, and logs to Audit Undo")),
+          h("h3", null, "Inline Workspace & Config Editor", K.help("Every save validates the YAML, writes a .bak snapshot, and logs to Audit & Undo."))),
         h("div", { class: "cc-sync-grid" }, cfgs.map((c) =>
           h("div", { class: "cc-sync-tile" },
             h("div", { style: { display: "flex", justifyContent: "space-between", gap: "6px", alignItems: "center" } },
-              h("h4", null, c.label),
+              h("h4", null, c.label, c.hint ? K.help(c.hint) : null),
               h("span", { class: "cc-tag" }, c.name)),
-            h("p", null, c.hint),
             h("div", { class: "cc-actions", style: { marginTop: "auto" } },
               h("button", {
                 type: "button", class: "btn primary sm",
@@ -717,16 +693,13 @@
 
       const modeCard = h("section", { class: "cc-card" },
         h("div", { class: "cc-card-hd" },
-          h("h3", null, "Where AI Blocks D2C Town Runs: Local Computer vs. 24/7 Cloud"),
+          h("h3", null, "Where AI Blocks D2C Town Runs", K.help("Keep everything on this computer for free, or turn on 24/7 Cloud so syncs, the nightly close and your Always-On agent run while your laptop is off.")),
           h("span", { class: ["cc-tag", isCloud ? "ok" : ""] }, isCloud ? `24/7 Cloud (${cfg.provider})` : "Local Only ($0/mo)")),
-        h("p", { style: { margin: "0 0 12px", fontSize: "12.5px", color: "var(--muted)" } },
-          "Keep everything on this computer for free, or turn on 24/7 Cloud so yesterday + today syncs, nightly close, and your Always-On agent run automatically even while your laptop is shut off."),
         h("div", { class: "cc-cloud-modes" },
           h("div", { class: ["cc-cloud-mode", !isCloud && "on"] },
             h("div", { class: "cc-cloud-mode-hd" },
-              h("h4", null, "Run Locally (Default)"),
+              h("h4", null, "Run Locally (Default)", K.help("The DuckDB warehouse, syncs and AI runs stay on this computer. Data refreshes when you open the app or press Refresh.")),
               h("span", { class: "cc-tag" }, "$0 / mo")),
-            h("p", null, "DuckDB warehouse, syncs, and AI runs stay on this computer. Data refreshes when you open the app or press Refresh."),
             h("button", {
               type: "button",
               class: !isCloud ? "btn line sm" : "btn primary sm",
@@ -735,9 +708,8 @@
             }, !isCloud ? "Active Mode" : "Switch to Local Only")),
           h("div", { class: ["cc-cloud-mode", isCloud && "on"] },
             h("div", { class: "cc-cloud-mode-hd" },
-              h("h4", null, "Turn On 24/7 Cloud"),
+              h("h4", null, "Turn On 24/7 Cloud", K.help("Runs 24/7 in the cloud with NVMe DuckDB, free Cloudflare R2 warehouse storage (10 GB, $0 egress) and automated Cron syncs.")),
               h("span", { class: "cc-tag" }, "~$0.35 - $2/mo extra on Cloudflare")),
-            h("p", null, "Runs 24/7 in the cloud with NVMe DuckDB + free Cloudflare R2 warehouse storage (10 GB, $0 egress) and automated Cron syncs."),
             h("button", {
               type: "button",
               class: isCloud ? "btn line sm" : "btn primary sm",
@@ -765,11 +737,9 @@
       const activeProv = providers.find((p) => p.id === cfg.provider) || providers[0];
       const connCard = h("section", { class: "cc-card" },
         h("div", { class: "cc-card-hd" },
-          h("h3", null, "Cloud Connection & R2 Warehouse Sync (connections.yaml)"),
+          h("h3", null, "Cloud Connection & R2 Warehouse Sync",
+            activeProv ? K.help(`${activeProv.name}: ${activeProv.summary} Warehouse: ${activeProv.warehouse}.`) : null),
           h("span", { class: "cc-tag num" }, `Warehouse: ${C.warehouse_mb || 0} MB ${C.fits_r2_free_tier_10gb ? "(fits 10 GB R2 free tier)" : ""}`)),
-        activeProv
-          ? h("p", { style: { margin: "0 0 12px", fontSize: "12.5px", color: "var(--muted)" } }, `${activeProv.name}: ${activeProv.summary} Warehouse: ${activeProv.warehouse}.`)
-          : null,
         h("div", { class: "cc-cloud-grid" },
           h("div", { class: "cc-field" }, h("label", null, "Cloud Provider"), provSel),
           h("div", { class: "cc-field" }, h("label", null, "Automated Sync Schedule"), schedSel),
@@ -804,19 +774,14 @@
               },
             }, e.currentTarget),
           }, "Save Cloud Connection"),
-          h("button", {
-            type: "button",
-            class: "btn line sm",
-            disabled: !C.r2_ready,
-            title: C.r2_ready ? "Checkpoint DuckDB + alwayson.db and upload snapshot to R2" : "Save Account ID, R2 Bucket, and R2 keys first",
-            onclick: (e) => triggerR2Sync("push", e.currentTarget),
-          }, "Push Warehouse to Cloud Now"),
-          h("button", {
-            type: "button",
-            class: "btn line sm",
-            disabled: !C.r2_ready,
-            onclick: (e) => triggerR2Sync("pull", e.currentTarget),
-          }, "Pull Snapshot from Cloud"),
+          K.rowMenu([
+            { label: "Push warehouse to cloud now", disabled: !C.r2_ready,
+              hint: C.r2_ready ? "Checkpoint DuckDB + alwayson.db and upload a snapshot to R2" : "Save Account ID, R2 Bucket, and R2 keys first",
+              onClick: () => triggerR2Sync("push", null) },
+            { label: "Pull snapshot from cloud", disabled: !C.r2_ready,
+              hint: C.r2_ready ? "Fetch the last R2 snapshot to this computer" : "Save Account ID, R2 Bucket, and R2 keys first",
+              onClick: () => triggerR2Sync("pull", null) },
+          ], "R2 snapshot actions"),
           snap.sha256_prefix
             ? h("span", { class: "cc-tag num", style: { marginLeft: "auto" } }, `Last R2 snapshot: ${snap.sha256_prefix} · ${snap.updated_at || ""}`)
             : null));
@@ -867,7 +832,14 @@
                   }, "Copy"))
               : null))));
 
-      return h("div", { class: "cc-shell" }, modeCard, connCard, readyCard, guideCard);
+      // PRD 26: setup detail is progressive. In local mode the cloud setup waits behind one row; the step-by-step
+      // guide is always behind its own row.
+      const guideRow = K.disclose({ summary: "Step-by-step setup", meta: `${steps.filter((s) => s.done).length}/${steps.length} complete`, body: guideCard });
+      if (!isCloud) {
+        return h("div", { class: "cc-shell" }, modeCard,
+          K.disclose({ summary: "Set up 24/7 Cloud", meta: `${checks.filter((c) => c.ok).length}/${checks.length} ready`, body: [connCard, readyCard, guideRow] }));
+      }
+      return h("div", { class: "cc-shell" }, modeCard, connCard, readyCard, guideRow);
     }
 
     function renderSyncTab() {
@@ -879,14 +851,11 @@
       ];
       return h("section", { class: "cc-card" },
         h("div", { class: "cc-card-hd" },
-          h("h3", null, "Manual Sync & Pipeline Triggers"),
-          h("div", { style: { display: "flex", gap: "8px", alignItems: "center" } },
-            h("button", { type: "button", class: "btn line sm", onclick: () => { S.tab = "cloud"; ensureTab("cloud").then(draw); } }, "Configure 24/7 Cloud →"),
-            h("button", { type: "button", class: "btn text sm", onclick: () => { S.tab = "env"; ensureTab("env").then(draw); } }, "API Keys & Connectors →"))),
+          // 24/7 Cloud and API Keys are sibling views in the path title and the sidebar, so no jump buttons here
+          h("h3", null, "Manual Sync & Pipeline Triggers")),
         h("div", { class: "cc-sync-grid" }, tiles.map((t) =>
           h("div", { class: "cc-sync-tile" },
-            h("h4", null, t.title),
-            h("p", null, t.desc),
+            h("h4", null, t.title, K.help(t.desc)),
             h("div", { style: { marginTop: "auto" } },
               h("button", { type: "button", class: "btn primary sm", onclick: (e) => runSync(t.mode, e.currentTarget) }, t.btn))))));
     }
@@ -907,27 +876,20 @@
           { id: "cc-mcp", label: "MCP Servers", value: M ? String(M.enabled_count) : "Open tab", sub: M ? `${(M.servers || []).length} registered` : "loads on demand" },
           { id: "cc-cloud", label: "Runtime Mode", value: cloudMode === "cloud" ? "24/7 Cloud" : "Local", sub: cloudMode === "cloud" ? ((C && C.config && C.config.provider) || "cloudflare") : "$0 on this PC" },
         ],
-        action: { label: "Sync Live Now", onClick: (e) => runSync("live", e && e.currentTarget) },
+        // no "Sync Live Now" here: the tape at the top refreshes live data, and Sync & Pipelines runs each job
       });
 
-      const auditCnt = ((S.audit && S.audit.entries) || []).length;
-      const tabDefs = [
-        ["flow", "Signal Flow & Health", H.issues && H.issues.length ? String(H.issues.length) : "OK", H.broken_count ? "bad" : "good"],
-        ["env", "API Keys & OAuth", E ? `${E.set_count}/${E.total}` : null, null],
-        ["mcp", "MCP Servers", M ? String(M.enabled_count) : null, null],
-        ["cloud", "24/7 Cloud & Local", cloudMode === "cloud" ? "Cloud" : "Local", cloudMode === "cloud" ? "good" : null],
-        ["guardrails", "Guardrails & Configs", null, null],
-        ["sync", "Sync & Pipelines", null, null],
-        ["audit", "Audit & Undo", auditCnt ? String(auditCnt) : null, null],
-      ];
-      const tabBar = h("div", { class: "cc-tabs", role: "tablist" }, tabDefs.map(([id, label, badge, tone]) =>
-        h("button", {
-          type: "button",
-          role: "tab",
-          class: ["cc-tab", S.tab === id && "on"],
-          "aria-selected": String(S.tab === id),
-          onclick: () => { S.tab = id; ensureTab(id).then(draw); },
-        }, label, badge ? h("span", { class: ["cc-badge", tone] }, badge) : null)));
+      // PRD 26: the screen's views are the last level of the path title and links in the sidebar, not a tab row
+      // (the counts the old tabs carried are in the takeaway numbers above)
+      const tabBar = K.views([
+        { value: "flow", label: "Signal Flow & Health" },
+        { value: "env", label: "API Keys & OAuth" },
+        { value: "mcp", label: "MCP Servers" },
+        { value: "cloud", label: "24/7 Cloud & Local" },
+        { value: "guardrails", label: "Guardrails & Configs" },
+        { value: "sync", label: "Sync & Pipelines" },
+        { value: "audit", label: "Audit & Undo" },
+      ], S.tab, (id) => { S.tab = id; ensureTab(id).then(draw); }, { label: "Control Plane views" }).el;
 
       const body = S.tab === "env" ? renderEnvTab()
         : S.tab === "mcp" ? renderMcpTab()

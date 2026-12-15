@@ -93,3 +93,7 @@
   .cvd-stepper { grid-template-columns:repeat(2, minmax(0, 1fr)); }
   .cvd-sheet-grid, .cvd-timeline { grid-template-columns:minmax(0, 1fr); }
 }
+
+/* PRD 26: the hook line copies on click */
+button.cvd-copyline { border:0; background:none; padding:0; text-align:left; cursor:copy; }
+button.cvd-copyline:hover { color:var(--violet); }
