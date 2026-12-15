@@ -19,6 +19,7 @@ from pathlib import Path
 import pandas as pd
 
 from core.console.desk_routes import get as route_get
+from core.engine import currency as _cur
 
 
 # ------------------------------------------------------------------ 1. Canonical live-today overlay
@@ -278,9 +279,9 @@ def verify_window(root: Path, frm: str, to: str) -> dict:
                     if abs(_f(o.get("collected"))) > 0.01 or abs(_f(o.get("gst"))) > 0.01 or abs(_f(o.get("net_revenue"))) > 0.01:
                         bad_rto.append(o.get("order"))
             checks.append(_chk(
-                "rto_economics_identity", "Return packages: ₹0 collected, ₹0 GST owed, stock recovered",
+                "rto_economics_identity", f"Return packages: {_cur.sym()}0 collected, {_cur.sym()}0 GST owed, stock recovered",
                 len(bad_rto) == 0, 0, len(bad_rto), tol=0,
-                detail="Returned (RTO) orders must have ₹0 collected, ₹0 GST owed, and only freight as loss."
+                detail=f"Returned (RTO) orders must have {_cur.sym()}0 collected, {_cur.sym()}0 GST owed, and only freight as loss."
                        + (f" Offending: {', '.join(map(str, bad_rto[:5]))}" if bad_rto else ""),
             ))
 

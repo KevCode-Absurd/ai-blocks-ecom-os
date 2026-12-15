@@ -30,6 +30,7 @@ from pathlib import Path
 import yaml
 
 from core.engine.workspace import AGENT_DIR
+from core.engine import currency as _cur
 
 SHOW_ROWS = 200
 CSV_ROWS = 100_000
@@ -456,7 +457,7 @@ def _account_roas(root: Path, days: int) -> float | None:
 
 def _inr(x) -> str:
     try:
-        return f"₹{float(x):,.0f}"
+        return f"{_cur.sym()}{float(x):,.0f}"
     except (TypeError, ValueError):
         return "—"
 
@@ -547,6 +548,7 @@ def rules(root: Path) -> dict:
     }
     state = {26: "Dry run on" if dry else "Live", 34: "Sending on" if send else "Sending off"}
     text = (AGENT_DIR / "rules.md").read_text(encoding="utf-8") if (AGENT_DIR / "rules.md").exists() else ""
+    text = _cur.words(text, _cur.of_root(root))   # the pack's rules speak of rupees; another brand reads its own money
     items = []
     for r in _parse_rules(text):
         k = r["n"]

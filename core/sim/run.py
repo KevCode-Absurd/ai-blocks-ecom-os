@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from core.engine import currency as _cur
 from core.sim import levels, monthly
 from core.sim.engine import (Context, actual, combos, decisions, early_read_cond, first_fire, has_level, learn,
                              load_panel, load_rules, totals)
@@ -230,13 +231,13 @@ def summary_md(r: dict) -> str:
     a = r["actual"]
     lines = [f"# Simulation: {r['brand']}, {r['test_from']} to {r['test_to']}",
              f"Break-even ROAS {r['breakeven_roas']:.2f}. Money counted as **{r['money_mode']}**. What really happened: "
-             f"spend ₹{a['spend']:,}, revenue ₹{a['revenue']:,}, ROAS {a['roas']}.", "",
+             f"spend {_cur.sym()}{a['spend']:,}, revenue {_cur.sym()}{a['revenue']:,}, ROAS {a['roas']}.", "",
              "| Scenario | Fixed defaults | Learned (walk-forward) | Hindsight ceiling |", "|---|---|---|---|"]
     for s in r["scenarios"].values():
         L = s.get("lines") or {}
         if not L:
             continue
-        cell = lambda k: (f"₹{L[k]['gain']:,}" + (f" ({L[k]['pauses']} pauses)" if "pauses" in L[k] else "")) if k in L else "-"
+        cell = lambda k: (f"{_cur.sym()}{L[k]['gain']:,}" + (f" ({L[k]['pauses']} pauses)" if "pauses" in L[k] else "")) if k in L else "-"
         if "vs_account" in L:
             for k, nm in (("vs_breakeven", "vs break-even"), ("vs_account", "vs the account")):
                 lines.append(f"| {s['label']} ({nm}) | - | {cell(k)} | - |")

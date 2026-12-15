@@ -11,6 +11,7 @@ from pathlib import Path
 
 import yaml
 from core.engine.paths import AGENT_DIR  # the brand's pack version (core/pack/versions.py)
+from core.engine import currency as _cur
 
 AGENT = AGENT_DIR
 
@@ -134,7 +135,7 @@ def placement_review(con, preset: dict, breakeven_roas: float, until_month: str 
         out.append({"placement": f"{p}:{pos}", "spend": round(s), "purchases": round(n or 0), "roas": round(roas, 2),
                     "share_of_spend": round(share, 3), "already_excluded": (p, pos) in excluded(preset) or (p, "*") in excluded(preset),
                     "proposal": "test" if big else "exclude",
-                    "why": (f"ROAS {roas:.2f} on ₹{s:,.0f} over {months} months, under half of break-even {breakeven_roas:.2f}. "
+                    "why": (f"ROAS {roas:.2f} on {_cur.sym()}{s:,.0f} over {months} months, under half of break-even {breakeven_roas:.2f}. "
                             + ("It carries a large share of spend and Meta's placement numbers miss assisted sales, so "
                                "run a 2-week test (same ad set with and without it) before cutting."
                                if big else "Exclude it from new launches; it is a toggle in the launch defaults."))})

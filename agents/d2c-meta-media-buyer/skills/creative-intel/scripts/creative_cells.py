@@ -190,5 +190,7 @@ def run(path: str) -> dict:
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
+    from core.engine import currency
+    currency.set_default(currency.brand_currency(Path(sys.argv[1])))   # cell lines in the brand's money
     r = run(sys.argv[1])
     print(json.dumps({k: r[k] for k in ("ads_with_labels", "cells", "firm_cells", "better", "worse", "cta_buttons")}, indent=1, ensure_ascii=False))

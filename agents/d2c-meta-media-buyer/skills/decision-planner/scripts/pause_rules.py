@@ -31,6 +31,16 @@ from pathlib import Path
 
 import pandas as pd
 
+def _sym() -> str:
+    """The brand's currency symbol (core/engine/currency.active); "₹" when the repo is not on the path."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+        from core.engine import currency
+        return currency.sym()
+    except ImportError:
+        return "₹"
+
+
 DEFAULTS = {"purchase_cycle_days": 7, "launch_grace_days": 14, "pause_window_days": 14, "pause_within_days": 2,
             "sale_hold_days": 3, "scale_step_pct": 20, "scale_headroom": 1.15, "kill_floor_cpa_multiple": 1.5,
             "no_purchase_cpa_multiple": 3.0, "pause_share_of_breakeven": 1.0, "pause_share_of_account": 0.75,
@@ -133,7 +143,7 @@ def judge(daily: pd.DataFrame, breakeven_roas: float, target_cpa: float, k: dict
         dead = buys_life == 0 and g.spend.sum() >= k["no_purchase_cpa_multiple"] * target_cpa
         if dead:
             row["verdict"] = "pause"
-            row["reason"] = f"₹{g.spend.sum():,.0f} spent with no purchase, past {k['no_purchase_cpa_multiple']}x target CPA."
+            row["reason"] = f"{_sym()}{g.spend.sum():,.0f} spent with no purchase, past {k['no_purchase_cpa_multiple']}x target CPA."
         elif age < k["launch_days"]:
             row["verdict"] = "launch_window"
             row["reason"] = f"Day {age} of a {k['launch_days']}-day launch window; judged on profit from day {k['launch_days']}."

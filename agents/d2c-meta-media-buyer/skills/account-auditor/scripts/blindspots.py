@@ -30,6 +30,7 @@ import pandas as pd
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+from core.engine import currency
 from core.engine.workspace import Workspace
 
 OUT = "outputs/account-auditor/blindspots.json"
@@ -37,12 +38,13 @@ SEV = {"high": 0, "medium": 1, "low": 2, "info": 3}
 
 
 def _check(name, status, severity, finding, why="", settle="", **numbers) -> dict:
+    w = currency.words   # "rupee" and "₹" in the brand's own money words (INR text unchanged)
     return {"check": name, "status": status, "severity": severity if status == "flag" else "info",
-            "finding": finding, "why_it_matters": why, "what_settles_it": settle, "numbers": numbers}
+            "finding": w(finding), "why_it_matters": w(why), "what_settles_it": w(settle), "numbers": numbers}
 
 
 def _money(x) -> str:
-    return ("−₹" if x < 0 else "₹") + f"{abs(x):,.0f}"
+    return ("−" if x < 0 else "") + currency.sym() + f"{abs(x):,.0f}"
 
 
 def _pct(a, b):
@@ -414,6 +416,11 @@ def goal_floor(root: Path) -> dict:
 # ---------------------------------------------------------------------------------------------------------- run
 
 def run(path: str | Path) -> dict:
+    with currency.use(currency.brand_currency(Path(path))):   # every amount and money word in the brand's currency
+        return _run(path)
+
+
+def _run(path: str | Path) -> dict:
     ws = Workspace(path)
     root = ws.root
     brain = ws.brain()

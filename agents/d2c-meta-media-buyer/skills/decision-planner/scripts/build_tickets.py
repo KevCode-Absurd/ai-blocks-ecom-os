@@ -25,6 +25,7 @@ spec.loader.exec_module(validators)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pause_rules
 from core.engine.tuning import Tuning
+from core.engine import currency as _cur  # noqa: E402
 
 CUT_STEP = 0.20
 
@@ -138,7 +139,7 @@ def run(path: str) -> dict:
         for r in dead.sort_values("spend", ascending=False).head(5).itertuples():
             add({"action": "pause", "level": "ad", "entity_id": str(r.ad_id), "entity_name": r.ad_name,
                  "evidence": {**evidence_base, "spend": r.spend, "purchases": 0, "target_cpa": target_cpa},
-                 "why": f"₹{r.spend:,.0f} spent with no purchase, past the 1.5x CPA floor (₹{1.5 * target_cpa:,.0f}).",
+                 "why": f"{_cur.sym()}{r.spend:,.0f} spent with no purchase, past the 1.5x CPA floor ({_cur.sym()}{1.5 * target_cpa:,.0f}).",
                  "gp_at_stake_per_month": float(r.spend / max(r.months_live, 1)), "rollback_trigger": "None needed; relaunch the concept as a new ad if the angle matters.",
                  "confidence": "high"})
 

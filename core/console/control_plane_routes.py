@@ -34,6 +34,7 @@ from pathlib import Path
 
 from core.console.desk_routes import get as route_get
 from core.console.desk_routes import post as route_post
+from core.engine import currency as _cur
 
 KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
 SAFE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,48}$")
@@ -666,7 +667,7 @@ def _build_flow_graph(root: Path) -> dict:
                     "id": "ag_orch",
                     "label": "Orchestrator Agent",
                     "status": "ok",
-                    "metric": "Ranks by ₹ impact",
+                    "metric": f"Ranks by {_cur.sym().strip()} impact",
                     "sub": "Merges specialists + Simulator scores",
                     "config": {
                         "enabled": node_cfg.get("ag_orch", {}).get("enabled", True),

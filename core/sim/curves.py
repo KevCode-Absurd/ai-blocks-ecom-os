@@ -36,6 +36,7 @@ import numpy as np
 import pandas as pd
 
 from core.sim.engine import csum, roll
+from core.engine import currency as _cur
 
 B_MIN, B_MAX = 0.05, 1.0
 MIN_DAYS = 21            # usable windows needed for a campaign's own slope
@@ -49,8 +50,10 @@ N_POINTS = 24
 # ---------------------------------------------------------------- small helpers
 
 def rupees(x: float) -> str:
-    """₹20K, ₹1.5L, ₹850 (Indian lakh above ₹1L)."""
+    """₹20K, ₹1.5L, ₹850 (Indian lakh above ₹1L). Another currency: its own symbol and units ($20,000, $1.5M)."""
     x = float(x)
+    if not _cur.is_inr():
+        return _cur.money(x)
     if abs(x) >= 1e5:
         return f"₹{x / 1e5:.1f}L".replace(".0L", "L")
     if abs(x) >= 1e3:
@@ -289,10 +292,10 @@ def _verdict(f: dict, be: float, alt: float) -> tuple[str, str, float]:
     r_now, m_now = float(roas_at(a_, b_, now)), float(marginal_at(a_, b_, now))
     opt = _optimal(f, be, now)
     if m_now > be:
-        return "scale", (f"The next rupee still earns {m_now:.1f}x, over break-even {be:.2f}; "
+        return "scale", (f"The next {_cur.unit_word()} still earns {m_now:.1f}x, over break-even {be:.2f}; "
                          f"try {rupees(opt)}/day."), opt
     if r_now >= be:
-        return "hold", (f"ROAS {r_now:.1f}x clears break-even; the next rupee earns {m_now:.1f}x, so don't add. "
+        return "hold", (f"ROAS {r_now:.1f}x clears break-even; the next {_cur.unit_word()} earns {m_now:.1f}x, so don't add. "
                         f"Profit peaks near {rupees(opt)}/day."), now
     lo = f["lo"] if f["lo"] > 0 else 0.25 * now
     r_lo = float(roas_at(a_, b_, lo))

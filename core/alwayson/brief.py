@@ -25,6 +25,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from core.engine.currency import brand_currency
+from core.engine import currency as _cur
 
 ASK_ROUTES = ("ask_owner",)
 VIEW_ROUTES = ("view_only",)
@@ -42,6 +43,8 @@ def inr(x) -> str:
         v = float(x)
     except (TypeError, ValueError):
         return "–"
+    if not _cur.is_inr():                # another currency: in full, its own symbol and comma grouping ($1,234,567)
+        return _cur.money(v, compact=False)
     n = str(int(round(abs(v))))          # Indian grouping: 12,34,567
     if len(n) > 3:
         first, last3 = n[:-3], n[-3:]
@@ -154,6 +157,13 @@ RUBRIC_LABELS = (("revenue", "Revenue"), ("cost", "Cost"), ("brand", "Brand"), (
 
 def build(root: Path, con=None, today: date | None = None, batch: dict | None = None, *, items: list | None = None,
           ai: bool = True, caller=None, checker=None) -> dict:
+    """{subject, text, html, ...}: _build, every amount in the brand's currency."""
+    with _cur.use(brand_currency(root)):
+        return _build(root, con, today, batch, items=items, ai=ai, caller=caller, checker=checker)
+
+
+def _build(root: Path, con=None, today: date | None = None, batch: dict | None = None, *, items: list | None = None,
+           ai: bool = True, caller=None, checker=None) -> dict:
     """{subject, text, html, ...}. The communications agent (core/alwayson/comms.py) collects, scores and writes the
     items; this lays them out. `batch` (notify.send_batch, dry run) numbers the changes that need a yes and puts the
     reply tag in the subject, so a reply of YES 1 3 approves those."""

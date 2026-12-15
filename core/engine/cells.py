@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from core.engine.stats import bh
+from core.engine import currency as _cur
 
 
 def _index(v: np.ndarray, e: np.ndarray) -> float | None:
@@ -69,5 +70,8 @@ def expected_by(df: pd.DataFrame, keys: list[str]) -> pd.Series:
 def say(r: dict, dims: list[str]) -> str:
     """'women 45+, video, Reels: index 1.40 (1.10-1.70), 32 ads, ₹4.2L spend'."""
     label = ", ".join(str(r[d]) for d in dims)
+    if not _cur.is_inr():   # another currency: "$42,000 spend" ("$1.2M"); INR below exactly as always
+        return (f"{label}: index {r['index']:.2f} ({r['ci90_lo']:.2f}-{r['ci90_hi']:.2f}), {r['units']} units, "
+                f"{_cur.money(r['spend'])} spend, ROAS {r['roas']}")
     return (f"{label}: index {r['index']:.2f} ({r['ci90_lo']:.2f}-{r['ci90_hi']:.2f}), {r['units']} units, "
             f"₹{r['spend'] / 1e5:.1f}L spend, ROAS {r['roas']}")

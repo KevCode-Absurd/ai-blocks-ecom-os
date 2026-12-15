@@ -13,6 +13,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+from core.engine import currency
 from core.engine.workspace import Workspace
 
 LEARN_CONV_PER_WEEK = 50
@@ -20,6 +21,7 @@ LEARN_CONV_PER_WEEK = 50
 
 def run(path: str) -> dict:
     ws = Workspace(path)
+    S = currency.symbol(currency.brand_currency(ws.root))   # the brand's symbol: "₹" for INR, as always
     out = ws.outputs / "account-auditor"
     out.mkdir(parents=True, exist_ok=True)
     brain = ws.brain()
@@ -46,7 +48,7 @@ def run(path: str) -> dict:
         unit = "campaigns (ad-set data not pulled yet)"
     checks.append({"area": "structure", "check": "fragmentation vs learning phase",
                    "finding": f"{live_units:.0f} live {unit} a month vs {supported} the budget can feed with {LEARN_CONV_PER_WEEK} purchases/week each "
-                              f"(₹{weekly_budget:,.0f}/week at ₹{cpa:,.0f} CPA)",
+                              f"({S}{weekly_budget:,.0f}/week at {S}{cpa:,.0f} CPA)",
                    "severity": "high" if live_units > 3 * supported else "medium" if live_units > supported else "ok",
                    "numbers": {"live_units": live_units, "supported": supported, "weekly_purchases": purch_m * 12 / 52, "cpa": cpa}})
 
@@ -57,7 +59,7 @@ def run(path: str) -> dict:
         launches = pd.DataFrame(c.get("new_ads_per_month_last_12", []))
         per_month = launches.new_ads.mean() if len(launches) else None
         checks.append({"area": "creative", "check": "creative volume and concentration",
-                       "finding": f"{c['ads_with_real_spend']} of {c['ads_total']} ads ever got ≥₹{c['real_spend_threshold']:,} spend; "
+                       "finding": f"{c['ads_with_real_spend']} of {c['ads_total']} ads ever got ≥{S}{c['real_spend_threshold']:,} spend; "
                                   f"top 10 ads took {c['spend_in_top_10_ads_share']:.0%} of spend; ~{per_month or 0:.0f} new ads a month (last 12)",
                        "severity": "medium", "numbers": {"new_ads_per_month": per_month, "top10_share": c["spend_in_top_10_ads_share"]}})
         if c.get("median_ctr_half_life_months") is not None:
@@ -72,11 +74,11 @@ def run(path: str) -> dict:
         losers = r[(r.last_12m_spend > 0) & (r.last_12m_poas < 1)]
         checks.append({"area": "budget", "check": "ROAS traps (last 12 months)",
                        "finding": f"{len(traps)} campaigns looked fine on ROAS (≥ target {brain.get('economics', {}).get('target_roas')}) but lost money on gross profit; "
-                                  f"₹{traps.last_12m_spend.sum():,.0f} spend, est. gross profit after ads ₹{traps.last_12m_gp_after_ads.sum():,.0f}",
+                                  f"{S}{traps.last_12m_spend.sum():,.0f} spend, est. gross profit after ads {S}{traps.last_12m_gp_after_ads.sum():,.0f}",
                        "severity": "high" if len(traps) else "ok", "rupees_per_month": float(-traps.last_12m_gp_after_ads.sum() / 12),
                        "campaigns": traps.sort_values("last_12m_spend", ascending=False).campaign_name.head(8).tolist()})
         checks.append({"area": "budget", "check": "spend below POAS 1 (last 12 months)",
-                       "finding": f"₹{losers.last_12m_spend.sum():,.0f} of ₹{r.last_12m_spend.sum():,.0f} ({losers.last_12m_spend.sum() / max(r.last_12m_spend.sum(), 1):.0%}) "
+                       "finding": f"{S}{losers.last_12m_spend.sum():,.0f} of {S}{r.last_12m_spend.sum():,.0f} ({losers.last_12m_spend.sum() / max(r.last_12m_spend.sum(), 1):.0%}) "
                                   f"went to campaigns that returned less gross profit than they cost (on Meta's claim)",
                        "severity": "high", "rupees_per_month": float(-losers.last_12m_gp_after_ads.sum() / 12)})
 
@@ -86,7 +88,7 @@ def run(path: str) -> dict:
         ads = pd.read_csv(ca)
         dead = ads[(ads.purchases == 0) & (ads.spend >= 1.5 * cpa)]
         checks.append({"area": "budget", "check": "ads past 1.5x CPA with zero purchases",
-                       "finding": f"{len(dead)} ads spent ₹{dead.spend.sum():,.0f} with no purchase after passing 1.5x CPA (₹{1.5 * cpa:,.0f})",
+                       "finding": f"{len(dead)} ads spent {S}{dead.spend.sum():,.0f} with no purchase after passing 1.5x CPA ({S}{1.5 * cpa:,.0f})",
                        "severity": "medium" if len(dead) else "ok", "rupees": float(dead.spend.sum())})
 
     # 5. objective fit

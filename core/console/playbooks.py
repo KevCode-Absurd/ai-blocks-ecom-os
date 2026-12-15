@@ -36,6 +36,7 @@ from pathlib import Path
 from core.console import api, launch
 from core.console.desk_routes import get as route_get
 from core.console.desk_routes import post as route_post
+from core.engine import currency as _cur
 
 PLAYBOOK_META = [
     ("ad_copy", "Ad Copy", "Voice, hooks, formatting, length, power phrases, trust bullets & active promo framing"),
@@ -1851,7 +1852,7 @@ def _fmt_roas_row(r: dict, label_key: str = "label") -> str:
     lbl = str(r.get(label_key) or "—").replace("_", " ")
     n = r.get("n_ads") if r.get("n_ads") is not None else r.get("n_adsets")
     n_txt = f"{int(_num(n))}" if n is not None else f"{int(_num(r.get('purch')))}"
-    return f"| {lbl} | {n_txt} | ₹{int(round(sp)):,} | **{roas:.2f}×** |"
+    return f"| {lbl} | {n_txt} | {_cur.sym()}{int(round(sp)):,} | **{roas:.2f}×** |"
 
 
 def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict) -> dict[str, str]:
@@ -1893,7 +1894,7 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
     # 1. Ad Copy Playbook
     doc_p = _dir(root) / "ad_copy_doc.md"
     doc_bytes = doc_p.stat().st_size if doc_p.exists() else 0
-    win_lines = [f"- **{w.get('roas')}× ROAS** (`{w.get('format')}`, ₹{int(w.get('spend') or 0):,}): *{w.get('headline') or 'No headline'}* — {w.get('primary_text','')[:140].replace(chr(10),' ')}" for w in winners[:6]]
+    win_lines = [f"- **{w.get('roas')}× ROAS** (`{w.get('format')}`, {_cur.sym()}{int(w.get('spend') or 0):,}): *{w.get('headline') or 'No headline'}* — {w.get('primary_text','')[:140].replace(chr(10),' ')}" for w in winners[:6]]
     ad_copy_md = "\n".join([
         "# Ad Copy & Structure Playbook",
         "",
@@ -1925,7 +1926,7 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
     pair_lines = []
     for tal, info in list(st["archetype_top_copy"].items())[:6]:
         pair_lines.append(
-            f"- **When creative has `{tal.replace('_',' ')}`** (face visible: `{info.get('face_vis')}` · top winner **{info['roas']}× ROAS**, ₹{info['spend']:,}): "
+            f"- **When creative has `{tal.replace('_',' ')}`** (face visible: `{info.get('face_vis')}` · top winner **{info['roas']}× ROAS**, {_cur.sym()}{info['spend']:,}): "
             f"pair with headline *{info['headline'] or 'product-first'}* — \"{info['excerpt']}\""
         )
     archetypes_md = "\n".join([
@@ -1980,7 +1981,7 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         rev = _num(r.get("avg_rev"))
         mp = _num(r.get("margin_pct"))
         gp = rev * (mp / 100.0) if mp > 0 else 0
-        cm_rows.append(f"| {r['category']} | {int(_num(r.get('orders')))} | ₹{int(round(rev)):,} | {mp:.1f}% | **₹{int(round(gp)):,}** |")
+        cm_rows.append(f"| {r['category']} | {int(_num(r.get('orders')))} | {_cur.sym()}{int(round(rev)):,} | {mp:.1f}% | **{_cur.sym()}{int(round(gp)):,}** |")
     metric_lbl = {"roas": "ROAS first", "poas": "Profit margin (POAS)", "gp_per_order": "Gross profit per order"}.get(cfg.get("primary_metric", "roas"), "ROAS first")
     structure_md = "\n".join([
         "# ABO vs CBO & Budgets Playbook",
@@ -1994,7 +1995,7 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         "",
         "## Launch Budget & Naming Defaults",
         f"- **Default Budget Level**: **{camp.get('budget_level', 'CBO')}** — {(d.get('why') or {}).get('structure') or ''}",
-        f"- **Launch Daily Budget**: **₹{int(camp.get('daily_budget') or 5000):,}/day** — {(d.get('why') or {}).get('budget') or ''}",
+        f"- **Launch Daily Budget**: **{_cur.sym()}{int(camp.get('daily_budget') or 5000):,}/day** — {(d.get('why') or {}).get('budget') or ''}",
         f"- **Optimization Goal**: **{(d.get('setup') or {}).get('optimization_goal', 'VALUE')}** — {(d.get('why') or {}).get('optimisation') or ''}",
         f"- **Primary Launch Priority**: **{metric_lbl}**",
         f"- **Break-even ROAS**: **{data.get('breakeven_roas', '—')}×**",
@@ -2023,8 +2024,8 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         opt_l = _opt_label(str(r.get("opt") or ""))
         if include_slice:
             sl = str(r.get("slice") or "—").replace("_", " ").title()
-            return f"| {sl} | {opt_l} | ₹{int(round(sp)):,} | {int(round(pu))} | ₹{aov:,} | **{roas:.2f}×** |"
-        return f"| {opt_l} | {int(_num(r.get('n_adsets')))} | ₹{int(round(sp)):,} | {int(round(pu))} | ₹{aov:,} | ₹{cpa:,} | **{roas:.2f}×** |"
+            return f"| {sl} | {opt_l} | {_cur.sym()}{int(round(sp)):,} | {int(round(pu))} | {_cur.sym()}{aov:,} | **{roas:.2f}×** |"
+        return f"| {opt_l} | {int(_num(r.get('n_adsets')))} | {_cur.sym()}{int(round(sp)):,} | {int(round(pu))} | {_cur.sym()}{aov:,} | {_cur.sym()}{cpa:,} | **{roas:.2f}×** |"
 
     opt_ov_rows = [_opt_row(r, False) for r in st["opt_overall"]]
     opt_aud_rows = [_opt_row(r, True) for r in st["opt_by_audience"]]
@@ -2039,8 +2040,8 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         v_aov = int(round(_num(val_r["rev"]) / max(1, _num(val_r["purch"]))))
         c_aov = int(round(_num(conv_r["rev"]) / max(1, _num(conv_r["purch"]))))
         opt_summary = (
-            f"**Account Proof**: `VALUE` (Maximise value of conversions) delivers **{v_roas:.2f}× ROAS** and **₹{v_aov:,} AOV** vs "
-            f"`OFFSITE_CONVERSIONS` (Maximise number of conversions) at **{c_roas:.2f}× ROAS** and **₹{c_aov:,} AOV**."
+            f"**Account Proof**: `VALUE` (Maximise value of conversions) delivers **{v_roas:.2f}× ROAS** and **{_cur.sym()}{v_aov:,} AOV** vs "
+            f"`OFFSITE_CONVERSIONS` (Maximise number of conversions) at **{c_roas:.2f}× ROAS** and **{_cur.sym()}{c_aov:,} AOV**."
         )
     else:
         opt_summary = "Compare `VALUE` (Maximise value of conversions) vs `OFFSITE_CONVERSIONS` (Maximise number of conversions) by audience and format to pick the right bidding signal."
@@ -2063,7 +2064,7 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
                 win = "Maximise value (`VALUE`)" if v["roas"] >= c["roas"] else "Maximise conversions (`OFFSITE_CONVERSIONS`)"
                 lines.append(
                     f"- **{heading} — {s.replace('_', ' ').title()}**: Use **{win}** "
-                    f"(`VALUE` {v['roas']:.2f}× · ₹{v['aov']:,} AOV vs `OFFSITE_CONVERSIONS` {c['roas']:.2f}× · ₹{c['aov']:,} AOV)."
+                    f"(`VALUE` {v['roas']:.2f}× · {_cur.sym()}{v['aov']:,} AOV vs `OFFSITE_CONVERSIONS` {c['roas']:.2f}× · {_cur.sym()}{c['aov']:,} AOV)."
                 )
         return lines
 
@@ -2117,7 +2118,7 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
             ex_starve_pct, ex_med = starv_pct, med
         else:
             new_starve_pct, new_med = starv_pct, med
-        evn_rows.append(f"| {r['label']} | {n_ads} | {got3k_pct:.0f}% | {starv_pct:.0f}% | ₹{med:,} | ₹{int(round(sp)):,} | **{roas:.2f}×** |")
+        evn_rows.append(f"| {r['label']} | {n_ads} | {got3k_pct:.0f}% | {starv_pct:.0f}% | {_cur.sym()}{med:,} | {_cur.sym()}{int(round(sp)):,} | **{roas:.2f}×** |")
 
     up = st["existing_uplift"][0] if st["existing_uplift"] else None
     up_lines = []
@@ -2127,17 +2128,17 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         scl = int(_num(up.get("daily_spend_scaled")))
         sus = int(_num(up.get("scaled_and_sustained")))
         up_lines = [
-            f"- **Injection Events Audited (Pre-7d vs Post-14d, ≥₹5k spend)**: **{n_ev}** events",
+            f"- **Injection Events Audited (Pre-7d vs Post-14d, ≥{_cur.sym()}5k spend)**: **{n_ev}** events",
             f"- **Campaign ROAS Improved**: **{imp}/{n_ev}** ({round(imp*100/n_ev)}%) — avg Pre ROAS **{_num(up.get('avg_pre_roas')):.2f}×** → Post ROAS **{_num(up.get('avg_post_roas')):.2f}×**",
-            f"- **Daily Spend Scaled Up**: **{scl}/{n_ev}** ({round(scl*100/n_ev)}%) — avg daily spend **₹{int(round(_num(up.get('avg_pre_daily_spend')))):,}** → **₹{int(round(_num(up.get('avg_post_daily_spend')))):,}**",
+            f"- **Daily Spend Scaled Up**: **{scl}/{n_ev}** ({round(scl*100/n_ev)}%) — avg daily spend **{_cur.sym()}{int(round(_num(up.get('avg_pre_daily_spend')))):,}** → **{_cur.sym()}{int(round(_num(up.get('avg_post_daily_spend')))):,}**",
             f"- **Scaled Spend AND Sustained ROAS (≥95% of pre-ROAS)**: **{sus}/{n_ev}** ({round(sus*100/n_ev)}%)",
         ]
     live_rows = [
-        f"| {str(r.get('name') or '')[:55]} | ₹{int(round(_num(r.get('daily_spend')))):,}/day | ₹{int(round(_num(r.get('spend_7d')))):,} | **{_num(r.get('roas_7d')):.2f}×** |"
+        f"| {str(r.get('name') or '')[:55]} | {_cur.sym()}{int(round(_num(r.get('daily_spend')))):,}/day | {_cur.sym()}{int(round(_num(r.get('spend_7d')))):,} | **{_num(r.get('roas_7d')):.2f}×** |"
         for r in st["live_campaigns"]
     ]
     starv_rule = (
-        f"**Default to a NEW Campaign (or isolated ABO test)**: Adding new ads into old existing campaigns starved **{ex_starve_pct:.0f}%** of ads under ₹1,000 (median spend ₹{ex_med:,} vs ₹{new_med:,} in new campaigns)."
+        f"**Default to a NEW Campaign (or isolated ABO test)**: Adding new ads into old existing campaigns starved **{ex_starve_pct:.0f}%** of ads under {_cur.sym()}1,000 (median spend {_cur.sym()}{ex_med:,} vs {_cur.sym()}{new_med:,} in new campaigns)."
         if (ex_starve_pct is not None and ex_starve_pct >= 50) else
         "Adding new creatives into an existing high-ROAS campaign gets healthy spend — prefer adding into an existing matching-theme CBO unless testing a radically new format, audience, or offer."
     )
@@ -2147,12 +2148,12 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         f"> **Core Rule**: {starv_rule}",
         "",
         "## 24-Month Historical Proof: Added to Existing vs Launched in New Campaign",
-        *(["| Launch Path | Ads | Got ≥₹3k Spend | Starved (<₹1k) | Median Spend | Total Spend | Blended ROAS |",
+        *([f"| Launch Path | Ads | Got ≥{_cur.sym()}3k Spend | Starved (<{_cur.sym()}1k) | Median Spend | Total Spend | Blended ROAS |",
            "|---|---:|---:|---:|---:|---:|---:|", *evn_rows]
           if evn_rows else ["- Not enough 24-month campaign history yet; default to New Campaign for isolated testing."]),
         "",
         "## Did Adding Ads to an Existing Campaign Lift Overall Campaign ROAS & Scale?",
-        *(up_lines or ["- No qualifying ≥₹5k pre/post existing-campaign injection events recorded yet."]),
+        *(up_lines or [f"- No qualifying ≥{_cur.sym()}5k pre/post existing-campaign injection events recorded yet."]),
         "",
         "## Decision Rules (Autonomous Launch Applies Automatically)",
         "- **Launch a NEW Campaign when**: testing a new visual archetype, new product category, new promo theme (e.g. BFCM / Festive), or when historical existing-campaign starvation exceeds 50%.",
@@ -2189,13 +2190,13 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         sp = _num(r.get("spend"))
         rv = _num(r.get("rev"))
         roas = round(rv / sp, 2) if sp > 0 else 0.0
-        row_s = f"| {r['age']} | {str(r['gender']).title()} | ₹{int(round(sp)):,} | {int(_num(r.get('purch')))} | **{roas:.2f}×** |"
+        row_s = f"| {r['age']} | {str(r['gender']).title()} | {_cur.sym()}{int(round(sp)):,} | {int(_num(r.get('purch')))} | **{roas:.2f}×** |"
         if roas >= max(2.0, acct_roas * 0.85):
             ag_win.append(row_s)
         else:
             ag_lose.append(row_s)
-    reg_win_rows = [f"| {r['region']} | ₹{int(round(_num(r.get('spend')))):,} | {int(_num(r.get('purch')))} | **{_num(r.get('roas')):.2f}×** |" for r in st["regions_win"]]
-    reg_lose_rows = [f"| {r['region']} | ₹{int(round(_num(r.get('spend')))):,} | {int(_num(r.get('purch')))} | **{_num(r.get('roas')):.2f}×** |" for r in st["regions_lose"]]
+    reg_win_rows = [f"| {r['region']} | {_cur.sym()}{int(round(_num(r.get('spend')))):,} | {int(_num(r.get('purch')))} | **{_num(r.get('roas')):.2f}×** |" for r in st["regions_win"]]
+    reg_lose_rows = [f"| {r['region']} | {_cur.sym()}{int(round(_num(r.get('spend')))):,} | {int(_num(r.get('purch')))} | **{_num(r.get('roas')):.2f}×** |" for r in st["regions_lose"]]
     demographics_md = "\n".join([
         "# Demographics Playbook (Age, Gender & Region)",
         "",
@@ -2215,8 +2216,8 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
     ])
 
     # 7. Placements Playbook
-    pl_win_rows = [f"| {r['publisher_platform']}:{r['platform_position']} | ₹{int(round(_num(r.get('spend')))):,} | {int(_num(r.get('purch')))} | **{_num(r.get('roas')):.2f}×** |" for r in st["placements_win"]]
-    pl_lose_rows = [f"| {r['publisher_platform']}:{r['platform_position']} | ₹{int(round(_num(r.get('spend')))):,} | {int(_num(r.get('purch')))} | **{_num(r.get('roas')):.2f}×** |" for r in st["placements_lose"]]
+    pl_win_rows = [f"| {r['publisher_platform']}:{r['platform_position']} | {_cur.sym()}{int(round(_num(r.get('spend')))):,} | {int(_num(r.get('purch')))} | **{_num(r.get('roas')):.2f}×** |" for r in st["placements_win"]]
+    pl_lose_rows = [f"| {r['publisher_platform']}:{r['platform_position']} | {_cur.sym()}{int(round(_num(r.get('spend')))):,} | {int(_num(r.get('purch')))} | **{_num(r.get('roas')):.2f}×** |" for r in st["placements_lose"]]
     losing = data.get("placements_losing") or []
     lose_lines = [f"- **{x['placement']}**: {x.get('why')}" for x in losing[:5]]
     placements_md = "\n".join([
@@ -2249,7 +2250,7 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
             roas_off = roas
         else:
             roas_on = roas
-        imp_rows.append(f"| {r['label']} | {int(_num(r.get('n_ads')))} | ₹{int(round(sp)):,} | {int(_num(r.get('purch')))} | **{roas:.2f}×** |")
+        imp_rows.append(f"| {r['label']} | {int(_num(r.get('n_ads')))} | {_cur.sym()}{int(round(sp)):,} | {int(_num(r.get('purch')))} | **{roas:.2f}×** |")
     imp_verdict = (
         f"**Empirical Verdict**: Turning Meta Advantage+ Creative Enhancements **ON hurt ROAS by {round((roas_off - roas_on) * 100 / roas_off)}%** ({roas_on:.2f}× ON vs **{roas_off:.2f}× OFF**). Keeping all {len(enh_off)} enhancements locked OFF is proven by this brand's own data."
         if (roas_off and roas_on and roas_off > roas_on) else
@@ -2289,32 +2290,32 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
         return f"{v:.3f}%" if v < 0.1 else f"{v:.2f}%"
 
     lp_type_rows = [
-        f"| {r['label']} | {int(r['n_ads'])} | {int(r['n_urls'])} | ₹{int(round(_num(r['spend']))):,} | "
-        f"**{_num(r['roas']):.2f}×** | {int(r['purchases']):,} | ₹{int(r['aov']):,} | {_fmt_cvr(_num(r['lpv_cvr_pct']))} |"
+        f"| {r['label']} | {int(r['n_ads'])} | {int(r['n_urls'])} | {_cur.sym()}{int(round(_num(r['spend']))):,} | "
+        f"**{_num(r['roas']):.2f}×** | {int(r['purchases']):,} | {_cur.sym()}{int(r['aov']):,} | {_fmt_cvr(_num(r['lpv_cvr_pct']))} |"
         for r in lp_by_type
     ]
 
     lp_stage_rows = [
-        f"| {r['stage']} | {r['label']} | {int(r['n_ads'])} | ₹{int(round(_num(r['spend']))):,} | "
-        f"**{_num(r['roas']):.2f}×** | {int(r['purchases']):,} | ₹{int(r['aov']):,} |"
+        f"| {r['stage']} | {r['label']} | {int(r['n_ads'])} | {_cur.sym()}{int(round(_num(r['spend']))):,} | "
+        f"**{_num(r['roas']):.2f}×** | {int(r['purchases']):,} | {_cur.sym()}{int(r['aov']):,} |"
         for r in lp_by_stage[:14]
     ]
 
     lp_aud_rows = [
-        f"| {str(r['audience']).replace('_', ' ').title()} | {r['label']} | {int(r['n_ads'])} | ₹{int(round(_num(r['spend']))):,} | "
-        f"**{_num(r['roas']):.2f}×** | {int(r['purchases']):,} | ₹{int(r['aov']):,} |"
+        f"| {str(r['audience']).replace('_', ' ').title()} | {r['label']} | {int(r['n_ads'])} | {_cur.sym()}{int(round(_num(r['spend']))):,} | "
+        f"**{_num(r['roas']):.2f}×** | {int(r['purchases']):,} | {_cur.sym()}{int(r['aov']):,} |"
         for r in sorted(lp_by_aud, key=lambda x: -_num(x.get("spend")))[:12]
     ]
 
     lp_top_rows = [
-        f"| `{r['path']}` | {r['label']} | {int(r['n_ads'])} | ₹{int(round(_num(r['spend']))):,} | "
-        f"**{_num(r['roas']):.2f}×** | {int(r['purchases']):,} | ₹{int(r['aov']):,} |"
+        f"| `{r['path']}` | {r['label']} | {int(r['n_ads'])} | {_cur.sym()}{int(round(_num(r['spend']))):,} | "
+        f"**{_num(r['roas']):.2f}×** | {int(r['purchases']):,} | {_cur.sym()}{int(r['aov']):,} |"
         for r in lp_top[:12]
     ]
 
     lp_bleed_rows = [
-        f"| `{r['path']}` | {r['label']} | {int(r['n_ads'])} | ₹{int(round(_num(r['spend']))):,} | "
-        f"**{_num(r['roas']):.2f}×** | {int(r['purchases']):,} | ₹{int(r['aov']):,} |"
+        f"| `{r['path']}` | {r['label']} | {int(r['n_ads'])} | {_cur.sym()}{int(round(_num(r['spend']))):,} | "
+        f"**{_num(r['roas']):.2f}×** | {int(r['purchases']):,} | {_cur.sym()}{int(r['aov']):,} |"
         for r in lp_bleed[:8]
     ]
 
@@ -2326,22 +2327,22 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
     exec_bullets = []
     if hp_r:
         exec_bullets.append(
-            f"- **Homepage / General (`/`)**: **{hp_r['roas']:.2f}× ROAS**, **₹{hp_r['aov']:,} AOV** across ₹{int(round(hp_r['spend'])):,} ({hp_r['n_ads']} ads, {hp_r['purchases']:,} orders) — "
+            f"- **Homepage / General (`/`)**: **{hp_r['roas']:.2f}× ROAS**, **{_cur.sym()}{hp_r['aov']:,} AOV** across {_cur.sym()}{int(round(hp_r['spend'])):,} ({hp_r['n_ads']} ads, {hp_r['purchases']:,} orders) — "
             "best for broad brand discovery, multi-category showcases, and cold prospecting where shoppers browse across collections."
         )
     if cat_r:
         exec_bullets.append(
-            f"- **Category / Collection Pages**: **{cat_r['roas']:.2f}× ROAS**, **₹{cat_r['aov']:,} AOV** across ₹{int(round(cat_r['spend'])):,} ({cat_r['n_ads']} ads, {cat_r['n_urls']} unique URLs) — "
+            f"- **Category / Collection Pages**: **{cat_r['roas']:.2f}× ROAS**, **{_cur.sym()}{cat_r['aov']:,} AOV** across {_cur.sym()}{int(round(cat_r['spend'])):,} ({cat_r['n_ads']} ads, {cat_r['n_urls']} unique URLs) — "
             "use when the creative spotlights a clear product family or collection and you want higher category intent or higher AOV."
         )
     if sale_r:
         exec_bullets.append(
-            f"- **Sale / Event Landing Pages**: **{sale_r['roas']:.2f}× ROAS**, **₹{sale_r['aov']:,} AOV** across ₹{int(round(sale_r['spend'])):,} ({sale_r['n_ads']} ads, {sale_r['n_urls']} URLs) — "
+            f"- **Sale / Event Landing Pages**: **{sale_r['roas']:.2f}× ROAS**, **{_cur.sym()}{sale_r['aov']:,} AOV** across {_cur.sym()}{int(round(sale_r['spend'])):,} ({sale_r['n_ads']} ads, {sale_r['n_urls']} URLs) — "
             "reserve strictly for active promo windows, deal drops, and urgency retargeting; never leave expired holiday URLs running."
         )
     if pdp_r:
         exec_bullets.append(
-            f"- **Product Pages (PDP)**: **{pdp_r['roas']:.2f}× ROAS**, **₹{pdp_r['aov']:,} AOV** across ₹{int(round(pdp_r['spend'])):,} ({pdp_r['n_ads']} ads, {pdp_r['n_urls']} unique SKUs) — "
+            f"- **Product Pages (PDP)**: **{pdp_r['roas']:.2f}× ROAS**, **{_cur.sym()}{pdp_r['aov']:,} AOV** across {_cur.sym()}{int(round(pdp_r['spend'])):,} ({pdp_r['n_ads']} ads, {pdp_r['n_urls']} unique SKUs) — "
             "use for single-SKU hero creatives or warm BOF retargeting when exact price/spec match reduces bounce."
         )
     else:
@@ -2400,11 +2401,11 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
 
     # 9. What Worked vs What Didn't Work (Post-Mortems & Anti-Patterns)
     win_tbl = [
-        f"| {(w.get('ad_name') or 'Ad')[:38]} | {(w.get('talent') or w.get('format') or '—').replace('_',' ')} | ₹{int(w.get('spend') or 0):,} | **{w.get('roas')}×** | {(w.get('headline') or w.get('primary_text','')[:50]).replace('|','/')} |"
+        f"| {(w.get('ad_name') or 'Ad')[:38]} | {(w.get('talent') or w.get('format') or '—').replace('_',' ')} | {_cur.sym()}{int(w.get('spend') or 0):,} | **{w.get('roas')}×** | {(w.get('headline') or w.get('primary_text','')[:50]).replace('|','/')} |"
         for w in winners[:8]
     ]
     lose_tbl = [
-        f"| {(w.get('ad_name') or 'Ad')[:38]} | {(w.get('talent') or w.get('format') or '—').replace('_',' ')} | ₹{int(w.get('spend') or 0):,} | **{w.get('roas')}×** | {(w.get('headline') or w.get('primary_text','')[:50]).replace('|','/')} |"
+        f"| {(w.get('ad_name') or 'Ad')[:38]} | {(w.get('talent') or w.get('format') or '—').replace('_',' ')} | {_cur.sym()}{int(w.get('spend') or 0):,} | **{w.get('roas')}×** | {(w.get('headline') or w.get('primary_text','')[:50]).replace('|','/')} |"
         for w in losers[:8]
     ]
     learnings_md = "\n".join([
@@ -2435,7 +2436,7 @@ def _build_deterministic_playbooks(root: Path, repo: dict, site: dict, cfg: dict
     ]
     page_rows = [
         f"| {p.get('title', 'Page')} | `{p.get('url', '')}` | {p.get('source', '').replace('_', ' ')} | "
-        + (f"₹{int(round(_num(p.get('spend')))):,}" if _num(p.get("spend")) > 0 else "—")
+        + (f"{_cur.sym()}{int(round(_num(p.get('spend')))):,}" if _num(p.get("spend")) > 0 else "—")
         + " | "
         + (f"**{_num(p.get('roas')):.2f}×**" if _num(p.get("roas")) > 0 else "—")
         + " |"
@@ -2545,7 +2546,7 @@ def recommend_optimization_goal(
             goal = "VALUE"
             reason = (
                 f"For {fmt_l.replace('_', ' ')} creatives, Maximise value of conversions averaged {fv['roas']:.2f}× ROAS "
-                f"(₹{fv['aov']:,} AOV) vs {fc['roas']:.2f}× (₹{fc['aov']:,} AOV) on Max Conversions."
+                f"({_cur.sym()}{fv['aov']:,} AOV) vs {fc['roas']:.2f}× ({_cur.sym()}{fc['aov']:,} AOV) on Max Conversions."
             )
     elif av and ac:
         evidence["audience"] = {"audience": aud_l, "VALUE": av, "OFFSITE_CONVERSIONS": ac}
@@ -2559,7 +2560,7 @@ def recommend_optimization_goal(
             goal = "VALUE"
             reason = (
                 f"For {aud_l} audiences, Maximise value of conversions delivered {av['roas']:.2f}× ROAS "
-                f"and ₹{av['aov']:,} AOV vs ₹{ac['aov']:,} AOV on Max Conversions."
+                f"and {_cur.sym()}{av['aov']:,} AOV vs {_cur.sym()}{ac['aov']:,} AOV on Max Conversions."
             )
     elif ov_v and ov_c:
         vr = round(_num(ov_v["rev"]) / max(1, _num(ov_v["spend"])), 2)
@@ -2569,7 +2570,7 @@ def recommend_optimization_goal(
         evidence["overall"] = {"VALUE": {"roas": vr, "aov": va}, "OFFSITE_CONVERSIONS": {"roas": cr, "aov": ca}}
         if vr >= cr or optimize_for == "gp_per_order":
             goal = "VALUE"
-            reason = f"Account-wide Maximise value averaged {vr:.2f}× ROAS (₹{va:,} AOV) vs {cr:.2f}× (₹{ca:,} AOV) on Max Conversions."
+            reason = f"Account-wide Maximise value averaged {vr:.2f}× ROAS ({_cur.sym()}{va:,} AOV) vs {cr:.2f}× ({_cur.sym()}{ca:,} AOV) on Max Conversions."
         else:
             goal = "OFFSITE_CONVERSIONS"
             reason = f"Account-wide Maximise number of conversions averaged {cr:.2f}× ROAS vs {vr:.2f}× on Maximise value."
@@ -2643,11 +2644,11 @@ def landing_page_summary(root: Path) -> dict:
     parts: list[str] = []
     if best_type:
         parts.append(
-            f"{best_type['label']} leads ROAS at {best_type['roas']:.2f}× (₹{int(best_type['aov']):,} AOV on ₹{int(round(_num(best_type['spend']))):,} spend)"
+            f"{best_type['label']} leads ROAS at {best_type['roas']:.2f}× ({_cur.sym()}{int(best_type['aov']):,} AOV on {_cur.sym()}{int(round(_num(best_type['spend']))):,} spend)"
         )
     if highest_aov_type and (not best_type or highest_aov_type["lp_type"] != best_type["lp_type"]):
         parts.append(
-            f"{highest_aov_type['label']} drives the highest AOV at ₹{int(highest_aov_type['aov']):,} ({highest_aov_type['roas']:.2f}× ROAS)"
+            f"{highest_aov_type['label']} drives the highest AOV at {_cur.sym()}{int(highest_aov_type['aov']):,} ({highest_aov_type['roas']:.2f}× ROAS)"
         )
     pdp_gap = next((u for u in untested_types if u.get("lp_type") == "product_pdp"), None)
     if pdp_gap:
@@ -2751,11 +2752,11 @@ def recommend_landing_page(
         st_m, au_m = _slice_stat(lp_t)
         tm = type_map.get(lp_t)
         if st_m and _num(st_m.get("spend")) >= 10000:
-            return float(st_m["roas"]), int(st_m["aov"]), f"{st_m['stage']} {st_m['label']} {st_m['roas']:.2f}× ROAS (₹{int(st_m['aov']):,} AOV)"
+            return float(st_m["roas"]), int(st_m["aov"]), f"{st_m['stage']} {st_m['label']} {st_m['roas']:.2f}× ROAS ({_cur.sym()}{int(st_m['aov']):,} AOV)"
         if au_m and _num(au_m.get("spend")) >= 10000:
-            return float(au_m["roas"]), int(au_m["aov"]), f"{au_m['audience'].title()} {au_m['label']} {au_m['roas']:.2f}× ROAS (₹{int(au_m['aov']):,} AOV)"
+            return float(au_m["roas"]), int(au_m["aov"]), f"{au_m['audience'].title()} {au_m['label']} {au_m['roas']:.2f}× ROAS ({_cur.sym()}{int(au_m['aov']):,} AOV)"
         if tm:
-            return float(tm["roas"]), int(tm["aov"]), f"Account {tm['label']} {tm['roas']:.2f}× ROAS (₹{int(tm['aov']):,} AOV)"
+            return float(tm["roas"]), int(tm["aov"]), f"Account {tm['label']} {tm['roas']:.2f}× ROAS ({_cur.sym()}{int(tm['aov']):,} AOV)"
         return 0.0, 0, ""
 
     # Determine target LP type from explicit hint -> scope -> data-driven auto
@@ -2929,7 +2930,7 @@ def recommend_landing_page(
         lp_roas = float(hist_url["roas"])
         lp_aov = int(hist_url["aov"])
         why_parts.append(
-            f"URL history: {lp_roas:.2f}× ROAS, ₹{lp_aov:,} AOV across ₹{int(round(_num(hist_url['spend']))):,} ({hist_url['n_ads']} ads)."
+            f"URL history: {lp_roas:.2f}× ROAS, {_cur.sym()}{lp_aov:,} AOV across {_cur.sym()}{int(round(_num(hist_url['spend']))):,} ({hist_url['n_ads']} ads)."
         )
     else:
         lp_roas = t_roas
@@ -3006,7 +3007,7 @@ def refresh_all(root: Path, body: dict | None = None) -> dict:
         p = _dir(root) / f"{pid}.md"
         if p.exists() and edited_map.get(pid) and not overwrite_edited:
             continue
-        p.write_text(md, encoding="utf-8")
+        p.write_text(_cur.words(md), encoding="utf-8")   # the Claude-written playbook too: money in the brand's currency
         edited_map[pid] = False
         written.append(pid)
 
@@ -3041,7 +3042,7 @@ def get_bundle(root: Path) -> dict:
     books = []
     for pid, title, sub in PLAYBOOK_META:
         p = pdir / f"{pid}.md"
-        content = p.read_text(encoding="utf-8") if p.exists() else ""
+        content = _cur.words(p.read_text(encoding="utf-8")) if p.exists() else ""   # a file written before the brand's currency was read
         mtime = datetime.fromtimestamp(p.stat().st_mtime).isoformat(timespec="seconds") if p.exists() else None
         books.append({
             "id": pid, "title": title, "subtitle": sub, "content": content,

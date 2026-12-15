@@ -28,6 +28,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from core.engine import currency as _cur
 
 WINDOWS = (3, 5, 7)
 HORIZONS = (14, 28)
@@ -659,7 +660,7 @@ def _fmt(v: float | None, unit: str) -> str:
     if v is None or not math.isfinite(v):
         return "-"
     if unit == "inr":
-        return f"₹{v:,.0f}" if abs(v) >= 100 else f"₹{v:,.1f}" if abs(v) >= 10 else f"₹{v:,.2f}"
+        return f"{_cur.sym()}{v:,.0f}" if abs(v) >= 100 else f"{_cur.sym()}{v:,.1f}" if abs(v) >= 10 else f"{_cur.sym()}{v:,.2f}"
     if unit == "pct":
         p = v * 100
         return f"{p:.1f}%" if abs(p) >= 1 else f"{p:.2f}%"
@@ -1343,7 +1344,7 @@ def _how(window: int, horizon: int, target: str, be: float | None, min_early: fl
     return (
         f"Each ad's early window is its first {window} days from its first day with spend; its outcome window is the "
         f"next {horizon} days after that, so the early days are never part of the outcome. An ad counts if it spent at "
-        f"least ₹{min_early:,.0f} in the early window and ₹{min_out:,.0f} in the outcome window, and its outcome window "
+        f"least {_cur.sym()}{min_early:,.0f} in the early window and {_cur.sym()}{min_out:,.0f} in the outcome window, and its outcome window "
         f"has fully happened. Early numbers are worked out from the window's totals; a rate with nothing to divide by is "
         f"left out for that ad, not counted as zero. Costs and small rates are fitted on a log scale and clipped at the "
         f"1st and 99th percentile. Target: {tl}. {tnote}{be_txt} Each signal, and every set of two or three signals "
@@ -1365,7 +1366,7 @@ def _how_basic(window: int, horizon: int, target: str, be: float | None, min_ear
     return (
         f"Each {one}'s first days are its first {window} days from its first day with spend; the result is judged over "
         f"the next {horizon} days, so the first days are never part of it. A {one} counts if it spent at least "
-        f"₹{min_early:,.0f} in its first days and ₹{min_out:,.0f} after, and those days have fully happened. "
+        f"{_cur.sym()}{min_early:,.0f} in its first days and {_cur.sym()}{min_out:,.0f} after, and those days have fully happened. "
         f"The link is a rank correlation from -1 to +1: do {many} that rank higher on the early number also rank higher "
         f"on later {tl}? Strong is 0.4 or more, moderate 0.25, weak 0.1, and it only counts if it is unlikely to be "
         f"chance (under 1 in 20). The quarters split {many} into four equal groups by the early number; each shows the "
@@ -1533,8 +1534,8 @@ def summary(res: dict) -> str:
     d = res["data"]
     lines = [f"{res['params']['segment']} / {res['params']['target']} / first {res['params']['window']} days, "
              f"judged over {res['params']['horizon']}: {d['ads_used']} of {d['ads_seen']} ads used "
-             f"(break-even ROAS {d['breakeven_roas']}, min early ₹{d['min_early_spend']:,}, "
-             f"min outcome ₹{d['min_outcome_spend']:,}; {res['seconds']}s{' cached' if res.get('cached') else ''})",
+             f"(break-even ROAS {d['breakeven_roas']}, min early {_cur.sym()}{d['min_early_spend']:,}, "
+             f"min outcome {_cur.sym()}{d['min_outcome_spend']:,}; {res['seconds']}s{' cached' if res.get('cached') else ''})",
              f"Headline [{res['headline']['strength']}]: {res['headline']['text']}"]
     if res["singles"]:
         lines.append("Signals on their own (CV R2, better, spearman, p, n):")

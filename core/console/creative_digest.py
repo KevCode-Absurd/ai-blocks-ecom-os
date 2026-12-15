@@ -14,6 +14,7 @@ from __future__ import annotations
 import csv
 import json
 from pathlib import Path
+from core.engine import currency as _cur
 
 HOW_TO_READ = ("ROAS and purchases are Meta-attributed. Labels are Gemini's, made without seeing results. A trait with "
                "discovery_fdr10 false is a lead to test, not a finding; small samples give wide 90% ranges.")
@@ -103,7 +104,7 @@ def digest(root: Path, max_ads: int = 15) -> dict:
 
 def _inr(v) -> str:
     x = _f(v)
-    return "—" if x is None else f"₹{x:,.0f}"
+    return "—" if x is None else f"{_cur.sym()}{x:,.0f}"
 
 
 def _pct(v) -> str:

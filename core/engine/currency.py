@@ -14,7 +14,10 @@ A loss uses the real minus sign (U+2212); sign=True adds + to a gain.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
+import os
 from pathlib import Path
 
 DEFAULT = "INR"
@@ -127,3 +130,114 @@ def fmt_money(v, cur=DEFAULT, *, sign: bool = False, compact: bool = True) -> st
     if a < 1e9:
         return s + sym + _trim(a / 1e6) + "M"
     return s + sym + _trim(a / 1e9) + "B"
+
+
+# ------------------------------------------------------------------ the brand being answered for
+# Sentence builders deep in the desks write money without a brand root in reach ("on ₹1.2L", "₹56 a day an arm").
+# The console sets the brand's currency for each request (use(...)), the pack scripts set it once for the brand they
+# run on (set_default(...)), and those builders ask active(). INR keeps the exact text it always had; any other
+# currency reads in its own symbol and thousand/million units through fmt_money.
+
+ENV = "AIB_BRAND_CURRENCY"   # set by core/orchestrator/run.py for each pack script it starts
+_ACTIVE: contextvars.ContextVar[str | None] = contextvars.ContextVar("brand_currency", default=None)
+_PROCESS = [code(os.environ.get(ENV)) if os.environ.get(ENV) else DEFAULT]
+
+
+def active() -> str:
+    """The currency of the brand this request (or this process) answers for; INR when nobody said."""
+    return _ACTIVE.get() or _PROCESS[0]
+
+
+def is_inr(cur=None) -> bool:
+    return code(cur if cur is not None else active()) == "INR"
+
+
+def set_default(cur) -> str:
+    """This process answers for one brand (a pack script, a console with one brand): its currency, for every thread."""
+    _PROCESS[0] = code(cur)
+    return _PROCESS[0]
+
+
+@contextlib.contextmanager
+def use(cur):
+    """Answer in `cur` inside the block (one console request; a warm-up for one brand)."""
+    tok = _ACTIVE.set(code(cur))
+    try:
+        yield code(cur)
+    finally:
+        _ACTIVE.reset(tok)
+
+
+_ROOT_CACHE: dict[str, tuple[tuple, str]] = {}
+
+
+def _stamp(root: Path) -> tuple:
+    out = []
+    for f in ("brand_brain.json", "workspace.yaml", "founder.yaml"):
+        try:
+            out.append((root / f).stat().st_mtime_ns)
+        except OSError:
+            out.append(None)
+    return tuple(out)
+
+
+def of_root(root) -> str:
+    """brand_currency(root), remembered until one of its three files changes (every console request asks)."""
+    root = Path(root)
+    k, st = str(root), _stamp(root)
+    hit = _ROOT_CACHE.get(k)
+    if hit and hit[0] == st:
+        return hit[1]
+    c = brand_currency(root)
+    _ROOT_CACHE[k] = (st, c)
+    return c
+
+
+def sym(cur=None) -> str:
+    """The active brand's symbol ("₹", "$")."""
+    return symbol(cur if cur is not None else active())
+
+
+def unit_word(cur=None) -> str:
+    """One unit of the active brand's money in words ("rupee", "dollar")."""
+    return word(cur if cur is not None else active())
+
+
+def money(v, cur=None, *, sign: bool = False, compact: bool = True) -> str:
+    """fmt_money in the active brand's currency."""
+    return fmt_money(v, cur if cur is not None else active(), sign=sign, compact=compact)
+
+
+_RUPEE_AMOUNT = None
+
+
+def _rupee_amount():
+    global _RUPEE_AMOUNT
+    if _RUPEE_AMOUNT is None:
+        import re
+        _RUPEE_AMOUNT = re.compile(r"(?P<neg>[−-])?₹\s?(?P<neg2>[−-])?(?P<n>\d+(?:,\d{2,3})*(?:\.\d+)?)"
+                                   r"(?:\s?(?P<u>lakhs?|crores?|Cr\b|L\b|k\b|K\b))?")
+    return _RUPEE_AMOUNT
+
+
+def words(text: str, cur=None) -> str:
+    """A sentence written for rupees, in the active brand's money ("per rupee" -> "per dollar"). An amount like ₹1.4L,
+    ₹3 Cr, ₹5k or ₹16,990 is read back to its value and written with fmt_money ($140K, $30M, $5,000, $16,990), so text
+    saved before the brand's currency was known still reads right. INR text comes back unchanged."""
+    c = code(cur if cur is not None else active())
+    if c == "INR" or not text:
+        return text
+    import re
+    mult = {"l": 1e5, "lakh": 1e5, "lakhs": 1e5, "cr": 1e7, "crore": 1e7, "crores": 1e7, "k": 1e3}
+
+    def amount(m) -> str:
+        v = float(m["n"].replace(",", "")) * mult.get((m["u"] or "").lower(), 1)
+        return fmt_money(-v if (m["neg"] or m["neg2"]) else v, c)
+
+    out = _rupee_amount().sub(amount, text)
+    w = word(c)
+    out = re.sub(r"\brupees\b", w + "s", out)
+    out = re.sub(r"\brupee\b", w, out)
+    out = re.sub(r"\bRupees\b", w.capitalize() + "s", out)
+    out = re.sub(r"\bRupee\b", w.capitalize(), out)
+    return out.replace("₹", symbol(c))

@@ -32,6 +32,7 @@ from pathlib import Path
 import pandas as pd
 from core.engine.paths import AGENT_DIR  # the brand's pack version (core/pack/versions.py)
 from core.engine.tuning import parse as _parse_yaml
+from core.engine import currency as _cur
 
 REPO = Path(__file__).resolve().parents[2]
 RULES = Path(__file__).with_name("meta_policy_rules.yaml")
@@ -157,7 +158,7 @@ def brand(ad: dict, brain: dict, calendar: pd.DataFrame | None, start: date, end
                                "inputs/sales_calendar.csv", m.group(0)))
         elif m and not re.search(CONDITION, t, flags=re.I):
             gifts = ev[pd.to_numeric(ev.get("gift_min_order"), errors="coerce").notna()] if not ev.empty and "gift_min_order" in ev else pd.DataFrame()
-            cond = f" on orders above ₹{float(gifts.gift_min_order.iloc[0]):,.0f}" if len(gifts) else ""
+            cond = f" on orders above {_cur.sym()}{float(gifts.gift_min_order.iloc[0]):,.0f}" if len(gifts) else ""
             out.append(Finding("brand free-gift condition", "WARN", f, "A free gift with no condition reads as unconditional.",
                                f"State the condition: free gift{cond or ' above <minimum order>'}, while stocks last, with the dates.",
                                "inputs/sales_calendar.csv", m.group(0)))

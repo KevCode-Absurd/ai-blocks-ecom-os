@@ -23,6 +23,17 @@ REQUIRED_UTMS = {"utm_source", "utm_medium", "utm_campaign", "utm_content"}
 RETIRED_FIELDS = {"total_video_consumption_rate"}
 
 
+def _S(brain: dict | None = None) -> str:
+    """The brand's currency symbol for the reasons below: the Brand Brain's identity.currency, else the brand the caller
+    answers for (core/engine/currency.active); "₹" for INR, as always."""
+    try:
+        from core.engine import currency
+    except ImportError:   # run on its own, without the repo on the path
+        return "₹"
+    cur = ((brain or {}).get("identity") or {}).get("currency") if isinstance(brain, dict) else None
+    return currency.symbol(cur) if isinstance(cur, str) and cur.strip() else currency.sym()
+
+
 @dataclass
 class Check:
     rule: str
@@ -49,8 +60,9 @@ def max_daily_spend(t: dict, brain: dict, facts: dict | None = None) -> Check:
     after = _fact(facts, "account_daily_spend_after")
     if after is None:
         after = t.get("account_daily_spend_after", t["proposed_daily_budget"])
-    return _p("R3 max daily spend", after <= cap, f"account ₹{after:,.0f}/day within cap ₹{cap:,.0f}",
-              f"account would spend ₹{after:,.0f}/day, above the ₹{cap:,.0f} cap")
+    S = _S(brain)
+    return _p("R3 max daily spend", after <= cap, f"account {S}{after:,.0f}/day within cap {S}{cap:,.0f}",
+              f"account would spend {S}{after:,.0f}/day, above the {S}{cap:,.0f} cap")
 
 
 def scale_step(t: dict, brain: dict, facts: dict | None = None) -> Check:
@@ -86,7 +98,8 @@ def ticket_numbers(t: dict, facts: dict | None, for_write: bool = False) -> Chec
             return Check(rule, "BLOCK", "the budget numbers could not be checked against the warehouse (no campaign "
                                         "budgets or recent spend on file): refresh the data before a live change")
         return Check(rule, "SKIP", "could not be checked against the warehouse; checked again before any live change")
-    off = [f"the ticket says {name} ₹{said:,.0f}, the brand's data shows ₹{got:,.0f}"
+    S = _S()
+    off = [f"the ticket says {name} {S}{said:,.0f}, the brand's data shows {S}{got:,.0f}"
            for name, said, got in pairs if said is not None and got is not None
            and abs(float(said) - got) > NUMBERS_TOLERANCE * max(abs(got), 1.0)]
     return _p(rule, not off, "ticket budget numbers match the brand's data",
@@ -102,9 +115,10 @@ def kill_floor(t: dict, brain: dict) -> Check:
         return Check("R5 kill floor", "BLOCK", "a pause needs evidence.spend and evidence.target_cpa")
     mult = max(1.5, (brain.get("guardrails") or {}).get("kill_floor_cpa_multiple", 1.5))
     early = ev.get("purchases", 0) == 0 and ev.get("add_to_cart", 1) == 0 and spend >= cpa and ev.get("hook_below_half_median", False)
+    S = _S(brain)
     return _p("R5 kill floor", spend >= mult * cpa or early,
-              f"spent ₹{spend:,.0f} ≥ {mult}x target CPA ₹{cpa:,.0f}" + (" (early-kill exception)" if early and spend < mult * cpa else ""),
-              f"spent ₹{spend:,.0f} < {mult}x target CPA ₹{cpa:,.0f}; let it learn")
+              f"spent {S}{spend:,.0f} ≥ {mult}x target CPA {S}{cpa:,.0f}" + (" (early-kill exception)" if early and spend < mult * cpa else ""),
+              f"spent {S}{spend:,.0f} < {mult}x target CPA {S}{cpa:,.0f}; let it learn")
 
 
 def signal_gate(t: dict, signal_status: str | None) -> Check:

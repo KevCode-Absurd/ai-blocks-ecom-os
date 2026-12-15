@@ -68,6 +68,7 @@ import pandas as pd
 
 from core.console import api
 from core.console.desk_routes import get, post
+from core.engine import currency as _cur
 
 LIMITS = {"primary_text": (125, 2200), "headline": (40, 255), "description": (30, 255)}   # (shown before "See more", hard max)
 LEARNING_EVENTS_WEEK = 50          # Meta's learning phase wants about 50 optimisation events a week per ad set
@@ -501,6 +502,8 @@ def _money(v) -> str:
     if v is None:
         return "-"
     v = float(v)
+    if not _cur.is_inr():
+        return _cur.money(v)
     return f"₹{v / 1e5:.1f}L".replace(".0L", "L") if abs(v) >= 1e5 else f"₹{v:,.0f}"
 
 

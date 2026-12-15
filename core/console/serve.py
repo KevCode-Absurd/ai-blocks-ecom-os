@@ -86,6 +86,7 @@ from urllib.parse import parse_qs, urlparse
 from duckdb import ConnectionException, IOException
 
 from core.console import access, api, router
+from core.engine import currency
 from core.console import bundle as speed
 from core.pack import setup
 
@@ -194,6 +195,8 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
     def R() -> Path:  # the brand folder being shown; an agency switches it from the top bar
         return state["root"]
 
+    currency.set_default(currency.of_root(state["root"]))   # threads with no request of their own write in its money
+
     if not os.environ.get("PYTEST_CURRENT_TEST"):
         try:
             from core.console import scheduler as _scheduler
@@ -216,6 +219,7 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
         with lock:
             state["root"] = new_root
             state.pop("sim", None)
+        currency.set_default(currency.of_root(new_root))   # threads with no request of their own: the new brand's money
         cache.clear()
         try:
             speed.invalidate_all_caches()
@@ -268,6 +272,15 @@ def make_server(root: Path, port: int = 8767, owner: str = "owner", host: str = 
         _ckey = None                    # this GET's API cache key while it is a miss
         _xcache = None
         _t0 = 0.0
+
+        def handle_one_request(self):
+            """Every answer is written in the shown brand's currency (core/engine/currency.active)."""
+            try:
+                cur = currency.of_root(R())
+            except Exception:
+                cur = currency.DEFAULT
+            with currency.use(cur):
+                return super().handle_one_request()
 
         def _write(self, data: bytes):
             if not self._head:

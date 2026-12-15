@@ -41,6 +41,7 @@ from core.console import api, launch, launch_studio, playbooks
 from core.console.creative_digest import digest as creative_intel_digest
 from core.console.desk_routes import get as route_get
 from core.console.desk_routes import post as route_post
+from core.engine import currency as _cur
 
 ELEMENT_DIMS = [
     ("el_first_frame_face_visible", "First-Frame Face Visible"),
@@ -476,7 +477,7 @@ def _match_reference_creatives(pool: list[dict], camp: dict, k: int = 2) -> list
         why_rel = (
             " · ".join(reasons[:2]) + f" ({roas_v:.2f}× ROAS)"
             if reasons else
-            f"Top account winner ({roas_v:.2f}× ROAS on ₹{int(_num(ad.get('spend'))):,})"
+            f"Top account winner ({roas_v:.2f}× ROAS on {_cur.sym()}{int(_num(ad.get('spend'))):,})"
         )
         scored.append((score, ad, why_rel))
 
@@ -708,15 +709,15 @@ def analyze_historical_creatives(root: Path, body: dict | None = None) -> dict:
         analysis_model = ""
         ai_syn = {
             "executive_summary": (
-                f"Analyzed {stats['total_ads_analyzed']} ads across ₹{int(stats['total_spend']):,} spend (baseline {stats['baseline_roas']}× ROAS). "
+                f"Analyzed {stats['total_ads_analyzed']} ads across {_cur.sym()}{int(stats['total_spend']):,} spend (baseline {stats['baseline_roas']}× ROAS). "
                 "Lead with proven top-lift visual elements, proven landing page destinations, and converting demographics while cutting low-ROAS placements and Meta enhancements."
             ),
             "must_include_elements": [
-                {"element": f"{b['dimension']}: {b['value']}", "why_it_lifts_roas": f"{b['roas']}× ROAS (+{b['lift_pct']}% vs baseline)", "proof": f"{b['n_ads']} ads · ₹{int(b['spend']):,}"}
+                {"element": f"{b['dimension']}: {b['value']}", "why_it_lifts_roas": f"{b['roas']}× ROAS (+{b['lift_pct']}% vs baseline)", "proof": f"{b['n_ads']} ads · {_cur.sym()}{int(b['spend']):,}"}
                 for b in stats["boosters"][:6]
             ],
             "avoid_elements": [
-                {"element": f"{k['dimension']}: {k['value']}", "why_it_hurts": f"{k['roas']}× ROAS ({k['lift_pct']}% vs baseline)", "proof": f"{k['n_ads']} ads · ₹{int(k['spend']):,}"}
+                {"element": f"{k['dimension']}: {k['value']}", "why_it_hurts": f"{k['roas']}× ROAS ({k['lift_pct']}% vs baseline)", "proof": f"{k['n_ads']} ads · {_cur.sym()}{int(k['spend']):,}"}
                 for k in stats["killers"][:5]
             ],
             "customer_avatars": [
@@ -1470,7 +1471,7 @@ def _render_brief_md(
             link_bits.append(f"[Preview Image]({rc['thumbnail_url']})")
         links_s = f" · {' · '.join(link_bits)}" if link_bits else ""
         ref_lines.append(
-            f"- **{rc.get('ad_name') or 'Winning Ad'}** — **{roas_v:.2f}× ROAS** on ₹{sp_v:,} ({rc.get('format') or 'ad'}) · {rc.get('why_relevant') or ''}{links_s}"
+            f"- **{rc.get('ad_name') or 'Winning Ad'}** — **{roas_v:.2f}× ROAS** on {_cur.sym()}{sp_v:,} ({rc.get('format') or 'ad'}) · {rc.get('why_relevant') or ''}{links_s}"
         )
     if not ref_lines:
         for w in (rag_winners or [])[:3]:
@@ -1492,7 +1493,7 @@ def _render_brief_md(
     ]
     if _num(st.get("baseline_roas")) > 0:
         proof_bullets.append(
-            f"- **Account Benchmark**: {st['baseline_roas']}× baseline ROAS across {int(_num(st.get('total_ads_analyzed')))} ads (₹{int(_num(st.get('total_spend'))):,} spend)."
+            f"- **Account Benchmark**: {st['baseline_roas']}× baseline ROAS across {int(_num(st.get('total_ads_analyzed')))} ads ({_cur.sym()}{int(_num(st.get('total_spend'))):,} spend)."
         )
     if syn.get("executive_summary"):
         proof_bullets.append(f"- **Creative Intelligence Takeaway**: {syn['executive_summary']}")
@@ -1502,7 +1503,7 @@ def _render_brief_md(
     lp_url = lp.get("url") or site.get("url") or "(Brand Homepage)"
     lp_label = lp.get("lp_type_label") or "Recommended Page"
     lp_roas_s = f"{_num(lp.get('lp_roas')):.2f}× ROAS" if _num(lp.get("lp_roas")) > 0 else "Controlled test"
-    lp_aov_s = f"₹{int(_num(lp.get('lp_aov'))):,} AOV" if _num(lp.get("lp_aov")) > 0 else ""
+    lp_aov_s = f"{_cur.sym()}{int(_num(lp.get('lp_aov'))):,} AOV" if _num(lp.get("lp_aov")) > 0 else ""
     lp_stats_s = f" ({lp_roas_s}{', ' + lp_aov_s if lp_aov_s else ''})" if lp_roas_s else ""
 
     # Section 4 tailored flexibly to format_kind (video vs static vs carousel)
@@ -1593,7 +1594,7 @@ def _render_brief_md(
         "## 2. Media Buyer Setup Sheet",
         "| Setting | Recommendation |",
         "|---|---|",
-        f"| **Campaign Structure** | **{camp.get('budget_level', 'CBO')}** · ₹{int(camp.get('daily_budget') or 5000):,}/day |",
+        f"| **Campaign Structure** | **{camp.get('budget_level', 'CBO')}** · {_cur.sym()}{int(camp.get('daily_budget') or 5000):,}/day |",
         f"| **Existing vs New Campaign** | {launch_plan_s} |",
         f"| **Funnel & Audience** | **{camp['stage']}** · {camp.get('audience_preset', 'broad').title()} |",
         f"| **Target Age & Gender** | {str(av.get('gender', 'all')).title()}, ages **{av.get('age_range', '25-54')}** ({av.get('regions', 'Top converting regions')}) |",

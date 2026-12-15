@@ -51,6 +51,7 @@ import pandas as pd
 
 from core.console import api, goal_prefs, manager
 from core.console.desk_routes import get as route_get
+from core.engine import currency as _cur
 
 SALES_OBJECTIVES = {"OUTCOME_SALES", "CONVERSIONS", "PRODUCT_CATALOG_SALES"}
 LIVE_DAYS = 7          # live: spent in the last 7 data days (fresh status)
@@ -147,6 +148,8 @@ def _x(v) -> str:
 
 def _inr(v) -> str:
     v = _f(v)
+    if not _cur.is_inr():   # another currency: its own symbol and units ($1.2M); INR below exactly as always
+        return _cur.money(v)
     a = abs(v)
     sign = "-" if v < 0 else ""
     if a >= 100000:

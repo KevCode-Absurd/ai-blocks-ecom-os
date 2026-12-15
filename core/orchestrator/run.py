@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -41,8 +42,10 @@ from core.runtime.data_block import RULE as DATA_RULE, data_block
 
 def run_script(script: Path, ws: Workspace) -> dict:
     t0 = time.time()
+    from core.engine import currency
+    env = {**os.environ, currency.ENV: currency.brand_currency(ws.root)}   # the script writes money in the brand's currency
     p = subprocess.run([sys.executable, str(script), str(ws.root)], capture_output=True, text=True, cwd=REPO,
-                       encoding="utf-8", errors="replace")
+                       encoding="utf-8", errors="replace", env=env)
     out = {"script": script.name, "ok": p.returncode == 0, "secs": round(time.time() - t0, 1)}
     try:
         out["summary"] = json.loads(p.stdout)

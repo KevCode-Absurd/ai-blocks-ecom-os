@@ -56,6 +56,7 @@ import pandas as pd
 
 from core.connect import meta_catalog
 from core.connect.landing import read
+from core.engine import currency as _cur
 
 WINDOW_DAYS = meta_catalog.DELIVERY_DAYS
 BATCH = 25
@@ -488,9 +489,9 @@ def levers_for(root: Path, campaign_id: str, make_id: Callable | None = None) ->
                     "current": "shown", "proposed": "hidden", "editable": {"type": "none"}, "effect_week_inr": None,
                     "spend_week_inr": spend, "confidence": "strong" if srcs == {"store"} else "likely",
                     "why": f"{names}: sold out ({', '.join(sorted(SOURCE_LABEL[s] for s in srcs))}), still shown by this "
-                           f"campaign. ₹{spend:,.0f} in {WINDOW_DAYS} days.",
+                           f"campaign. {_cur.sym()}{spend:,.0f} in {WINDOW_DAYS} days.",
                     "rule": "catalog_stock", "default_on": True,
-                    "verb": f"Hide {n} sold-out product{'s' if n != 1 else ''} in the catalogue (₹{spend:,.0f}/week of spend)",
+                    "verb": f"Hide {n} sold-out product{'s' if n != 1 else ''} in the catalogue ({_cur.sym()}{spend:,.0f}/week of spend)",
                     "retailer_ids": [x["retailer_id"] for x in hide], "auto": auto})
     back = [x for x in rep["restore"] if x.get("catalog_id")]
     if back:
@@ -575,7 +576,7 @@ def apply(root: Path, body: dict, by: str = "owner", runner=None, wait: bool = F
          "entity_id": calls[0]["args"]["catalog_id"], "entity_name": f"{n} product{'s' if n != 1 else ''} in the catalogue",
          "products": [{k: x.get(k) for k in ("retailer_id", "catalog_id", "name", "url", "spend_7d", "source")} for x in pool],
          "spend_week": spend, "batches": calls, "mode": cfg["mode"], "auto": auto, "campaign_id": cid or None,
-         "why": str(body.get("why") or (f"{n} sold out, ₹{spend:,.0f} of spend in {WINDOW_DAYS} days" if action == "hide"
+         "why": str(body.get("why") or (f"{n} sold out, {_cur.sym()}{spend:,.0f} of spend in {WINDOW_DAYS} days" if action == "hide"
                                         else f"{n} back in stock"))[:300]}
     con = api._rw(root)
     try:

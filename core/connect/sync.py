@@ -931,6 +931,8 @@ def cmd_sync(a) -> int:
     except BrandWallError as e:
         print("refused:", e)
         return 1
+    from core.engine import currency
+    currency.set_default(currency.brand_currency(scope.root))   # this process syncs one brand: its money in every file
     res = sync(scope.root, plan_only=a.plan, no_fetch=a.no_fetch, full=a.full)
     if a.plan:
         print(json.dumps(res, indent=2))

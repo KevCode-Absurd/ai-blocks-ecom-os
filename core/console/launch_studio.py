@@ -31,6 +31,7 @@ from pathlib import Path
 from core.console import api, controls, launch
 from core.console.desk_routes import get as route_get
 from core.console.desk_routes import post as route_post
+from core.engine import currency as _cur
 
 IMG_EXTS = {".jpg", ".jpeg", ".jfif", ".png", ".webp", ".gif", ".bmp", ".avif", ".heic", ".heif", ".tif", ".tiff"}
 VID_EXTS = {".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".mpeg", ".mpg", ".3gp", ".3g2", ".wmv", ".flv", ".ogv", ".ts"}
@@ -2397,13 +2398,13 @@ def autonomous_plan(root: Path, body: dict) -> dict:
         if rec_mode == "existing_campaign" and matched_camp:
             place_reason = (
                 f"Recommended adding into running campaign '{matched_camp['name']}' "
-                f"(₹{matched_camp['daily_spend']:,}/day, {matched_camp['roas_7d']}× 7d ROAS)."
+                f"({_cur.sym()}{matched_camp['daily_spend']:,}/day, {matched_camp['roas_7d']}× 7d ROAS)."
             )
         else:
             rec_mode = "new_campaign"
             place_reason = (
                 f"Recommended launching a NEW campaign: in the last 24m, {ex_starve:.0f}% of ads added into existing campaigns "
-                f"starved under ₹1,000 (median spend ₹{evn.get('existing_median_spend', 0):,} vs ₹{evn.get('new_median_spend', 0):,} in new campaigns)."
+                f"starved under {_cur.sym()}1,000 (median spend {_cur.sym()}{evn.get('existing_median_spend', 0):,} vs {_cur.sym()}{evn.get('new_median_spend', 0):,} in new campaigns)."
                 if ex_starve is not None else
                 "Recommended launching a NEW campaign for clean learning and guaranteed spend delivery."
             )
@@ -3003,7 +3004,7 @@ def autonomous_plan(root: Path, body: dict) -> dict:
             "launch_placement": placement_rec["reason"],
             "optimization_goal": opt_rec["reason"],
             "visual_archetype": arch_display,
-            "budget": f"₹{budget:,}/day {budget_level} ({opt_label.split('(')[0].strip()})",
+            "budget": f"{_cur.sym()}{budget:,}/day {budget_level} ({opt_label.split('(')[0].strip()})",
             "demographics": f"{str(base_adset.get('gender','women')).title()} {base_adset.get('age_min',25)}–{base_adset.get('age_max',65)} · Advantage+ Audience OFF",
             "grouping": routing.get("guidance") or f"{len(scans)} creative(s) organized into {len(groups)} placement-matched ad set(s).",
             "audiences": f"{stage} · {aud_preset.title()} · {len(base_adset.get('exclusions') or [])} buyer exclusions locked",

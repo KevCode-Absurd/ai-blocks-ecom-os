@@ -25,6 +25,7 @@ import sys
 import time
 from datetime import timedelta
 from pathlib import Path
+from core.engine import currency as _cur
 
 REPO = Path(__file__).resolve().parents[2]
 KIND_LABEL = {"job:daily": "Daily run", "job:weekly_review": "Weekly review", "watch:approvals": "Approval watch",
@@ -183,8 +184,8 @@ def learned(root: Path, runs: list[dict]) -> list[dict]:
     ks = _json(root / "outputs" / "decision-planner" / "kill_scale.json") or {}
     if ks.get("target_cpa"):
         items.append({"at": _end(ks.get("window")), "kind": "account",
-                      "title": f"Kill line: an ad with no purchase is cut after ₹{ks.get('no_purchase_kill_spend') or 0:,.0f} spent "
-                               f"(target CPA ₹{ks['target_cpa']:,.0f}, from your target ROAS)",
+                      "title": f"Kill line: an ad with no purchase is cut after {_cur.sym()}{ks.get('no_purchase_kill_spend') or 0:,.0f} spent "
+                               f"(target CPA {_cur.sym()}{ks['target_cpa']:,.0f}, from your target ROAS)",
                       "detail": f"Over the last {ks.get('days', 90)} days, " + (ks.get("healthy") or "")})
     for r in runs[:15]:
         if r["status"] == "failed":

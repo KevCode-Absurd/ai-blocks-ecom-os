@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import yaml
 from core.engine.workspace import AGENT_DIR  # the brand's pack version (core/pack/versions.py)
+from core.engine import currency as _cur
 
 REPO = Path(__file__).resolve().parents[2]
 PACK_RULES = AGENT_DIR / "sim_rules.yaml"
@@ -209,7 +210,7 @@ class Context:
     def why(self, rule: str, kn: dict, c: int, t: int) -> str:
         cpa = self.cpa90[t]
         if rule == "no_purchase":
-            return f"₹{self.lifeS[c, t]:,.0f} spent with no purchase (over {kn['cpa_multiple']}x target CPA ₹{cpa:,.0f})"
+            return f"{_cur.sym()}{self.lifeS[c, t]:,.0f} spent with no purchase (over {kn['cpa_multiple']}x target CPA {_cur.sym()}{cpa:,.0f})"
         if rule == "early_read":
             return kn.get("_why", "early read called it a likely loser")
         w = int(kn["window_days"])

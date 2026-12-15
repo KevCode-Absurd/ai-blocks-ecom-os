@@ -30,6 +30,7 @@ from pathlib import Path
 
 from core.console.desk_routes import get as route_get
 from core.console.desk_routes import post as route_post
+from core.engine import currency as _cur
 
 IDS = ("gp_after_ads", "revenue", "roas", "new_customers")
 LABELS = {"gp_after_ads": "Gross profit after ads", "revenue": "Revenue", "roas": "ROAS", "new_customers": "New customers"}
@@ -133,6 +134,8 @@ def _defaults(root: Path) -> dict:
 
 def _inr(v: float) -> str:
     v = float(v)
+    if not _cur.is_inr():   # another currency: its own symbol and units; INR below exactly as always
+        return _cur.money(v)
     if v >= 100000:
         return f"₹{v / 100000:.1f}L".replace(".0L", "L")
     if v >= 1000:

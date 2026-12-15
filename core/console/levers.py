@@ -57,6 +57,7 @@ import pandas as pd
 from core.console import api, controls, goal_prefs, insights, manager
 from core.console.desk_routes import get as route_get
 from core.console.desk_routes import post as route_post
+from core.engine import currency as _cur
 
 MAX_LEVERS = 10
 CHECK_AFTER_DAYS = 7
@@ -751,7 +752,7 @@ def _apply_one(root: Path, b: dict, lv: dict, item: dict, by: str) -> tuple[list
     new = _money(item.get("proposed") if item.get("proposed") not in (None, "") else lv["proposed"])
     if ed.get("min") is not None and new < ed["min"] - 0.5 or ed.get("max") is not None and new > ed["max"] + 0.5:
         step = b["goal"]["floors"]["max_budget_step_pct"]
-        raise ValueError(f"₹{new:,.0f} is outside ₹{ed['min']:,.0f} to ₹{ed['max']:,.0f} (one {step:g}% step)")
+        raise ValueError(f"{_cur.sym()}{new:,.0f} is outside {_cur.sym()}{ed['min']:,.0f} to {_cur.sym()}{ed['max']:,.0f} (one {step:g}% step)")
     if kind == "budget":
         cur = _f(lv["current"])
         if new > cur and not lv.get("_raise_ok", True):
@@ -842,7 +843,7 @@ def _skip(root: Path, b: dict, items: list[dict], by: str) -> dict:
         reason = str(it.get("reason") or "").strip()[:500]
         kind = str(it.get("reason_kind") or "other")
         verdict = lv.get("_verdict") or f"lever:{lv['id']}"
-        label = f"{lv.get('verb') or lv['kind']}" + (f" to ₹{_f(lv['proposed']):,.0f}" if lv["kind"] == "budget" else "")
+        label = f"{lv.get('verb') or lv['kind']}" + (f" to {_cur.sym()}{_f(lv['proposed']):,.0f}" if lv["kind"] == "budget" else "")
         try:
             r = manager.reject(root, {"level": lvl, "id": tid, "verdict": verdict, "label": label, "kind": kind, "note": reason,
                                       "name": lv["target_name"]}, by)

@@ -21,6 +21,7 @@ import numpy as np
 
 from core.sim.engine import Context, actual, early_read_cond, first_fire, totals
 from core.sim.run import CAMPAIGN_RULES, LABELS, Sim, learn_now
+from core.engine import currency as _cur
 
 RULE_OF_TICKET = {"baseline_pause_rules": "below_bar", "early_read": "early_read", "no_purchase": "no_purchase",
                   "below_baseline": "below_baseline"}
@@ -134,7 +135,7 @@ def ticket_note(nw: dict | None, ticket: dict) -> str:
         return ""
     g = r["gain_learned_12m"]
     word = "gained" if g >= 0 else "lost"
-    return (f"Simulator: over the last {nw['months_back']} months this rule {word} ₹{abs(g):,.0f} of gross profit "
+    return (f"Simulator: over the last {nw['months_back']} months this rule {word} {_cur.sym()}{abs(g):,.0f} of gross profit "
             f"({nw['money_mode']} counting); verdict {r['verdict']}.")
 
 

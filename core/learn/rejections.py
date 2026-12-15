@@ -30,6 +30,7 @@ from datetime import datetime
 from pathlib import Path
 
 import yaml
+from core.engine import currency as _cur
 
 OUT = "outputs/learn/drafts.json"
 PATTERNS = [   # (id, regex, action kinds it applies to (None = any), what it becomes)
@@ -112,8 +113,8 @@ def _sim_check(root: Path, knob: str, value) -> dict | None:
     return {"period": [str(p.dates[a].date()), str(p.dates[b].date())], "goal": goal["label"],
             "goal_points": None if o1["score"] is None or o0["score"] is None else round(o1["score"] - o0["score"], 2),
             "revenue": d("revenue"), "gross_profit": d("gross_profit"), "pauses": [o0["pauses"], o1["pauses"]],
-            "say": f"Over the last 12 months this would have changed revenue by ₹{d('revenue'):+,} and gross profit by "
-                   f"₹{d('gross_profit'):+,} ({o0['pauses']} -> {o1['pauses']} pauses), counted the way the goal counts."}
+            "say": f"Over the last 12 months this would have changed revenue by {_cur.sym()}{d('revenue'):+,} and gross profit by "
+                   f"{_cur.sym()}{d('gross_profit'):+,} ({o0['pauses']} -> {o1['pauses']} pauses), counted the way the goal counts."}
 
 
 def _load(root: Path) -> dict:

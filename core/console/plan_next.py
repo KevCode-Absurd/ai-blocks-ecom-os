@@ -50,6 +50,7 @@ import pandas as pd
 from core.console import api, insights
 from core.console.desk_routes import get as route_get
 from core.console.desk_routes import post as route_post
+from core.engine import currency as _cur
 
 LONG_DAYS = 365
 N_ITEMS = 8
@@ -483,7 +484,7 @@ def _blueprints(blocks: list[dict], numbers: dict, c) -> list[dict]:
         "weekly_upside": eff_scale,
         "launch_payload": {
             "title": f"Scale {fmt_lbl} ({hook_lbl})",
-            "prompt": f"Scale {fmt_lbl} with {hook_lbl} hook and {angle_lbl} angle targeting {age_lbl} at ₹{base_budget}/day",
+            "prompt": f"Scale {fmt_lbl} with {hook_lbl} hook and {angle_lbl} angle targeting {age_lbl} at {_cur.sym()}{base_budget}/day",
             "campaign": {"name": f"Scale {fmt_lbl} {hook_lbl}"[:42], "stage": "TOF", "budget_level": "CBO", "daily_budget": base_budget},
             "adsets": [{"name": f"Broad - {age_lbl}", "preset": "broad", "gender": "women" if "women" in age_lbl.lower() else "all", "age_min": 25, "age_max": 65}],
         },
@@ -504,7 +505,7 @@ def _blueprints(blocks: list[dict], numbers: dict, c) -> list[dict]:
         "weekly_upside": (ret_row or {}).get("eff"),
         "launch_payload": {
             "title": "BOF Retargeting Refresh",
-            "prompt": f"BOF retargeting refresh for warm visitors and engagers with trust proof and offer at ₹{test_budget}/day",
+            "prompt": f"BOF retargeting refresh for warm visitors and engagers with trust proof and offer at {_cur.sym()}{test_budget}/day",
             "campaign": {"name": "BOF Retargeting Refresh", "stage": "BOF", "budget_level": "CBO", "daily_budget": test_budget},
             "adsets": [{"name": "Retargeting - Warm Visitors & Engagers", "preset": "retargeting", "gender": "women", "age_min": 25, "age_max": 65}],
         },
@@ -540,7 +541,7 @@ def _blueprints(blocks: list[dict], numbers: dict, c) -> list[dict]:
         "weekly_upside": None,
         "launch_payload": {
             "title": f"Test {first_gap_val}",
-            "prompt": f"Controlled test campaign for {first_gap_val} creative angle at ₹{test_budget}/day",
+            "prompt": f"Controlled test campaign for {first_gap_val} creative angle at {_cur.sym()}{test_budget}/day",
             "campaign": {"name": f"Test {first_gap_val}"[:42], "stage": "TOF", "budget_level": "CBO", "daily_budget": test_budget},
             "adsets": [{"name": f"Broad Test - {first_gap_val}"[:48], "preset": "broad", "gender": "women", "age_min": 25, "age_max": 65}],
         },
@@ -1335,7 +1336,7 @@ def ai_brief(root: Path, kind: str = "creative", money: bool = True, fresh: bool
         return {**out, "ai": False, "note": gate.get("error") or "The model budget for today is used up."}
     prompt = (AI_ASK[kind] + "\n\nFACTS (JSON):\n" + json.dumps(facts, ensure_ascii=False, separators=(",", ":"), default=str)
               + "\n\nTHE DRAFT BUILT FROM THE DATA (for context; keep its numbers):\n" + out["markdown"][:6000])
-    r = call(root, AI_SYSTEM, prompt, getattr(explain, "TIMEOUT", 90), runner)
+    r = call(root, _cur.words(AI_SYSTEM, _cur.of_root(root)), prompt, getattr(explain, "TIMEOUT", 90), runner)
     if not r.get("ok"):
         return {**out, "ai": False, "note": f"AI writing failed ({r.get('error') or 'no answer'}); this is the version built from the data."}
     allowed = {"facts": facts, "draft_numbers": out["markdown"]}

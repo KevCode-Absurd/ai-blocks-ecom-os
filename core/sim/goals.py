@@ -36,6 +36,7 @@ import pandas as pd
 import yaml
 
 from core.sim.engine import Context, actual, combos, first_fire, month_starts, roll, span
+from core.engine import currency as _cur
 
 METRICS = {
     "revenue": {"label": "Revenue", "unit": "inr", "higher": True,
@@ -545,7 +546,7 @@ def report_md(ev: dict, comp: dict | None = None) -> str:
     g = ev["goal"]
     r = ev["rubric"]
     gl, cr, a = ev["goal_line"], ev["current_rules"], ev["actual"]
-    inr = lambda x: f"₹{x:,.0f}"
+    inr = lambda x: f"{_cur.sym()}{x:,.0f}"
     sg = lambda x: f"{x:+.1f}%"
     dv = lambda line, k: f"{'+' if line['change'][k] >= 0 else '-'}{inr(abs(line['change'][k]))} ({sg(line['pct'][k])})"
     L = [f"# Goal test: {g['label']}", "",

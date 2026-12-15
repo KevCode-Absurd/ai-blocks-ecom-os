@@ -26,6 +26,7 @@ from pathlib import Path
 import pandas as pd
 
 from core.engine.tuning import Tuning
+from core.engine import currency as _cur
 
 MIN_EVENTS = 5   # a habit needs at least this many decisions before it is called a habit
 
@@ -40,6 +41,8 @@ def _json(p: Path) -> dict:
 
 def lakh(x: float) -> str:
     x = float(x)
+    if not _cur.is_inr():   # another currency: its own symbol and units; INR below exactly as always
+        return _cur.money(x)
     s = "-" if x < 0 else ""
     x = abs(x)
     return f"{s}₹{x / 1e7:.2f} crore" if x >= 1e7 else f"{s}₹{x / 1e5:.1f} lakh" if x >= 1e5 else f"{s}₹{x:,.0f}"

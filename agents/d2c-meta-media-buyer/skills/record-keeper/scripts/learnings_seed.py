@@ -17,6 +17,9 @@ import sys
 from datetime import date
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[5]))
+from core.engine import currency  # noqa: E402
+
 START, END = "<!-- seed:start -->", "<!-- seed:end -->"
 LOG = "## Log (record-keeper appends below)"
 
@@ -25,6 +28,8 @@ def rs(x: float | None) -> str:
     """Rupees the way an Indian owner reads them: ₹9,614 / ₹8.8L / ₹3.76 Cr."""
     if x is None:
         return "n/a"
+    if not currency.is_inr():   # another currency: its own symbol and thousand/million units
+        return currency.money(x)
     a = abs(x)
     sign = "-" if x < 0 else ""
     if a >= 1e7:
@@ -66,7 +71,7 @@ def lines(root: Path) -> list[str]:
                  f"{rs(retro.get('meta_value'))}, ROAS {retro.get('meta_roas', 0):.2f}. [observed] out:data-analyst/retro_summary.json")
         L.append(f"- Store gross profit per order {rs(retro.get('store_gp_per_order'))} after shipping, gateway, RTO and returns "
                  f"({pct(retro.get('store_gp_margin'), 1)} of sales), so **break-even ROAS is about "
-                 f"{retro.get('breakeven_roas', 0):.2f}**. Profit per rupee of ads (POAS) is {retro.get('poas_meta_claim', 0):.2f} "
+                 f"{retro.get('breakeven_roas', 0):.2f}**. Profit per {currency.unit_word()} of ads (POAS) is {retro.get('poas_meta_claim', 0):.2f} "
                  f"on Meta's claim and {retro.get('poas_blended_all_ads', 0):.2f} if all ad spend is set against all website "
                  "sales; the truth is between. [observed sales, estimated margin] retro_summary.json")
         L.append(f"- {retro.get('roas_trap_months', 0)} of {retro.get('months_total', 0)} months had ROAS at or above the "
@@ -192,7 +197,9 @@ def lines(root: Path) -> list[str]:
 def write(root: Path) -> Path:
     page = root / "brand_brain" / "12_learnings.md"
     text = page.read_text(encoding="utf-8") if page.exists() else "# 12 Learnings\n\n" + LOG + "\n"
-    block = START + "\n## What the account history says\n\n" + "\n".join(lines(root)) + "\n" + END
+    with currency.use(currency.brand_currency(root)):   # money in the brand's own currency (INR reads as always)
+        body = "\n".join(lines(root))
+    block = START + "\n## What the account history says\n\n" + body + "\n" + END
     if START in text and END in text:
         text = re.sub(re.escape(START) + r".*?" + re.escape(END), lambda _: block, text, flags=re.S)
     else:

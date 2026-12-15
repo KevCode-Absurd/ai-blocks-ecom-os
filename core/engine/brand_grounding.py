@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from core.engine import brand_brain
+from core.engine import currency as _cur
 
 EM_DASH = "\u2014"
 
@@ -444,7 +445,7 @@ def _parse_ad_copy_md(path: Path) -> dict[str, list[str]]:
     insights: list[str] = []
     if not path.is_file():
         return {"headlines": headlines, "hooks": hooks, "bodies": bodies, "insights": insights}
-    text = brand_brain.strip_em_dashes(path.read_text(encoding="utf-8", errors="replace"))
+    text = _cur.words(brand_brain.strip_em_dashes(path.read_text(encoding="utf-8", errors="replace")))
     for raw in text.splitlines():
         ln = raw.strip()
         if not ln.startswith("- "):
@@ -470,7 +471,7 @@ def _parse_ad_copy_doc(path: Path, max_chunks: int = 16) -> dict[str, list[str]]
     ctas: list[str] = []
     if not path.is_file():
         return {"headlines": headlines, "hooks": hooks, "bodies": bodies, "ctas": ctas}
-    raw = brand_brain.strip_em_dashes(path.read_text(encoding="utf-8", errors="replace"))
+    raw = _cur.words(brand_brain.strip_em_dashes(path.read_text(encoding="utf-8", errors="replace")))
     # Strip markdown image placeholders and backslash escapes
     cleaned = re.sub(r"!\[\]\[[^\]]*\]", "", raw)
     cleaned = cleaned.replace("\\!", "!").replace("\\#", "#")
@@ -542,7 +543,7 @@ def _sample_tags_v2(root: Path, max_files: int = 24) -> dict:
 def _read_playbook_summary(path: Path, max_lines: int = 18) -> dict:
     if not path.is_file():
         return {"present": False, "title": "", "bullets": [], "excerpt": ""}
-    txt = brand_brain.strip_em_dashes(path.read_text(encoding="utf-8", errors="replace"))
+    txt = _cur.words(brand_brain.strip_em_dashes(path.read_text(encoding="utf-8", errors="replace")))
     lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
     title = ""
     bullets: list[str] = []

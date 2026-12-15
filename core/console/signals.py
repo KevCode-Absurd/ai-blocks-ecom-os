@@ -30,6 +30,7 @@ import pandas as pd
 
 from core.console.api import _num, _ro
 from core.engine.workspace import AGENT_DIR  # the brand's pack version (core/pack/versions.py)
+from core.engine import currency as _cur
 
 REPO = Path(__file__).resolve().parents[2]
 AGENT = AGENT_DIR
@@ -87,7 +88,7 @@ def _words(s: str, n: int) -> str:
 
 
 def _rs(x) -> str:
-    return "₹" + f"{round(float(x)):,}"
+    return f"{_cur.sym()}" + f"{round(float(x)):,}"
 
 
 def _sig_mod():

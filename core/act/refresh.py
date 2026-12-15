@@ -22,6 +22,7 @@ from pathlib import Path
 from core.act import autonomy, bid_ladder, deploy, early_read, launch_defaults, notify, reconcile, structure
 from core.engine.currency import brand_currency
 from core.engine.workspace import AGENT_DIR  # the brand's pack version (core/pack/versions.py)
+from core.engine import currency as _cur
 
 REPO = Path(__file__).resolve().parents[2]
 DP = AGENT_DIR / "skills" / "decision-planner" / "scripts"
@@ -69,7 +70,8 @@ def _breakeven(root: Path, brain: dict) -> float | None:
 def run(root: Path, today: date | None = None, do_sync: bool = True, send: bool = False) -> dict:
     """The daily run, traced (core/trace.py: outputs/traces/): its steps, each ticket's rule checks, routes, outcome."""
     from core import trace
-    with trace.run(root, "daily_run", {"day": str(today or date.today()), "sync": do_sync, "send": send}) as t:
+    with trace.run(root, "daily_run", {"day": str(today or date.today()), "sync": do_sync, "send": send}) as t, \
+            _cur.use(brand_currency(root)):   # every line it writes, in the brand's money
         r = _run(root, today, do_sync, send)
         tp = Path(root) / "outputs" / "act" / "tickets.json"
         try:
@@ -332,7 +334,7 @@ def summary_md(r: dict) -> str:
     rk = r.get("rankings")
     if rk and rk.get("flags"):
         L += ["", f"## Meta rankings below average (7 days to {rk['snapshot']})", "", rk["say"], ""]
-        L += [f"- “{f['ad']}”: {', '.join(f'{k} {v}' for k, v in f['bands'].items())}; ₹{f['spend_7d']:,.0f} spent, "
+        L += [f"- “{f['ad']}”: {', '.join(f'{k} {v}' for k, v in f['bands'].items())}; {_cur.sym()}{f['spend_7d']:,.0f} spent, "
               f"{f['orders_7d']} Meta sale(s). Look at: {f['fix']}." for f in rk["flags"][:6]]
     L += ["", "## Tickets", ""]
     for t in r.get("tickets", []):
@@ -340,7 +342,7 @@ def summary_md(r: dict) -> str:
     pl = s.get("placements") or []
     if pl:
         L += ["", "## Placements under half of break-even", ""]
-        L += [f"- {p['placement']}: ROAS {p['roas']} on ₹{p['spend']:,} ({p['share_of_spend']:.0%} of spend) -> {p['proposal']}"
+        L += [f"- {p['placement']}: ROAS {p['roas']} on {_cur.sym()}{p['spend']:,} ({p['share_of_spend']:.0%} of spend) -> {p['proposal']}"
               + (" (already excluded in launch defaults)" if p["already_excluded"] else "") for p in pl]
     st = s.get("structure") or {}
     for part in ("consolidation", "diversity"):

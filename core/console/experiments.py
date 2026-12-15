@@ -48,6 +48,7 @@ from pathlib import Path
 from core.console import api, goal_prefs, insights
 from core.console.desk_routes import get as route_get
 from core.console.desk_routes import post as route_post
+from core.engine import currency as _cur
 
 LIFT = 0.20
 Z_A = 1.959964      # 5% two-sided
@@ -62,6 +63,11 @@ MIN_PURCHASES = 3
 MAX_SUGGESTED = 6
 STATUSES = ("draft", "running", "finished", "dropped")
 METRIC_LABEL = {"roas": "ROAS", "poas": "POAS (gross profit per rupee of ads)", "cpa": "cost per purchase"}
+
+
+def _ml(m: str) -> str:
+    """The metric's label in the brand's money words ("per dollar of ads" for a USD brand)."""
+    return _cur.words(METRIC_LABEL.get(m, m))
 _lock = threading.Lock()
 
 
@@ -182,7 +188,7 @@ def _items(b: dict, cid: str) -> list[dict]:
 
 def _goal(bd: dict) -> tuple[str, str]:
     m = bd["metric"]
-    return m, METRIC_LABEL.get(m, m)
+    return m, _ml(m)
 
 
 CREATIVE_DESIGN = {"type": "creative_split", "label": "Creative split",
@@ -340,7 +346,7 @@ def create_draft(root: Path, body: dict, by: str = "owner", money: bool = True) 
     fields["title"] = str(fields["title"] or "").strip()[:160]
     fields["hypothesis"] = str(fields["hypothesis"] or "").strip()[:500]
     bd_metric = _metric(root, money)
-    fields |= {"metric": bd_metric, "metric_label": METRIC_LABEL.get(bd_metric, bd_metric), "size": size(account(root))}
+    fields |= {"metric": bd_metric, "metric_label": _ml(bd_metric), "size": size(account(root))}
     fields["size_line"] = _size_line(fields["size"])
     fields["design"] = fields["design"] if isinstance(fields["design"], dict) else CREATIVE_DESIGN
     return _draft(root, fields, by, "owner")
@@ -368,7 +374,7 @@ def create_from_lever(root: Path, lever: dict, by: str = "owner", money: bool = 
         raise ValueError("only a test lever becomes an experiment draft")
     name = str(lever.get("name") or lever.get("target_name") or "the idea")[:120]
     m = _metric(root, money)
-    ml = METRIC_LABEL.get(m, m)
+    ml = _ml(m)
     v = lever.get("value", lever.get("proposed"))
     # levers.py's shape: id is the lever's own id (lv_...), the entity is target_id (or campaign_id); insights' shape: id
     eid = lever.get("target_id") or (lever.get("id") if str(lever.get("id") or "").isdigit() else None) or lever.get("campaign_id")
@@ -675,7 +681,7 @@ def _remember_ledger(root: Path, rows: list[dict]) -> None:
         return
     for r in todo:
         try:
-            ml = METRIC_LABEL.get(r["metric"], r["metric"])
+            ml = _ml(r["metric"])
             word = "worked" if r["verdict"] == "worked" else "did not work"
             chg = f"{r['change'] * 100:+.0f}%" if r.get("change") is not None else ""
             stmt = (f"We tried: {_what(r)} on {str(r['at'])[:10]}. In the 7 days after, {ml} went from {r['before']} to "
@@ -727,7 +733,7 @@ def tried_before(root: Path, kind: str | None = None, entity_id: str | None = No
 # ------------------------------------------------------------------ what history taught us
 
 LESSON_RE = re.compile(r"^\[(?P<view>[^\]]+)\]\s*(?P<el>[^,]+),\s*(?P<val>[^,]+),\s*(?P<seg>[^:]+):\s*index\s*(?P<idx>[\d.]+)"
-                       r".*?(?P<spend>₹[\d.,]+[kLCr]*) spend, ROAS (?P<roas>[\d.]+)")
+                       r".*?(?P<spend>(?:₹|[A-Z]{0,2}\$|€|£|¥|[A-Z]{3} )−?[\d.,]+[kKLMBCr]*) spend, ROAS (?P<roas>[\d.]+)")
 
 
 def _lesson_line(s: str) -> str | None:
@@ -812,7 +818,7 @@ def overview(root: Path, money: bool = True) -> dict:
     by = lambda s: [slim(e) for e in sorted(items, key=lambda x: str(x.get("created_at") or x.get("start_date") or ""), reverse=True)
                     if e["status"] == s]
     n = {v: sum(1 for r in led if r["verdict"] == v) for v in ("worked", "didnt", "too_early", "not_applied")}
-    return {"as_of": acct.get("as_of"), "metric": m, "metric_label": METRIC_LABEL.get(m, m), "account": acct,
+    return {"as_of": acct.get("as_of"), "metric": m, "metric_label": _ml(m), "account": acct,
             "power": {"lift": LIFT, "power": 0.8, "alpha": 0.05, "purchases_per_arm": purchases_needed(), "test_share": TEST_SHARE,
                       "max_days": MAX_DAYS},
             "suggested": sugg, "drafts": by("draft"), "running": by("running"), "finished": by("finished"),

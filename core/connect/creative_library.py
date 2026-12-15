@@ -43,6 +43,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from core.engine import currency as _cur
 
 MARKER = ".built_by.json"
 BUILDER = "core.connect.creative_library"
@@ -477,7 +478,7 @@ def all_copies_md(brand: str, U: list[dict], rows: pd.DataFrame, window: str) ->
     for r in rows.to_dict("records"):
         if isinstance(r["title"], str) and r["title"].strip() and not r["variant"].startswith("card_"):
             heads[r["ad_id"]].add(r["title"].strip())
-    inr = lambda x: f"₹{x:,.0f}"
+    inr = lambda x: f"{_cur.sym()}{x:,.0f}"
     out = [f"# {brand}: every Meta ad primary text", "",
            f"Built by `python -m core.connect.creative_library` on {datetime.now():%Y-%m-%d} from `meta_ad_copies.csv`.",
            "Each block is one distinct primary text (Unicode NFKC, lower case, spaces collapsed). Grouped by the year it first "
@@ -534,7 +535,7 @@ def reconcile(meta: Path, life: pd.DataFrame, m: pd.DataFrame) -> dict:
 
 def readme(brand: str, min_spend: float, life: pd.DataFrame, man: pd.DataFrame, rec: dict, mrows: int, crows: pd.DataFrame,
            U: list[dict], media: Media, three: pd.Series) -> str:
-    inr = lambda x: f"₹{x:,.0f}"
+    inr = lambda x: f"{_cur.sym()}{x:,.0f}"
     tot = float(life.spend.sum()) or 1.0
     sel = float(man.spend.sum())
     L = [f"# {brand}: Meta creative library", "",

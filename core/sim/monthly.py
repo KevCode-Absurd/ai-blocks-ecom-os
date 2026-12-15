@@ -11,6 +11,7 @@ from fnmatch import fnmatch
 import numpy as np
 
 from core.sim.engine import Context, combos, csum, span
+from core.engine import currency as _cur
 
 
 def _months(test_from: str, test_to: str, months: list[str]) -> list[int]:
@@ -291,5 +292,5 @@ def goals(con, test_from: str, test_to: str) -> dict:
                          "maximise purchases": {"spend": round(float(tot_s["OFFSITE_CONVERSIONS"])),
                                                 "roas": round(float(tot_v["OFFSITE_CONVERSIONS"] / tot_s["OFFSITE_CONVERSIONS"]), 2)}},
             "note": ("Observed, not a controlled test: different ad sets ran on each goal, with different audiences and "
-                     "creatives. A month counts only when both goals spent at least ₹20,000. To settle it, run a Meta "
+                     f"creatives. A month counts only when both goals spent at least {_cur.sym()}20,000. To settle it, run a Meta "
                      "A/B test (same creative and audience, one goal each).")}

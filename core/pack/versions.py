@@ -38,6 +38,7 @@ from datetime import datetime
 from pathlib import Path
 
 import yaml
+from core.engine import currency as _cur
 
 REPO = Path(__file__).resolve().parents[2]
 PV = REPO / "pack_versions"
@@ -399,8 +400,8 @@ def _say(verdict, sa, sb, v, base, blocks) -> str:
     dp = sb["goal_points"] - sa["goal_points"]
     head = {"promote": f"{v} does better than {base}", "same": f"{v} decides the same as {base}",
             "hold": f"Hold {v}"}[verdict]
-    tail = (f": {dp:+.2f} goal points, ₹{sb['gp_change'] - sa['gp_change']:+,.0f} gross profit and "
-            f"₹{sb['revenue_change'] - sa['revenue_change']:+,.0f} revenue over {sb['scored']} scored tasks; "
+    tail = (f": {dp:+.2f} goal points, {_cur.sym()}{sb['gp_change'] - sa['gp_change']:+,.0f} gross profit and "
+            f"{_cur.sym()}{sb['revenue_change'] - sa['revenue_change']:+,.0f} revenue over {sb['scored']} scored tasks; "
             f"golden {sb['golden_passed']}/{sb['golden_total']} vs {sa['golden_passed']}/{sa['golden_total']}.")
     return head + tail + (" " + " ".join(blocks) if blocks else "")
 
@@ -411,8 +412,8 @@ def scorecard_md(c: dict) -> str:
          f"Brand {c['brand']}, last {c['last_n']} tasks, outcomes over {c['horizon_days']} days, goal {c['goal']['label']}.", "",
          f"**{c['summary']}**", "", "| | Active | Staged |", "|---|---:|---:|"]
     for k, lab in [("pauses", "Pauses proposed"), ("right", "Right calls"), ("wrong", "Wrong calls"),
-                   ("goal_points", "Goal points"), ("gp_change", "Gross profit change (₹)"),
-                   ("revenue_change", "Revenue change (₹)"), ("golden_passed", "Golden cases passed"),
+                   ("goal_points", "Goal points"), ("gp_change", f"Gross profit change ({_cur.sym()})"),
+                   ("revenue_change", f"Revenue change ({_cur.sym()})"), ("golden_passed", "Golden cases passed"),
                    ("contract_errors", "Contract errors"), ("brand_setting_errors", "Brand settings that do not fit")]:
         L.append(f"| {lab} | {a[k]} | {b[k]} |")
     if c["knob_changes"]:
