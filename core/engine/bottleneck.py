@@ -31,6 +31,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
+from core.engine import compare_range
+
 SCHEMA = 1
 COMPARES = {
     "week": ("Last 7 days vs the 7 before", 7, False),
@@ -1365,7 +1367,13 @@ def active_fix(root: Path, today: date | None = None) -> dict[str, Any] | None:
     return live[-1] if live else None
 
 
-def analyse(root: Path, compare: str = "week", customers: str = "all", today: date | None = None) -> dict[str, Any]:
+VS_LABEL = {"previous": "Vs the days before", "year": "Vs the same days last year", "custom": "Vs the days you picked"}
+
+
+def analyse(root: Path, compare: str = "week", customers: str = "all", today: date | None = None,
+            rng: "compare_range.Spec | None" = None) -> dict[str, Any]:
+    """rng (compare_range.Spec): the owner's own range and what to compare it with. Without it, compare picks the
+    default windows (last 7 or 28 days vs the days before, or vs the same weekdays last year)."""
     root = Path(root)
     compare = compare if compare in COMPARES else "week"
     customers = customers if customers in CUSTOMERS else "all"
@@ -1375,13 +1383,28 @@ def analyse(root: Path, compare: str = "week", customers: str = "all", today: da
     if not d.orders:
         return {"schema": SCHEMA, "ready": False, "reason": "No orders yet. Connect the store (Sources) so orders land in inputs/orders.csv.",
                 "fix": fix, "past_fixes": past}
-    key = (str(root.resolve()), compare, customers, today, tuple(_stamp(p) for p in (fixes_path(root),)), id(d))
+    key = (str(root.resolve()), compare, customers, today, rng, tuple(_stamp(p) for p in (fixes_path(root),)), id(d))
     hit = _RESULT.get(key)
     if hit:
         return hit
-    label, _n, yoy = COMPARES[compare]
-    wa, wb = windows(d, compare, today)
+    if rng:
+        wa, wb, yoy, vs = Window(rng.start, rng.end), Window(rng.cmp_start, rng.cmp_end), rng.yoy, rng.mode
+        label = VS_LABEL[vs]
+    else:
+        label, _n, yoy = COMPARES[compare]
+        vs = "year" if yoy else "previous"
+        wa, wb = windows(d, compare, today)
+    cmp_json = {"key": compare, "label": label, "now": wa.j(), "before": wb.j(), "yoy": yoy, "vs": vs, "picked": bool(rng)}
     a, b = period(d, wa, customers), period(d, wb, customers)
+    # a window with no orders at all: say so, rather than draw a tree of zeros (most often last year, before the store began)
+    empty = "now" if not a["orders"] else ("before" if not b["orders"] else None)
+    if empty:
+        res = {"schema": SCHEMA, "ready": True, "empty": empty, "reason": "No data for that period.",
+               "compare": cmp_json, "customers": customers, "as_of": d.end.isoformat() if d.end else None,
+               "data_from": d.start.isoformat() if d.start else None,
+               "sources": {"orders": d.orders_file, "customers": d.has_customers}, "fix": fix, "past_fixes": past}
+        _RESULT[key] = res
+        return res
     tree = build_tree(a, b, customers)
     ly_tree: dict[str, Node] | None = None
     have_ly = bool(d.start and d.start <= wb.shift(LY).start)
@@ -1428,7 +1451,7 @@ def analyse(root: Path, compare: str = "week", customers: str = "all", today: da
     elif leaf.id.startswith("cvr") and nodes.get("meta_spend") and (nodes["meta_spend"].pct or 0) < -0.1:
         loop = "Spend was also cut. Lower conversion makes Meta charge more and shrinks spend: fix conversion before judging ads."
     res = {
-        "schema": SCHEMA, "ready": True, "compare": {"key": compare, "label": label, "now": wa.j(), "before": wb.j(), "yoy": yoy},
+        "schema": SCHEMA, "ready": True, "empty": None, "compare": cmp_json,
         "customers": customers, "as_of": d.end.isoformat() if d.end else None,
         "sources": {"orders": d.orders_file, "sessions": bool(a["has_sessions"] and b["has_sessions"]), "funnel": bool(a["has_funnel"]),
                     "meta": bool(a["has_meta"]), "customers": d.has_customers, "stock_history": bool(d.stock_history),
@@ -1538,13 +1561,14 @@ def _cautions(a: dict, b: dict, d: Data) -> list[str]:
     return out
 
 
-def track(root: Path, node_id: str, hypothesis_id: str, compare: str = "week", customers: str = "all", today: date | None = None) -> dict[str, Any]:
+def track(root: Path, node_id: str, hypothesis_id: str, compare: str = "week", customers: str = "all", today: date | None = None,
+          rng: "compare_range.Spec | None" = None) -> dict[str, Any]:
     """Log one change with the date to judge it. One change at a time: refuses while another fix is running."""
     t = today or date.today()
     cur = active_fix(root, t)
     if cur:
         raise ValueError(f"One change at a time: \"{cur.get('fix')}\" runs until {cur.get('check_on')}. Stop it first.")
-    res = analyse(root, compare, customers, today)
+    res = analyse(root, compare, customers, today, rng)
     bn = res.get("bottleneck") or {}
     if bn.get("id") != node_id:
         raise ValueError("The bottleneck changed since the page loaded. Reload and try again.")
@@ -1555,7 +1579,7 @@ def track(root: Path, node_id: str, hypothesis_id: str, compare: str = "week", c
     rec = {"started": t.isoformat(), "check_on": (t + timedelta(days=days)).isoformat(), "node": node_id, "label": bn.get("label"),
            "hypothesis": hypothesis_id, "title": hy.get("title"), "fix": hy.get("fix"), "time_to_fix": hy.get("time_to_fix"),
            "baseline": {"now": bn.get("now"), "pct": bn.get("pct")}, "compare": compare, "customers": customers,
-           "logged_at": datetime.now().isoformat(timespec="seconds")}
+           "range": rng.j() if rng else None, "logged_at": datetime.now().isoformat(timespec="seconds")}
     p = fixes_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
     with p.open("a", encoding="utf-8") as fh:

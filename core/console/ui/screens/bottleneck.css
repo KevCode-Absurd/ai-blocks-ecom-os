@@ -21,6 +21,13 @@
 .bn-ctl-g { display:flex; align-items:center; gap:8px; }
 .bn-ctl-g > span { font:500 12px var(--sans); color:var(--muted); }
 .bn-range { margin-left:auto; font:400 12px var(--sans); color:var(--faint); white-space:nowrap; }
+/* the dates line is the date picker: same small grey text and dotted underline, it opens the panel (UI.rangePicker) */
+.bn-range-wrap { position:relative; margin-left:auto; }
+.bn-range-btn { margin:0; padding:2px 0; border:0; background:none; cursor:pointer; text-decoration:underline dotted color-mix(in srgb, var(--muted) 60%, transparent);
+  text-underline-offset:3px; text-decoration-thickness:1px; transition:color var(--d-fast, .15s) ease; }
+.bn-range-btn:hover, .bn-range-btn[aria-expanded="true"] { color:var(--text); }
+.bn-range-btn:focus-visible { outline:2px solid var(--ring, var(--violet)); outline-offset:2px; border-radius:3px; }
+.bn-empty { min-height:220px; display:grid; }
 
 /* the answer */
 .bn-answer { display:grid; gap:8px; }
@@ -116,7 +123,7 @@
 
 @media (max-width:860px) {
   .bn-bn { grid-template-columns:minmax(0, 1fr); }
-  .bn-range { margin-left:0; white-space:normal; }
+  .bn-range, .bn-range-wrap { margin-left:0; white-space:normal; }
   .bn-sp-row { grid-template-columns:110px minmax(60px, 1fr) 70px 56px; }
   .bn-sp-row .bn-imp { display:none; }
 }

@@ -1,6 +1,8 @@
 /* Bottleneck analysis (#bottleneck, PRD 27): walks from net sales down a tree of formulas to the one lever that moved,
    checks up to three likely causes, and tracks one fix with a date to judge it.
-   API: GET /api/desk/bottleneck?compare=&customers=, POST /api/desk/bottleneck/track, POST /api/desk/bottleneck/stop.
+   API: GET /api/desk/bottleneck?compare=&customers=[&from=&to=&vs=&cmp_from=&cmp_to=], POST /api/desk/bottleneck/track,
+   POST /api/desk/bottleneck/stop. The "A vs B" dates line opens the header's date picker (UI.rangePicker) with
+   "Compare to": the previous period (default), the same period last year, or custom days.
    Styles: screens/bottleneck.css (prefix bn-). */
 (() => {
   "use strict";
@@ -13,7 +15,8 @@
     title: "Bottleneck analysis",
     body: "Why net sales moved: the page walks from net sales down to the one lever that moved, checks the likely causes, and gives one fix with a date to judge it.",
   };
-  const S = { data: null, token: 0, busy: false, acting: "", compare: "week", customers: "all", sel: [] };
+  // rng: the owner's own dates from the picker {preset, from, to, vs, cmpFrom, cmpTo}; null keeps the default (last 7 days vs the 7 before)
+  const S = { data: null, token: 0, busy: false, acting: "", compare: "week", customers: "all", sel: [], rng: null };
   let ROOT = null, CTX = null, WRAP = null, TREE = null;
 
   /* ------------------------------------------------------------------ small helpers */
@@ -37,7 +40,9 @@
     return String(x);
   }
   const fmtOf = (f) => (v) => val(v, f);
-  const vsText = () => ((S.data && S.data.compare && S.data.compare.yoy) ? "vs the same days last year" : "vs the days before");
+  const VS_TEXT = { previous: "vs the days before", year: "vs the same days last year", custom: "vs the days you picked" };
+  const vsOf = () => { const c = (S.data && S.data.compare) || {}; return c.vs || (c.yoy ? "year" : "previous"); };
+  const vsText = () => VS_TEXT[vsOf()] || VS_TEXT.previous;
   /** ▲▼ change; the arrow is good when the money impact is positive (sign -1 nodes: a rise is bad) */
   function deltaEl(pct, impact, n) {
     // a share of gross sales (discount rate, return rate) reads better as a points move than as a % of a %
@@ -108,7 +113,13 @@
   }
   const sortKids = (n) => (n.children || []).filter((c) => c && c.id).slice().sort((a, b) => Math.abs(+b.impact || 0) - Math.abs(+a.impact || 0));
 
-  const url = () => `/api/desk/bottleneck?compare=${encodeURIComponent(S.compare)}&customers=${encodeURIComponent(S.customers)}`;
+  const rangeBody = () => (S.rng ? { from: S.rng.from, to: S.rng.to, vs: S.rng.vs, cmp_from: S.rng.cmpFrom, cmp_to: S.rng.cmpTo } : null);
+  const url = () => {
+    const q = new URLSearchParams({ compare: S.compare, customers: S.customers });
+    const r = rangeBody();
+    if (r) for (const [k, v] of Object.entries(r)) if (v) q.set(k, v);
+    return `/api/desk/bottleneck?${q}`;
+  };
   function accept(d) {
     S.data = d || {};
     if (S.data.compare && S.data.compare.key) S.compare = S.data.compare.key;
@@ -157,7 +168,7 @@
     const hyps = bn.hypotheses || [];
     const hyp = bn.best || (hyps[0] && hyps[0].id);
     if (!hyp) return;
-    act("track", "/api/desk/bottleneck/track", { node: bn.id, hypothesis: hyp, compare: S.compare, customers: S.customers },
+    act("track", "/api/desk/bottleneck/track", { node: bn.id, hypothesis: hyp, compare: S.compare, customers: S.customers, range: rangeBody() },
       (r) => (r && r.fix && r.fix.check_on ? `Fix tracked. Check it on ${day(r.fix.check_on)}.` : "Fix tracked."));
   }
   function stopFix() {
@@ -180,33 +191,58 @@
   }
 
   /* ------------------------------------------------------------------ 1. the two pickers */
+  /** the "A vs B" dates line: it opens the date picker (dates, then Compare to), so the dates are the control */
+  function rangePick(d) {
+    const c = d.compare || {};
+    // across two years both sides name their year (6 Dec 2026 to 12 Dec 2026 vs 6 Dec 2025 to 12 Dec 2025)
+    const yr = (w) => (w && w.from ? String(w.from).slice(0, 4) + String(w.to).slice(0, 4) : "");
+    const yday = (iso) => fmt.date(String(iso).slice(0, 10), { year: true });
+    const both = c.now && c.before && yr(c.before) !== yr(c.now);
+    const side = (w) => (both ? `${yday(w.from)} to ${yday(w.to)}` : range(w));
+    const when = c.now && c.before ? `${side(c.now)} vs ${side(c.before)}` : noDash(c.label);
+    if (!when) return null;
+    const VS_NAME = { previous: "the previous period", year: "the same period last year", custom: "the days you picked" };
+    const btn = h("button", { type: "button", class: "bn-range bn-range-btn num",
+      "aria-label": `Dates: ${when}. Compared with ${VS_NAME[vsOf()] || VS_NAME.previous}. Change dates` }, when);
+    btn.title = [`Compared with ${VS_NAME[vsOf()] || VS_NAME.previous}.`, d.as_of ? `Data up to ${day(d.as_of)}.` : "", "Click to change."].filter(Boolean).join(" ");
+    const wrap = h("span", { class: "bn-range-wrap" }, btn);
+    if (UI.rangePicker) {
+      UI.rangePicker({
+        btn, host: wrap, compare: true, label: "Dates to compare",
+        get: () => ({ preset: (S.rng && S.rng.preset) || "custom", from: c.now && c.now.from, to: c.now && c.now.to,
+          vs: vsOf(), cmpFrom: c.before && c.before.from, cmpTo: c.before && c.before.to }),
+        onApply: (p) => { S.rng = p; reload(); },
+      });
+    }
+    return wrap;
+  }
   function controls(d) {
-    const cmp = K.seg([
-      { value: "week", label: "7 days", title: "Last 7 days vs the 7 before" },
-      { value: "month", label: "28 days", title: "Last 28 days vs the 28 before" },
-      { value: "year", label: "vs last year", title: "Last 7 days vs the same days last year" },
-    ], S.compare, (v) => { S.compare = v; reload(); }, { small: true, label: "Compare" });
     const showCus = !(d.sources && d.sources.customers === false);
     const cus = showCus ? K.seg([
       { value: "all", label: "All" },
       { value: "new", label: "New" },
       { value: "returning", label: "Returning" },
     ], S.customers, (v) => { S.customers = v; reload(); }, { small: true, label: "Customers" }) : null;
-    const c = d.compare || {};
-    const when = c.now && c.before ? `${range(c.now)} vs ${range(c.before)}` : noDash(c.label);
-    const rng = when ? h("span", { class: "bn-range" }, when) : null;
-    if (rng) K.tip(rng, { title: noDash(c.label) || "Windows", body: d.as_of ? `Data up to ${day(d.as_of)}.` : "" });
     return h("div", { class: "bn-ctl" },
-      h("div", { class: "bn-ctl-g" }, h("span", null, "Compare"), cmp.el),
       cus ? h("div", { class: "bn-ctl-g" }, h("span", null, "Customers"), cus.el) : null,
-      rng);
+      rangePick(d));
+  }
+  /** a window with no orders: say so (with the dates) instead of a tree of zeros */
+  function emptyBlock(d) {
+    const c = d.compare || {}, w = d.empty === "before" ? c.before : c.now;
+    const box = h("div", { class: "bn-empty" });
+    const long = (iso) => fmt.date(String(iso).slice(0, 10), { year: true });
+    const start = d.data_from ? ` Your orders start ${long(d.data_from)}.` : "";
+    K.emptyState(box, { art: "calm", title: "No data for that period",
+      hint: `No orders from ${w ? `${long(w.from)} to ${long(w.to)}` : "those days"}.${d.empty === "before" ? start : ""} Pick other dates, or compare with the previous period.` });
+    return box;
   }
 
   /* ------------------------------------------------------------------ 3. the answer */
   const SEASON = { seasonal: "Seasonal", structural: "Not seasonal", both: "Seasonal, but worse than last year", flat: "Flat vs last year" };
   function answer(d) {
     const hd = d.headline || {}, src = d.sources || {};
-    const before = (d.compare && d.compare.yoy) ? "last year" : "was";
+    const before = vsOf() === "year" ? "last year" : "was";
     const num = (id, label, x, f, help) => (x && ok(x.now) ? {
       id: `bn-${id}`, label, num: +x.now, fmt: fmtOf(f), delta: ok(x.pct) ? +x.pct : null, good: "up", deltaTitle: vsText(),
       sub: ok(x.before) ? `${before} ${val(x.before, f)}` : null, help,
@@ -460,8 +496,9 @@
       K.emptyState(ROOT, { art: "plug", title: "Not enough data yet", hint: noDash(d.reason) || "Connect the store so orders come in." });
       return;
     }
-    WRAP = h("div", { class: ["bn", S.busy && "is-busy"] },
-      fixLine(d), controls(d), answer(d), treeCard(d), bottleneckCard(d), splitBlock(d), footer(d));
+    WRAP = d.empty ? h("div", { class: ["bn", S.busy && "is-busy"] }, fixLine(d), controls(d), emptyBlock(d), footer(d))
+      : h("div", { class: ["bn", S.busy && "is-busy"] },
+        fixLine(d), controls(d), answer(d), treeCard(d), bottleneckCard(d), splitBlock(d), footer(d));
     ROOT.replaceChildren(WRAP);
   }
 

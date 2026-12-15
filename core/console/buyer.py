@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from core.console import api, controls, manager
+from core.engine import compare_range
 
 FIELDS = (*manager.SUMS, "initiate_checkout")
 AGGREGATES = ", ".join(f"CAST(sum({key}) AS DOUBLE) {key}" for key in FIELDS)
@@ -187,12 +188,13 @@ def _review(root, con, entities, last, coverage, money):
             "mixed_attribution": len(coverage["settings"]) > 1}
 
 
-def _diagnose(con, start, end, coverage, entities, level, entity_id, money):
-    length = end - start + timedelta(days=1)
-    previous_end = start - timedelta(days=1)
-    previous_start = start - length
+def _diagnose(con, start, end, coverage, entities, level, entity_id, money, vs="previous", cmp_from=None, cmp_to=None):
+    rng = compare_range.spec(start, end, vs, cmp_from, cmp_to)
+    previous_start, previous_end = rng.cmp_start, rng.cmp_end
     setting = coverage["setting"]
     prior = _coverage(con, previous_start, previous_end, level, entity_id, setting=setting)
+    # no Meta rows at all in the compare window (often last year, before the account ran): no data, not zeros
+    previous_empty = not prior["settings"]
     comparable = setting is not None and prior["setting"] == setting
     current = _metrics(con, start, end, setting, level, entity_id)
     previous = _metrics(con, previous_start, previous_end, setting, level, entity_id) if comparable else {}
@@ -205,9 +207,19 @@ def _diagnose(con, start, end, coverage, entities, level, entity_id, money):
     candidates = [s for s in stages if s["change"] is not None and s["change"] <= -0.1] if full_comparison else []
     entity = entities.get((level, entity_id)) if entity_id else None
     return {"current": current, "previous": previous, "previous_from": previous_start, "previous_to": previous_end,
-            "previous_coverage": prior, "same_attribution": comparable, "complete_comparison": full_comparison,
+            "vs": rng.mode, "previous_empty": previous_empty, "previous_coverage": prior, "same_attribution": comparable, "complete_comparison": full_comparison,
             "funnel": stages, "focus": min(candidates, key=lambda r: r["change"], default=None),
-            "events": _events(con, previous_start, end, entity["name"] if entity else None)}
+            "events": _window_events(con, (previous_start, previous_end), (start, end), entity["name"] if entity else None)}
+
+
+def _window_events(con, before, now, entity=None):
+    """Sales and Meta changes in both windows. Next to each other (the previous period): one span. Apart (last year,
+    a custom range): each window on its own, so a year between them does not crowd out the ten rows."""
+    (a, b), (c, d) = sorted([before, now])
+    if c <= b + timedelta(days=1):
+        return _events(con, a, max(b, d), entity)
+    one, two = _events(con, a, b, entity), _events(con, c, d, entity)
+    return {"sales": one["sales"] + two["sales"], "activity": two["activity"] + one["activity"]}   # sales oldest first, changes newest first
 
 
 def _plan(root, con, start, end, coverage, entities, money):
@@ -362,7 +374,10 @@ def _followups(root, con, last):
     return items
 
 
-def report(root: Path, frm: str, to: str, view="review", level="account", entity_id=None, include_profit=True):
+def report(root: Path, frm: str, to: str, view="review", level="account", entity_id=None, include_profit=True,
+           vs="previous", cmp_from=None, cmp_to=None):
+    """vs, cmp_from, cmp_to (diagnose only): compare with the previous period (default), the same period last year
+    or a custom range (core/engine/compare_range.py)."""
     if view not in VIEWS or level not in {"account", *manager.LEVELS}:
         raise ValueError("Choose a buying desk view and a valid ad level.")
     if (level == "account" and entity_id) or (level != "account" and not str(entity_id).isdigit()):
@@ -382,7 +397,8 @@ def report(root: Path, frm: str, to: str, view="review", level="account", entity
         if view == "review":
             result = _review(root, con, _entities(con), latest, current, include_profit)
         elif view == "diagnose":
-            result = _diagnose(con, start, end, current, _entities(con) if entity_id else {}, level, entity_id, include_profit)
+            result = _diagnose(con, start, end, current, _entities(con) if entity_id else {}, level, entity_id, include_profit,
+                               vs, cmp_from, cmp_to)
         elif view == "plan":
             result = _plan(root, con, start, end, current, _entities(con), include_profit)
         elif view == "creative":
