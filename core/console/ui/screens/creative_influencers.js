@@ -265,7 +265,7 @@
       verdict: sc.ready ? (deals.length ? "good" : "neutral") : "attention",
       status: `${contracted} contracted/live · ${srcLbl}`,
       say: sc.ready
-        ? `Creators come from real pages read with ${sc.label}, each with its link and read time.${run ? ` Last run: ${run.found} found, ${run.pages} of ${run.cap} pages${run.credits_used != null ? `, ${run.credits_used} credits` : ""}.` : ""}`
+        ? `Read with ${sc.label}.${run ? ` Last run: ${run.found} found, ${run.pages} of ${run.cap} pages${run.credits_used != null ? `, ${run.credits_used} credits` : ""}.` : ""}`
         : "No scraper set up yet.",
       numbers: [
         { id: "cin-cr", label: "Found", num: creators.length, fmt: fmt.num, sub: "Read from real pages" },
@@ -277,9 +277,25 @@
         sc.ready
           ? h("button", { type: "button", class: "btn line sm", onclick: () => { S.showConnect = !S.showConnect; S.tab = "discover"; draw(); } }, "Scraper settings")
           : K.setup.button("firecrawl", { label: "Set up scraper", onDone: afterSetup }),
-        h("button", { type: "button", class: "btn line sm", onclick: () => { S.tab = "analyze"; draw(); } }, "Analyse one link"),
       ],
     });
+  }
+
+  // PRD 26: counts with sensible bounds are sliders that show the value. Followers run on fixed steps, since
+  // 1,000 and 1,000,000 are both normal choices.
+  const download = (href, name) => { const a = h("a", { href, download: name, hidden: true }); document.body.append(a); a.click(); a.remove(); };
+  const FOLLOWER_STEPS = [0, 1000, 2000, 5000, 10000, 25000, 50000, 100000, 250000, 500000, 1000000, 2500000, 5000000];
+  const kShort = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)}K` : String(n));
+  function knob(label, { min, max, value, show = String, onInput }) {
+    const out = h("b", { class: "num" }, show(value));
+    const inp = h("input", { type: "range", min: String(min), max: String(max), step: "1", value: String(value), "aria-label": label });
+    inp.addEventListener("input", () => { out.textContent = show(+inp.value); onInput(+inp.value); });
+    return h("span", { class: "cin-knob" }, inp, out);
+  }
+  function followerKnob(label, value, onPick) {
+    let i = FOLLOWER_STEPS.findIndex((v) => v >= value);
+    if (i < 0) i = FOLLOWER_STEPS.length - 1;
+    return knob(label, { min: 0, max: FOLLOWER_STEPS.length - 1, value: i, show: (k) => kShort(FOLLOWER_STEPS[k]), onInput: (k) => onPick(FOLLOWER_STEPS[k]) });
   }
 
   function connectCard(d) {
@@ -288,8 +304,7 @@
     const provSel = h("select", { class: "field sm", "aria-label": "Scraper" },
       provs.map((p) => h("option", { value: p.id, selected: S.scr.provider === p.id || null }, `${p.label}${p.available ? "" : " (not set up)"}`)));
     provSel.addEventListener("change", () => { S.scr.provider = provSel.value; draw(); });
-    const pagesIn = h("input", { class: "field sm num", type: "number", min: "1", max: "100", value: String(S.scr.pages) });
-    pagesIn.addEventListener("input", () => { S.scr.pages = Number(pagesIn.value) || 20; });
+    const pagesIn = knob("Most pages per run", { min: 1, max: 100, value: Math.min(100, Math.max(1, Number(S.scr.pages) || 20)), onInput: (v) => { S.scr.pages = v; } });
     const prefixIn = h("input", { class: "field sm", type: "text", value: S.scr.prefix, placeholder: "mcp__firecrawl" });
     prefixIn.addEventListener("input", () => { S.scr.prefix = prefixIn.value.trim(); });
     const cur = provs.find((p) => p.id === S.scr.provider) || {};
@@ -375,14 +390,9 @@
       ["instagram", "youtube", "tiktok"].map((p) => h("option", { value: p, selected: S.platform === p || null }, p.charAt(0).toUpperCase() + p.slice(1))));
     platSel.addEventListener("change", () => { S.platform = platSel.value; });
 
-    const minInp = h("input", { class: "field sm num", type: "number", min: "0", step: "500", value: String(S.minFollowers) });
-    minInp.addEventListener("input", () => { S.minFollowers = Number(minInp.value) || 0; });
-
-    const maxInp = h("input", { class: "field sm num", type: "number", min: "1000", step: "5000", value: String(S.maxFollowers) });
-    maxInp.addEventListener("input", () => { S.maxFollowers = Number(maxInp.value) || 250000; });
-
-    const limInp = h("input", { class: "field sm num", type: "number", min: "1", max: "30", value: String(S.limit) });
-    limInp.addEventListener("input", () => { S.limit = Number(limInp.value) || 10; });
+    const minInp = followerKnob("Min followers", S.minFollowers, (v) => { S.minFollowers = v; });
+    const maxInp = followerKnob("Max followers", S.maxFollowers, (v) => { S.maxFollowers = v || 250000; });
+    const limInp = knob("How many", { min: 1, max: 30, value: Math.min(30, Math.max(1, Number(S.limit) || 10)), onInput: (v) => { S.limit = v; } });
 
     const cap = ((sc.settings || {}).max_pages_per_run) || 20;
     const filterCard = K.card({
@@ -525,8 +535,7 @@
         hooks.length ? h("div", { class: "cin-hook-list" },
           h("strong", { style: { fontSize: "12px" } }, "Opening Hook Variants"),
           ...hooks.map((hk, i) => h("div", { class: "cin-hook" },
-            h("span", null, `${i + 1}. ${noEmDash(hk)}`),
-            h("button", { type: "button", class: "btn line sm", onclick: () => copyText(hk, `Hook ${i + 1}`) }, "Copy")))) : null,
+            h("button", { type: "button", class: "cin-copyline", title: "Click to copy the hook", onclick: () => copyText(hk, `Hook ${i + 1}`) }, `${i + 1}. ${noEmDash(hk)}`)))) : null,
         h("strong", { style: { fontSize: "12px" } }, "Full Creator Script"),
         h("pre", { class: "cin-pre" }, noEmDash(latest.custom_script || ""))),
     });
@@ -604,28 +613,21 @@
             h("div", { class: "cin-kpi" }, h("small", null, "Projected CPA"), h("b", { class: "num" }, estCpa)),
             h("div", { class: "cin-kpi" }, h("small", null, "Projected ROAS"), h("b", { class: "num" }, dl.projected_roas != null ? `${dl.projected_roas}×` : "-"))),
           dl.deliverables ? h("div", { style: { fontSize: "12px", color: "var(--muted)" } }, h("b", null, "Deliverables: "), noEmDash(dl.deliverables)) : null,
+          // PRD 26: one visible contract action (Generate, then Preview); regenerate and downloads sit in ⋯
           h("div", { class: "cin-foot" },
-            h("button", {
-              type: "button",
-              class: ctr ? "btn line sm" : "btn primary sm",
-              disabled: !!S.busy,
-              onclick: () => generateAndMaybePreview(dl.id, { preview: true }),
-            }, S.busy === `contract_${dl.id}` ? "Generating..." : (ctr ? "Regenerate & Preview Contract" : "Generate Contract")),
-            ctr ? h("button", {
-              type: "button",
-              class: "btn line sm",
-              onclick: () => openContractPreview(ctr),
-            }, "Preview Contract") : null,
-            ctr ? h("a", {
-              class: "btn line sm",
-              href: `/api/desk/creative/influencers/contract?deal_id=${encodeURIComponent(dl.id)}&format=html`,
-              download: ctr.filename_html || "creator-agreement.html",
-            }, "Download HTML") : null,
-            ctr ? h("a", {
-              class: "btn line sm",
-              href: `/api/desk/creative/influencers/contract?deal_id=${encodeURIComponent(dl.id)}&format=md`,
-              download: ctr.filename_md || "creator-agreement.md",
-            }, "Download MD") : null));
+            ctr
+              ? h("button", { type: "button", class: "btn primary sm", onclick: () => openContractPreview(ctr) }, "Preview Contract")
+              : h("button", {
+                type: "button",
+                class: "btn primary sm",
+                disabled: !!S.busy,
+                onclick: () => generateAndMaybePreview(dl.id, { preview: true }),
+              }, S.busy === `contract_${dl.id}` ? "Generating..." : "Generate Contract"),
+            ctr ? K.rowMenu([
+              { label: S.busy === `contract_${dl.id}` ? "Generating..." : "Regenerate & preview", disabled: !!S.busy, onClick: () => generateAndMaybePreview(dl.id, { preview: true }) },
+              { label: "Download HTML", onClick: () => download(`/api/desk/creative/influencers/contract?deal_id=${encodeURIComponent(dl.id)}&format=html`, ctr.filename_html || "creator-agreement.html") },
+              { label: "Download MD", onClick: () => download(`/api/desk/creative/influencers/contract?deal_id=${encodeURIComponent(dl.id)}&format=md`, ctr.filename_md || "creator-agreement.md") },
+            ], "Contract actions") : null));
       }))
       : K.emptyState(null, { art: "inbox", title: "No creator deals yet", hint: "Shortlist a creator from Find creators or add a deal above." });
 
@@ -635,11 +637,11 @@
   function draw() {
     if (!ROOT || !S.data) return;
     const d = S.data;
-    const tabsSeg = K.seg([
+    const tabsSeg = K.views([
       { value: "discover", label: `Find creators (${(d.creators || []).length})` },
       { value: "analyze", label: `Analyse one link (${(d.analyses || []).length})` },
       { value: "deals", label: `Deals & Contracts (${(d.deals || []).length})` },
-    ], S.tab, (v) => { S.tab = v; draw(); });
+    ], S.tab, (v) => { S.tab = v; draw(); }, { label: "Influencers views" });
 
     let body = null;
     if (S.tab === "discover") body = discoverTab(d);
@@ -648,7 +650,7 @@
 
     ROOT.replaceChildren(h("div", { class: "cin-wrap" },
       headerTakeaway(d),
-      h("div", { class: "cin-bar" }, tabsSeg.el),
+      tabsSeg.el,
       body));
   }
 

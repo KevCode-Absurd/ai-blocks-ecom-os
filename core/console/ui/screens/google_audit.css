@@ -60,3 +60,8 @@ table.gaud-tbl td { white-space:normal; vertical-align:top; }
 @media (max-width:860px) {
   .gaud-gates, .gaud-rsa-grid, .gaud-cpc-calc { grid-template-columns:minmax(0, 1fr); }
 }
+
+/* PRD 26: percent sliders in the max CPC helper */
+.gaud-knob { display:flex; align-items:center; gap:8px; min-height:30px; }
+.gaud-knob input[type=range] { flex:1; min-width:0; accent-color:var(--text); }
+.gaud-knob b { font:600 12px var(--sans); color:var(--text); min-width:44px; text-align:right; }

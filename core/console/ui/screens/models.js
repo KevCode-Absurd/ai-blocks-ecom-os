@@ -13,7 +13,8 @@
   const toast = (m, k, o) => window.UI.toast(m, k, o);
 
   function ModelsPanel(api) {
-    const wrap = h("div", { class: "mdl-wrap" }, h("p", { class: "mdl-small" }, "Loading models…"));
+    const wrap = h("div", { class: "mdl-wrap" });
+    window.UI.skeleton(wrap, 4);
     let D = null;
     const load = async () => {
       try { D = await api("/api/models"); draw(); }

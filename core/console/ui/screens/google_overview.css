@@ -87,3 +87,8 @@ table.gad-tbl th:last-child, table.gad-tbl td:last-child { padding-right:var(--s
   .gad-launchers, .gad-ga4-sub, .gad-split-cols, .gad-stack, .gad-form-grid { grid-template-columns:minmax(0, 1fr); }
   .gad-steps { grid-template-columns:minmax(0, 1fr); }
 }
+
+/* PRD 26: day sliders in the settings modal */
+.gad-knob { display:flex; align-items:center; gap:8px; min-height:30px; }
+.gad-knob input[type=range] { flex:1; min-width:0; accent-color:var(--text); }
+.gad-knob b { font:600 12px var(--sans); color:var(--text); min-width:70px; text-align:right; }

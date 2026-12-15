@@ -147,7 +147,6 @@
       check.disabled = false;
     } }, "Check the mailbox");
     box.append(
-      h("p", { class: "apv-note" }, "Reply YES 1 3 or NO 2 to the email."),
       h("dl", { class: "kv apv-kv" },
         ...row("Agent mailbox", !!r.mailbox_set, r.mailbox_set ? "Set" : "Not set", "The mailbox the agent reads replies from."),
         ...row("Reply signature", !!r.secret_set, r.secret_set ? "Set" : "Not set", "Signs each email, so a reply proves the person saw it."),
@@ -159,7 +158,7 @@
         ...row("Replies used", null, `${r.used || 0} used · ${r.refused || 0} refused`)),
       h("div", { class: "apv-acts" }, r.mailbox_set ? null : K.setup.button("email", { onDone: reload }), check), res);
     return K.card({ id: "replies", title: "Email replies", span: 4, sub: r.mailbox_set ? (p && p.ok ? "reading" : "set") : "not set", body: box,
-      help: "How answers come back. Check the mailbox is read-only: it marks nothing read." });
+      help: "How answers come back: reply YES 1 3 or NO 2 to the email. Check the mailbox is read-only: it marks nothing read." });
   }
 
   function waitingCard(d) {
@@ -459,8 +458,10 @@
         ["Decisions", () => historyCard(d)], ["Your calls", () => callsCard(d)], ["Outbox", () => outboxCard(d, ctx)],
         ["Outbox by day", () => activityCard(d)], ["Channel readiness", () => readyCard(d, openSetup)],
         ["Who may approve", () => whoCard(d)], ["What is set", () => keysCard(d)],
+        ["Slack and WhatsApp webhooks", () => webhookCard(d)],
       ].map(([label, make]) => K.details({ title: label, body: (b) => b.append(h("div", { class: "apv" }, make())) }, label))) });
-    K.layout(el, "approvals", [waitingCard(d), webhookCard(d), previewCard(d), setup, repliesCard(d, ctx, reload), more]);
+    // the webhook addresses are pasted once during setup: they live under More, not on the first screen
+    K.layout(el, "approvals", [waitingCard(d), previewCard(d), setup, repliesCard(d, ctx, reload), more]);
   }
 
   window.SCREENS = window.SCREENS || [];

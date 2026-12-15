@@ -47,7 +47,8 @@
     const items = h("ol", { class: "crm-plain" }, D.items.map((i) => h("li", null, h("b", null, i.title), i.required ? " (needed)" : " (optional)", i.why ? [" ", K.help(i.why)] : null)));
     K.layout(el, "crm-onboarding", [
       K.card({ id: "list", title: "Clients", span: 12, body: box }),
-      K.card({ id: "items", title: "What the access page asks for", span: 12, help: "Set your Meta Business ID and agency email in CRM settings so the steps show them.", body: items }),
+      K.card({ id: "items", title: "What the access page asks for", span: 12, help: "Set your Meta Business ID and agency email in CRM settings so the steps show them.",
+        body: K.disclose({ summary: `${D.items.length} items`, hint: `${D.items.filter((i) => i.required).length} needed`, body: items }) }),
     ]);
   }
 
@@ -62,30 +63,34 @@
     const spec = Object.fromEntries((C.META.items || []).map((i) => [i.id, i]));
     const created = o.status === "created";
 
+    // one primary action: Create client once ready, Get link before that. The rest sit in the ⋯ menu.
     const tools = [];
     if (!created && o.status !== "canceled") {
-      tools.push(h("button", { class: "btn line sm", type: "button", onclick: async () => {
+      const getLink = async () => {
         try { const r = await C.post("onboarding/link", { id, base: location.origin }); C.linkModal({ title: "Access page", ...r }); }
         catch (e) { UI.toast(e.message, "err"); }
-      } }, "Get link"));
-      tools.push(h("button", { class: "btn text sm", type: "button", onclick: async () => {
-        try { const r = await C.post("onboarding/link", { id, base: location.origin, new: true }); C.linkModal({ title: "New access link", ...r, note: "The old link has stopped working." }); }
-        catch (e) { UI.toast(e.message, "err"); }
-      } }, "New link"));
-      tools.push(h("button", { class: "btn primary sm", type: "button", disabled: !o.ready || null,
-        title: o.ready ? "Make the brand from what the client gave" : "Needs Meta, orders and costs first",
-        onclick: (e) => createClient(e.currentTarget) }, "Create client"));
-      tools.push(h("button", { class: "btn text sm", type: "button", onclick: () => UI.modal({ title: "Cancel onboarding?",
-        body: (b) => b.append(h("p", null, "The link stops working. ", K.help("Keys already given stay saved until you delete them."))),
-        actions: [{ label: "Keep it", kind: "text" }, { label: "Cancel onboarding", kind: "danger", onClick: async () => {
-          const r = await C.post("onboarding/cancel", { id }); UI.toast(r.note || "Canceled.", "warn", { ms: 8000 }); reload();
-        } }] }) }, "Cancel"));
+      };
+      tools.push(o.ready
+        ? h("button", { class: "btn primary sm", type: "button", title: "Make the brand from what the client gave", onclick: (e) => createClient(e.currentTarget) }, "Create client")
+        : h("button", { class: "btn line sm", type: "button", onclick: getLink }, "Get link"));
+      tools.push(K.rowMenu([
+        o.ready ? { label: "Get link", onClick: getLink } : { label: "Create client", hint: "Needs Meta, orders and costs first", disabled: true },
+        { label: "New link", hint: "The old link stops working", onClick: async () => {
+          try { const r = await C.post("onboarding/link", { id, base: location.origin, new: true }); C.linkModal({ title: "New access link", ...r, note: "The old link has stopped working." }); }
+          catch (e) { UI.toast(e.message, "err"); }
+        } },
+        { label: "Cancel onboarding", danger: true, onClick: () => UI.modal({ title: "Cancel onboarding?",
+          body: (b) => b.append(h("p", null, "The link stops working. ", K.help("Keys already given stay saved until you delete them."))),
+          actions: [{ label: "Keep it", kind: "text" }, { label: "Cancel onboarding", kind: "danger", onClick: async () => {
+            const r = await C.post("onboarding/cancel", { id }); UI.toast(r.note || "Canceled.", "warn", { ms: 8000 }); reload();
+          } }] }) },
+      ], "More onboarding actions"));
     }
 
     async function createClient(btn) {
       btn.disabled = true; btn.textContent = "Creating…";
       try {
-        const r = await C.post("onboarding/create_client", { id });
+        await C.post("onboarding/create_client", { id });
         UI.toast("Client created. Switch brands to open it.", "ok", { ms: 8000 });
         reload();
       } catch (e) { UI.toast(e.message, "err"); btn.disabled = false; btn.textContent = "Create client"; }

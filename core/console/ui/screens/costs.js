@@ -276,9 +276,6 @@
       else if (r.state === "done") { const c = K.chip("Profit up to date", "good"); K.tip(c, (r.message || "Recomputed") + (r.finished ? " " + r.finished.replace("T", " ") : "")); rebuildPill.append(c); }
     }
     heroVal.textContent = S.month ? fmt.inr(S.month.gp) + "/mo" : "–";
-    const logBtn = h("button", { class: "btn line sm", type: "button", onclick: () => openLog() },
-      (() => { const s = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }); s.innerHTML = '<path d="M12 7v5l3 2"/><circle cx="12" cy="12" r="8.5"/>'; return s; })(),
-      "Edit log", S.data.log.length ? h("span", { class: "costs-n num" }, String(S.data.log.length)) : null);
     flowCard = K.card({ id: "split", title: "Where ₹100 of sales goes", span: 8, hero: true, cls: "costs-flow", sub: " ",
       help: S.month ? `Store sales and costs over the chosen ${S.month.days} days. Edit a cost below to preview it; dashed is the old value.` : "No store sales in this window.",
       tools: [rebuildPill],
@@ -359,12 +356,11 @@
     // ------------------------------------------------------------ tabs
 
     const body = h("div", { class: "costs-body" });
-    const tabs = h("div", { class: "seg costs-tabs", role: "tablist", "aria-label": "Cost areas" });
+    // the three areas are the screen's views: the last level of the path in the title and links in the sidebar,
+    // not a tab row in the card. PRD 26.
     function drawTabs() {
-      const T = [["products", "Products", S.data.sku_count], ["fixed", "Per order", S.data.assumptions.length], ["margins", "Margins", S.data.margins.filter((m) => m.product_group !== "*").length]];
-      tabs.replaceChildren(...T.map(([id, label, n]) => h("button", { type: "button", role: "tab", "aria-selected": String(S.tab === id), "aria-pressed": String(S.tab === id),
-        onclick: () => { if (S.tab === id) return; closePop(); S.tab = id; store.set(TAB_KEY, id); setPending(null); drawTabs(); drawBody(); } },
-        label, h("span", { class: "costs-n num" }, fmt.num(n)))));
+      K.views([{ value: "products", label: "Products" }, { value: "fixed", label: "Per order" }, { value: "margins", label: "Margins" }], S.tab,
+        (id) => { closePop(); S.tab = id; store.set(TAB_KEY, id); setPending(null); drawTabs(); drawBody(); }, { label: "Cost areas" });
     }
     function drawBody() {
       body.replaceChildren(S.tab === "products" ? products() : S.tab === "fixed" ? fixed() : margins());
@@ -372,7 +368,7 @@
 
     const editorCard = K.card({ id: "editor", title: "What feeds the split", span: 12, cls: "costs-ed",
       help: "Edit product and per-order costs, and see margins by category. Edits apply from today unless you restate, and are logged.",
-      tools: [tabs, logBtn], body: body });
+      body: body });   // the edit log is the headline's action
 
     // ------------------------------------------------------------ products
 
@@ -696,7 +692,7 @@
         const running = S.data.rebuild && S.data.rebuild.state === "running";
         S.data = c;
         if (running && c.rebuild.finished === S.lastFinished) S.data.rebuild = { ...c.rebuild, state: "running" };
-        if (el.isConnected) { drawTabs(); drawBody(); drawRebuild(); refreshLogBtn(); drawFlow(); drawHeader(); drawLosses(); }
+        if (el.isConnected) { drawTabs(); drawBody(); drawRebuild(); drawFlow(); drawHeader(); drawLosses(); }
       } catch (e) { /* the warehouse can be busy mid-rebuild: the next poll tries again */ }
     }
     function poll() {
@@ -776,12 +772,6 @@
           if (c) { c.scrollIntoView({ block: "center" }); c.click(); }
         } }, "Edit cost")));
     }
-    function refreshLogBtn() {
-      const n = logBtn.querySelector(".costs-n");
-      if (n) n.remove();
-      if (S.data.log.length) logBtn.append(h("span", { class: "costs-n num" }, String(S.data.log.length)));
-    }
-
     // close floating bits when the screen goes away
     const onResize = () => { if (popEl && popEl._place) popEl._place(); };
     addEventListener("resize", onResize);

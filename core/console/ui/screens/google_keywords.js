@@ -378,18 +378,15 @@
           disabled: !!S.busy || null,
           onclick: runGenerateBlueprint,
         }, S.busy === "blueprint" ? "Generating..." : "Make keyword plan")),
+      // PRD 26: import and export share one menu; the plan's own "Send to Google Copy" sits on the plan below
       h("div", { class: "gkw-bar-acts" },
-        h("button", { type: "button", class: "btn line sm", onclick: openImportModal }, "Import CSV"),
-        h("a", {
-          class: "btn line sm",
-          href: "/api/desk/google/keywords/negatives.csv",
-          download: "google_negative_keywords.csv",
-        }, "Export Negatives CSV"),
-        h("button", {
-          type: "button",
-          class: "btn line sm",
-          onclick: () => sendToGoogleCopy({ tier: "tier1_transactional" }),
-        }, "Send to Google Copy ->")));
+        K.menuBtn({ label: "Import / export", items: [
+          { label: "Import CSV", hint: "Search terms or keywords from Google Ads", onClick: openImportModal },
+          { label: "Export negatives CSV", onClick: () => {
+            const a = h("a", { href: "/api/desk/google/keywords/negatives.csv", download: "google_negative_keywords.csv", hidden: true });
+            document.body.append(a); a.click(); a.remove();
+          } },
+        ] })));
   }
 
   function explorerCard(d) {
@@ -425,18 +422,13 @@
       return list.filter((x) => x.intent_tier === tid).length;
     };
 
-    const pillBar = h("div", { class: "gkw-pills", role: "group", "aria-label": "4-Tier Intent Filter" },
-      TIERS.map((t) => {
-        const cnt = S.sourceTab === "account" && S.accountView === "search_terms" && t.id !== "all" && tc[t.id] !== undefined
-          ? tc[t.id]
-          : getTierCount(t.id);
-        return h("button", {
-          type: "button",
-          class: ["gkw-pill", S.tierFilter === t.id && "on"],
-          "aria-pressed": String(S.tierFilter === t.id),
-          onclick: () => { S.tierFilter = t.id; draw(); },
-        }, t.label, h("small", { class: "num" }, String(cnt)));
-      }));
+    // PRD 26: seven tiers read as one dropdown (K.seg turns 5+ choices into a select), each with its count
+    const pillBar = K.seg(TIERS.map((t) => {
+      const cnt = S.sourceTab === "account" && S.accountView === "search_terms" && t.id !== "all" && tc[t.id] !== undefined
+        ? tc[t.id]
+        : getTierCount(t.id);
+      return { value: t.id, label: `${t.id === "all" ? "All tiers" : t.label} (${cnt})` };
+    }), S.tierFilter, (v) => { S.tierFilter = v; draw(); }, { small: true, label: "Intent tier" }).el;
 
     const subAcctSeg = S.sourceTab === "account"
       ? K.seg([
@@ -548,20 +540,13 @@
                 h("td", { class: "n num" }, fmt.inr(r.spend)),
                 h("td", { class: "n num" }, fmt.num(r.conversions)),
                 h("td", { class: "n num" }, ok(r.roas) ? fmt.roas(r.roas, { exact: true }) : DASH),
-                h("td", null, h("div", { style: { display: "flex", gap: "6px" } },
-                  h("button", {
-                    type: "button",
-                    class: "btn line sm",
-                    onclick: () => sendToGoogleCopy({ query: r.keyword, tier: r.intent_tier }),
-                  }, "Copy ->"),
-                  h("button", {
-                    type: "button",
-                    class: "btn text sm",
-                    onclick: () => {
-                      stageNegativeItem({ term: r.keyword, match_type: "exact", campaign_scope: r.campaign || "Non-Brand Search", reason: r.tier_reason || "Excluded keyword" });
-                      draw();
-                    },
-                  }, "+ Neg"))))))))
+                h("td", null, K.rowMenu([
+                  { label: "Send to Google Copy", onClick: () => sendToGoogleCopy({ query: r.keyword, tier: r.intent_tier }) },
+                  { label: "Add as negative", hint: "Exact match, to the Negative Workbench", onClick: () => {
+                    stageNegativeItem({ term: r.keyword, match_type: "exact", campaign_scope: r.campaign || "Non-Brand Search", reason: r.tier_reason || "Excluded keyword" });
+                    draw();
+                  } },
+                ], "Keyword actions")))))))
           : h("p", { class: "muted", style: { fontSize: "12.5px" } }, "No keywords match current filter."));
         return;
       }
@@ -621,11 +606,7 @@
                   },
                 }, "+ Negative"),
                 r.is_objection || r.intent_tier === "tier2_comparison"
-                  ? h("button", {
-                    type: "button",
-                    class: "btn text sm",
-                    onclick: () => sendToGoogleCopy({ query: r.search_term, tier: r.intent_tier }),
-                  }, "Copy ->")
+                  ? K.rowMenu([{ label: "Send to Google Copy", onClick: () => sendToGoogleCopy({ query: r.search_term, tier: r.intent_tier }) }], "Search term actions")
                   : null)))))))
         : h("p", { class: "muted", style: { fontSize: "12.5px" } }, "No search terms match current filter."));
     }
@@ -870,16 +851,10 @@
             h("div", { class: "gkw-obj-meta" },
               `${noEmDash(o.creative_angle || "")}${ok(o.spend) ? ` · Spend ${fmt.inr(o.spend)} · ${fmt.num(o.impressions)} impr · ${fmt.num(o.conversions)} conv` : ""}`)),
           h("div", { class: "gkw-obj-acts" },
-            h("button", {
-              type: "button",
-              class: "btn primary sm",
-              onclick: () => sendToGoogleCopy({ query: o.query, tier: o.tier || "tier2_comparison", creative_angle: o.creative_angle }),
-            }, "Send to Google Copy ->"),
-            h("button", {
-              type: "button",
-              class: "btn line sm",
-              onclick: () => sendToSeoContent({ query: o.query, tier: o.tier || "tier2_comparison", creative_angle: o.creative_angle }),
-            }, "Send to SEO Content ->")))))
+            K.menuBtn({ label: "Send to", items: [
+              { label: "Google Copy", hint: "Write search ads for it", onClick: () => sendToGoogleCopy({ query: o.query, tier: o.tier || "tier2_comparison", creative_angle: o.creative_angle }) },
+              { label: "SEO Content", hint: "Write a page that answers it", onClick: () => sendToSeoContent({ query: o.query, tier: o.tier || "tier2_comparison", creative_angle: o.creative_angle }) },
+            ] })))))
         : K.emptyState(null, {
           art: "search",
           title: "No objection searches yet",

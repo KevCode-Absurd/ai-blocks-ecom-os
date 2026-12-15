@@ -42,10 +42,11 @@
     const lines = h("ol", { class: "crm-lines", "aria-label": "Transcript" });
     segs.forEach((g, i) => {
       const tags = (byLine.get(i) || []).map((m) => h("span", { class: ["crm-mk", "mk-" + m.kind] }, KIND[m.kind]));
-      const clip = h("button", { class: "btn text sm crm-clip", type: "button", title: "Copy these lines with emails and phone numbers taken out" }, "Copy clip");
-      clip.addEventListener("click", async () => {
+      // one quiet ⋯ per line instead of a "Copy clip" text button on every line
+      const clip = K.rowMenu([{ label: "Copy clip", hint: "Emails and phone numbers taken out", onClick: async () => {
         try { const r = await C.get("clip", { id, i }); C.copy(`${r.brand}, ${r.title}\n${r.text}`, "Clip copied"); } catch (e) { UI.toast(e.message, "err"); }
-      });
+      } }], "Line actions");
+      clip.classList.add("crm-clip");
       lines.append(h("li", { class: ["crm-ln", g.s === repSpk && "rep"], dataset: { i: String(i) }, tabindex: "-1" },
         h("span", { class: "crm-ln-t num" }, clock(g.t)),
         h("div", { class: "crm-ln-b" }, h("div", { class: "crm-ln-h" }, h("b", null, g.s || "Speaker"), tags, h("span", { class: "grow" }), clip), h("p", null, g.x))));
@@ -102,9 +103,9 @@
       try { const r = await C.post("transcript/score", { id, ai: true, rubric: rubSel.value }); UI.toast(r.method === "claude" ? "Scored by Claude." : "Claude was not reachable, so the rules scored it."); reload(); }
       catch (e) { UI.toast(e.message, "err"); scoreBtn.disabled = false; scoreBtn.textContent = "Score with Claude"; }
     });
-    const rulesBtn = h("button", { class: "btn line sm", type: "button", onclick: async () => {
+    const rulesBtn = K.rowMenu([{ label: "Score with rules only", hint: "Fast, no Claude", onClick: async () => {
       try { await C.post("transcript/score", { id, ai: false, rubric: rubSel.value }); UI.toast("Scored with the rules."); reload(); } catch (e) { UI.toast(e.message, "err"); }
-    } }, "Rules only");
+    } }], "More scoring options");
     let repSel = null;
     if (D.scope.all) {
       const names = [...new Set([...(C.META.settings.reps || []).map((r) => r.name), call.rep].filter(Boolean))];
@@ -166,7 +167,7 @@
         h("div", { class: "crm-call-title" }, h("h1", null, call.title || "Call"),
           h("p", { class: "crm-row wrap" }, C.leadLink(L.id, L.brand_name), C.stageChip(L.stage), h("span", { class: "muted crm-small" }, meta),
             rv && rv.summary ? h("span", { class: "muted crm-small" }, "Summary ", K.help({ title: "Summary", body: rv.summary })) : null)),
-        h("div", { class: "crm-row wrap crm-call-tools" }, repSel, rubSel, rulesBtn, scoreBtn)));
+        h("div", { class: "crm-row wrap crm-call-tools" }, repSel, rubSel, scoreBtn, rulesBtn)));
     K.layout(el, "crm-call", [
       K.card({ id: "tx", title: "Transcript", sub: `${segs.length} lines`, span: 7, cls: "crm-tx-card",
         help: "The rep's lines are marked. Markers on the bar are moments worth a look: click one, or press j and k.", body: h("div", null, timeline, legend, lines) }),

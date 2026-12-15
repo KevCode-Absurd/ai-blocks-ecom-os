@@ -21,11 +21,11 @@
     el.replaceChildren(K.takeaway({
       status: all ? `${D.reps.length} ${D.reps.length === 1 ? "rep" : "reps"}` : "Your coaching",
       numbers: [
-        { id: "rp-team", label: "Team average", value: D.team.score === null ? "-" : String(Math.round(D.team.score)), sub: "out of 100" },
+        { id: "rp-team", label: "Team average", value: D.team.score === null ? "-" : String(Math.round(D.team.score)), sub: "out of 100", help: "For practice, not ranking. Sorted by name. Pick one thing to practise next. Every score rests on the rubric and a line in the call." },
         { id: "rp-calls", label: "Calls scored", value: String(D.team.calls), sub: "every rep" },
       ],
       tools: noteBtn ? [noteBtn] : [],
-    }), h("p", { class: "crm-note", role: "note" }, "For practice, not ranking. ", K.help("Sorted by name. Pick one thing to practise next. Every score rests on the rubric and a line in the call.")));
+    }));
 
     if (!D.reps.length) {
       const box = h("div");

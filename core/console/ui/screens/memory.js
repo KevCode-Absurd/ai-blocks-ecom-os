@@ -128,18 +128,18 @@
       body: list });
   }
   function candRow(f, ctx, reload) {
+    // one primary action (Confirm); editing first and rejecting sit in the row's ⋯ menu. PRD 26.
     const yes = h("button", { type: "button", class: "btn primary sm" }, "Confirm");
-    const edit = h("button", { type: "button", class: "btn line sm" }, "Edit");
-    const no = h("button", { type: "button", class: "btn text sm" }, "Reject");
-    K.tip(edit, "Put it in your own words, then confirm.");
-    edit.addEventListener("click", () => editModal(f, ctx, reload, { confirm: true }));
+    const more = K.rowMenu([
+      { label: "Edit, then confirm", hint: "Put it in your own words first", onClick: () => editModal(f, ctx, reload, { confirm: true }) },
+      { label: "Reject", hint: "The agent will not use it", danger: true, onClick: () => whyModal({ title: "Reject this?", text: f.statement, label: "Reject", kind: "danger",
+        go: async (why) => { await post(ctx, "reject", { id: f.id, why }); K.toast("Rejected. The agent will not use it.", "ok"); reload(); } }) },
+    ], "More for this pattern");
     yes.addEventListener("click", async () => {
-      yes.disabled = no.disabled = true;
+      yes.disabled = more.disabled = true;
       try { await post(ctx, "confirm", { id: f.id }); K.toast("Confirmed. Used from the next run.", "ok"); reload(); }
-      catch (e) { K.toast(e.message, "err"); yes.disabled = no.disabled = false; }
+      catch (e) { K.toast(e.message, "err"); yes.disabled = more.disabled = false; }
     });
-    no.addEventListener("click", () => whyModal({ title: "Reject this?", text: f.statement, label: "Reject", kind: "danger",
-      go: async (why) => { await post(ctx, "reject", { id: f.id, why }); K.toast("Rejected. The agent will not use it.", "ok"); reload(); } }));
     const nEv = (f.evidence_read || []).length + (f.evidence_more || 0);
     const evBtn = nEv ? h("button", { type: "button", class: "btn text sm mem-evb", onclick: () => evidenceDrawer(f) }, `Evidence · ${nEv}`) : null;
     const st = h("p", { class: "mem-st" }, f.statement);
@@ -150,7 +150,7 @@
           K.chip(f.kind_label, "neutral"), h("span", null, f.source_label), h("span", { class: "num" }, day(f.since)),
           ok(f.confidence) ? h("span", { class: "mem-cf num" }, h("i", { style: { "--w": `${Math.round(f.confidence * 100)}%` } }), h("b", null, `${Math.round(f.confidence * 100)}%`)) : null,
           f.conflict ? K.chip("Disagrees with you", "attention") : null, evBtn)),
-      h("div", { class: "mem-act" }, no, edit, yes));
+      h("div", { class: "mem-act" }, yes, more));
   }
   function evidenceDrawer(f) {
     const ev = f.evidence_read || [];
@@ -321,7 +321,6 @@
 
     function row(f) {
       const live = f.status === "active";
-      const btn = (label, fn) => h("button", { type: "button", class: "btn text sm", onclick: (e) => { e.stopPropagation(); fn(); } }, label);
       const txt = h("span", { class: "mem-ftx" }, f.statement);
       K.tip(txt, f.statement);
       const flag = f.contradicted ? h("span", { class: "mem-flag", tabindex: "0" }, "▼ data disagrees") : !live ? h("span", { class: "mem-flag off" }, { superseded: "Replaced", retired: "Retired", rejected: "Rejected", candidate: "Waiting" }[f.status] || f.status) : null;
@@ -333,11 +332,12 @@
         h("td", { class: "mem-fs" }, f.source_label),
         h("td", { class: "num" }, day(f.since)),
         h("td", { class: "n num" }, fmt.num(f.use_count || 0)),
-        h("td", { class: "mem-ra" },
-          live ? btn("Edit", () => editModal(f, ctx, reload)) : null,
-          live ? btn("Retire", () => whyModal({ title: "Retire this fact?", text: f.statement, label: "Retire", kind: "danger",
-            go: async (why) => { await post(ctx, "retire", { id: f.id, why }); K.toast("Retired. The agent stops using it.", "ok"); reload(); } })) : null,
-          btn("History", () => historyDrawer(f, ctx))));
+        // a click on the row opens its history; Edit and Retire share one ⋯ menu. PRD 26.
+        h("td", { class: "mem-ra" }, live ? K.rowMenu([
+          { label: "Edit", onClick: () => editModal(f, ctx, reload) },
+          { label: "Retire", hint: "The agent stops using it", danger: true, onClick: () => whyModal({ title: "Retire this fact?", text: f.statement, label: "Retire", kind: "danger",
+            go: async (why) => { await post(ctx, "retire", { id: f.id, why }); K.toast("Retired. The agent stops using it.", "ok"); reload(); } }) },
+        ], "More for this fact") : null));
       return tr;
     }
     function paint() {

@@ -101,7 +101,7 @@
     return K.takeaway({
       verdict: aud ? (aud.health_score >= 80 ? "good" : (aud.health_score >= 55 ? "attention" : "bad")) : "neutral",
       status: aud ? `Crawled ${aud.pages_crawled} pages${prov.firecrawl ? " · Firecrawl ready" : ""}` : "Ready to audit",
-      say: aud ? `Last audit ${aud.created_at} for ${aud.base_url}` : "Run the crawl to score AI and schema health.",
+      say: aud ? `Last audit ${aud.created_at} for ${aud.base_url}` : "",
       numbers: [
         { id: "sa-health", label: "Overall Health", value: aud ? `${aud.health_score}/100` : "-", sub: "Technical + Schema" },
         { id: "sa-ai", label: "AI Readiness", value: aud ? `${aud.ai_readiness_score}/100` : "-", sub: "Bots, text, prices, schema", help: "Bots allowed, CDN lets them in, text and prices readable without JavaScript, valid JSON-LD." },
@@ -119,8 +119,10 @@
 
     const urlIn = h("input", { class: "field sm", type: "url", placeholder: "https://yourbrand.com", value: S.baseUrl });
     urlIn.addEventListener("input", () => { S.baseUrl = urlIn.value; });
-    const maxIn = h("input", { class: "field sm num", type: "number", min: "1", max: "30", value: String(S.maxPages) });
-    maxIn.addEventListener("input", () => { S.maxPages = Number(maxIn.value) || 15; });
+    // pages to crawl: a bounded count (1 to 30), so a slider with the value shown
+    const maxBox = h("div", { class: "sa-fl" });
+    UI.charts.slider(maxBox, { min: 1, max: 30, step: 1, value: Number(S.maxPages) || 15, label: "Max pages",
+      onInput: (v) => { S.maxPages = v; } });
 
     const controlCard = K.card({
       id: "sa-ctrl",
@@ -128,11 +130,11 @@
       span: 12,
       body: h("div", { class: "sa-bar" },
         h("label", { class: "sa-fl" }, h("span", null, "Storefront Base URL"), urlIn),
-        h("label", { class: "sa-fl" }, h("span", null, "Max Pages"), maxIn),
+        maxBox,
         h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runAudit },
           S.busy === "run" ? "Auditing..." : "Run Audit"),
-        h("button", { type: "button", class: "btn line sm", onclick: () => openLlmsModal(d) }, "Preview / Copy llms.txt"),
-        h("a", { class: "btn line sm", href: "/api/desk/seo/audit/llms_txt?download=1", download: "llms.txt" }, "Download llms.txt")),
+        // Copy and Download live in the llms.txt preview, so one button opens it
+        h("button", { type: "button", class: "btn line sm", onclick: () => openLlmsModal(d) }, "llms.txt")),
     });
 
     if (!aud) {

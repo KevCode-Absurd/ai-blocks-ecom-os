@@ -51,10 +51,13 @@
     // ---- playbook
     const pbItem = (p) => {
       const body = h("p", { class: "crm-small" }, p.body);
+      // one primary (Approve) on a suggestion; Edit and Reject / Take out live in the ⋯ menu
       const tools = owner ? h("div", { class: "crm-row" },
         p.status !== "approved" ? h("button", { class: "btn primary sm", type: "button", onclick: () => decide(p, "approved") }, "Approve") : null,
-        h("button", { class: "btn line sm", type: "button", onclick: () => edit(p) }, "Edit"),
-        p.status !== "rejected" ? h("button", { class: "btn text sm", type: "button", onclick: () => decide(p, p.status === "approved" ? "suggested" : "rejected") }, p.status === "approved" ? "Take out" : "Reject") : null) : null;
+        K.rowMenu([
+          { label: "Edit", onClick: () => edit(p) },
+          p.status !== "rejected" ? { label: p.status === "approved" ? "Take out" : "Reject", danger: true, onClick: () => decide(p, p.status === "approved" ? "suggested" : "rejected") } : null,
+        ], `${p.title}: more actions`)) : null;
       const ev = p.n ? h("span", { class: "muted crm-small num" }, p.kind === "objection" ? `${p.wins} won of ${p.n} closed` : `${p.n} deals`) : null;
       return h("li", { class: ["crm-pb", "pb-" + p.status] }, h("div", { class: "crm-row" }, h("b", null, p.title), h("span", { class: "grow" }), ev), body,
         tools);
@@ -114,14 +117,14 @@
       return h("details", { class: "crm-rubric" }, h("summary", null, h("b", null, r.title), " ", h("span", { class: "muted crm-small" }, `${r.criteria.length} parts${!r.builtin ? ", edited for your team" : ", the default"}`)),
         h("ul", { class: "crm-plain" }, r.criteria.map((c) => h("li", null, h("b", null, c.title), ` (counts x${c.weight}${c.applies_if ? ", only when an objection comes up" : ""}): `, c.good))),
         t, h("div", { class: "crm-row end" }, save));
-    }), h("p", { class: "muted crm-small" }, "How rubrics work ", K.help("Each part has a weight, what a 5 looks like, and fallback words. Every score needs a quote from the call.")));
+    }));
 
     K.layout(el, "crm-learning", [
       K.card({ id: "pb", title: "Playbook", sub: String(approved.length), span: 12, help: "What the team agrees to do, from the evidence in calls. Suggestions only join it when the owner approves them.", body: pb }),
       K.card({ id: "obj", title: "Objections", span: 6, help: "Most common first. The win rate shows once at least 3 deals that raised it have closed.", body: objs }),
       K.card({ id: "crit", title: "What goes with winning", span: 6, help: "Each closed deal's average score for each part, won against lost. Read it only where both sides have enough deals.", body: crit }),
       K.card({ id: "mom", title: "Winning moments", sub: String(D.moments.length), span: 12, tools: momSel, help: "Lines that scored 4 or 5, won deals first. Click one to see it in its place.", body: momBox }),
-      K.card({ id: "rub", title: "Rubrics", span: 12, body: rub }),
+      K.card({ id: "rub", title: "Rubrics", span: 12, help: "Each part has a weight, what a 5 looks like, and fallback words. Every score needs a quote from the call.", body: rub }),
     ], { edit: false });
   }
 

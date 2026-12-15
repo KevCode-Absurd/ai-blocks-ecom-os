@@ -240,7 +240,7 @@
     return K.takeaway({
       verdict: assets.length ? "good" : "neutral",
       status: `${assets.length} asset(s)`,
-      say: "Written from your brand facts, voice and rivals.",
+      say: "",
       numbers: [
         { id: "sc-tot", label: "Assets made", num: assets.length, fmt: fmt.num, help: "8 formats to pick from." },
         { id: "sc-avg", label: "Avg quality score", value: assets.length ? `${avg}/100` : "-", help: "AI search, Google search and brand voice." },
@@ -275,17 +275,18 @@
     const urlIn = h("input", { class: "field sm", type: "text", placeholder: "Stale URL (for Page Refresh)...", value: S.targetUrl });
     urlIn.addEventListener("input", () => { S.targetUrl = urlIn.value; });
 
-    const aiChk = h("input", { type: "checkbox", checked: !!S.useAi });
-    aiChk.addEventListener("change", () => { S.useAi = !!aiChk.checked; });
+    const aiSw = h("span", { style: { display: "inline-flex", alignItems: "center", fontSize: "12px", color: "var(--muted)" } });
+    UI.charts.toggle(aiSw, { on: !!S.useAi, label: "Write with AI", onChange: (on) => { S.useAi = !!on; } });
 
+    // pages the audit flagged as stale: one pick list instead of a row of URL buttons
     const rcList = d.refresh_candidates || [];
-    const rcBar = S.contentType === "page_refresh" && rcList.length ? h("div", { style: { display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" } },
-      h("small", { class: "muted" }, "Audit refresh candidates:"),
-      ...rcList.slice(0, 4).map((rc) => h("button", {
-        type: "button",
-        class: "btn line sm",
-        onclick: () => { S.targetUrl = rc.url; S.topic = `Refresh: ${rc.title}`; draw(); },
-      }, rc.url))) : null;
+    const rcSel = S.contentType === "page_refresh" && rcList.length ? h("select", { class: "field sm", "aria-label": "Pages the audit flagged" },
+      h("option", { value: "" }, "Pick a page the audit flagged"),
+      rcList.slice(0, 4).map((rc) => h("option", { value: rc.url, selected: rc.url === S.targetUrl || null }, rc.url))) : null;
+    if (rcSel) rcSel.addEventListener("change", () => {
+      const rc = rcList.find((x) => x.url === rcSel.value); if (!rc) return;
+      S.targetUrl = rc.url; S.topic = `Refresh: ${rc.title}`; draw();
+    });
 
     return K.card({
       id: "sc-composer",
@@ -293,7 +294,7 @@
       help: "Pick a format and product, then Generate. Write with AI off uses the fact-only template.",
       span: 12,
       tools: [
-        h("label", { style: { display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px", color: "var(--muted)", cursor: "pointer" } }, aiChk, h("span", null, "Write with AI")),
+        aiSw,
         h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runGenerate },
           S.busy === "gen" ? "Generating..." : "Generate Asset"),
       ],
@@ -304,8 +305,8 @@
           h("label", { class: "sc-fl" }, h("span", null, "Competitor"), compSel),
           h("label", { class: "sc-fl" }, h("span", null, "Target Keyword"), kwIn),
           h("label", { class: "sc-fl", style: { gridColumn: "span 2" } }, h("span", null, "Topic / Title Focus"), topicIn),
-          S.contentType === "page_refresh" ? h("label", { class: "sc-fl", style: { gridColumn: "span 2" } }, h("span", null, "Target URL"), urlIn) : null),
-        rcBar),
+          S.contentType === "page_refresh" ? h("label", { class: "sc-fl", style: { gridColumn: "span 2" } }, h("span", null, "Target URL"), urlIn) : null,
+          rcSel ? h("label", { class: "sc-fl", style: { gridColumn: "span 2" } }, h("span", null, "From the audit"), rcSel) : null)),
     });
   }
 
@@ -338,9 +339,14 @@
         K.chip(`${sc.overall_score || 0}/100 Score`, (sc.overall_score || 0) >= 80 ? "good" : "attention"),
         K.chip(draft.status || "draft", draft.status === "ready" ? "good" : "neutral")),
       h("div", { style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" } },
-        h("a", { class: "btn line sm", href: `/api/desk/seo/content/export?asset_id=${encodeURIComponent(active.id)}&format=html`, download: `${active.slug || "asset"}.html` }, "Download HTML"),
-        h("a", { class: "btn line sm", href: `/api/desk/seo/content/export?asset_id=${encodeURIComponent(active.id)}&format=md`, download: `${active.slug || "asset"}.md` }, "Download MD"),
-        h("a", { class: "btn line sm", href: `/api/desk/seo/content/export?asset_id=${encodeURIComponent(active.id)}&format=shopify_json`, download: `${active.slug || "asset"}-shopify.json` }, "Shopify JSON")));
+        K.menuBtn({ label: "Download", items: [
+          ["html", "HTML", `${active.slug || "asset"}.html`],
+          ["md", "Markdown", `${active.slug || "asset"}.md`],
+          ["shopify_json", "Shopify JSON", `${active.slug || "asset"}-shopify.json`],
+        ].map(([f, label, name]) => ({ label, onClick: () => {
+          const a = h("a", { href: `/api/desk/seo/content/export?asset_id=${encodeURIComponent(active.id)}&format=${f}`, download: name, style: { display: "none" } });
+          document.body.append(a); a.click(); a.remove();
+        } })) })));
 
     // Left Editor Pane
     const mkIn = (lbl, key) => {
@@ -377,7 +383,7 @@
       mkIn("Meta Description", "meta_description"),
       codeTa,
       h("div", { style: { display: "flex", gap: "8px", justifyContent: "space-between", alignItems: "center" } },
-        h("button", { type: "button", class: "btn line sm", onclick: () => copyText(S.editCodeMode === "html" ? draft.html : draft.markdown, "Content") }, "Copy Code"),
+        h("button", { type: "button", class: "btn text sm", onclick: () => copyText(S.editCodeMode === "html" ? draft.html : draft.markdown, "Content") }, "Copy code"),
         h("button", { type: "button", class: "btn primary sm", disabled: !!S.busy, onclick: runSave },
           S.busy === "save" ? "Saving..." : "Save Edits")));
 

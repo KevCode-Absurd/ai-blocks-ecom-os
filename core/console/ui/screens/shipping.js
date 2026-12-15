@@ -112,7 +112,7 @@
           help: "Freight on RTOs, profit and pickup on returns, fee and sale on chargebacks, and lost parcels." }) },
       { id: "finished", name: "Finished orders", group: "Volume", note: "Orders that reached a final delivery or failure state",
         make: () => ({ id: "shp-fin", label: "Finished orders", num: s.finished, fmt: (v) => fmt.num(v),
-          sub: s.from ? `${fmt.date(s.from)}–${fmt.date(s.to)}` : s.in_transit ? `${fmt.num(s.in_transit)} in transit` : null }) },
+          sub: s.from ? `${fmt.date(s.from)} to ${fmt.date(s.to)}` : s.in_transit ? `${fmt.num(s.in_transit)} in transit` : null }) },
       { id: "delivered", name: "Delivered rate", group: "Rates", note: "Share of finished orders delivered and kept",
         make: () => (deliveredRate !== null ? { id: "shp-deliv", label: "Delivered rate", value: pct(deliveredRate), sub: `${fmt.num(deliveredCount)} delivered`,
           help: "Share of finished orders that reached the buyer without RTO, return or chargeback." } : null) },
@@ -140,7 +140,7 @@
     return K.takeaway({
       verdict: flagged ? "attention" : "good",
       status: topState ? `${topState.label} ${pct(topState.rate)}` : flagged ? `${flagged} areas above` : "No area flagged",
-      notes: (d.say || []).slice(0, 4),
+      // the same lines show in full in "To the media buyers" below, so the header does not repeat them
       metricsKey: "shipping",
       defaults,
       max: 10,

@@ -6,11 +6,13 @@
                     the headline, the transcript and the ads that use it. Click: a drawer with the daily trend, this
                     creative's age x gender and placement split, the ads, a preview link, the brand's Meta Ad Library and
                     "Make a brief from this" (a card for the creative strategist on the Agent Board).
-     #ads/combine   Combine: any two of age, gender, placement, region, audience type, format, creative type, hook,
-                    offer, product as a heat grid of spend, ROAS, profit or orders. Thin cells are dimmed; pairs Meta's
-                    data can't answer are greyed with the reason on hover.
+     #ads/explore   Explore (#ads/combine still opens it): stacked filters, rows x columns, an optional third trait as
+                    layers (Winners, 3D, Slices), click-to-drill and chip roll-up, and Best combinations of 1-5 traits
+                    ranked on a cautious POAS with a confidence label. Traits: age, gender, placement, region, audience,
+                    funnel stage, budget type (CBO/ABO/Advantage+), objective, format, video length, creative type, hook,
+                    angle, who is in it, offer, product. Pairs Meta can't answer are greyed with the reason on hover.
    Opening the screen never pulls from Meta: it reads the warehouse only. "Refresh data" (a click) runs the same pull as
-   before. Reads GET /api/desk/ad_analytics/creatives|creative|combine. Writes POST /api/desk/ad_analytics/brief (editor),
+   before. Reads GET /api/desk/ad_analytics/creatives|creative|explore|values|best. Writes POST /api/desk/ad_analytics/brief (editor),
    POST /api/refresh/meta (on click) and reads GET /api/ads/refresh only while that refresh runs.
    Colour only for money: green at or above break-even (or profit above 0), red below. Styles: screens/ads.css (prefix aa-). */
 (() => {
@@ -28,7 +30,7 @@
     img: P('<rect x="4" y="5" width="16" height="14" rx="2"/><path d="m4 15 4.5-4.5 4 4 2.5-2.5L20 17"/>'),
   };
   const svg = (x) => h("span", { class: "aa-i", html: x, "aria-hidden": "true" });
-  const ABOUT = "Every creative that spent in these dates, and any two traits side by side. Nothing is pulled from Meta until you press Refresh.";
+  const ABOUT = "Every creative that spent in these dates, and an explorer that stacks any traits (budget type, audience, age, gender, format, hook, angle, length) to find what wins where. Nothing is pulled from Meta until you press Refresh.";
   // an empty state whose reason (a server sentence) sits behind an (i) on the title
   function emptyWhy(el, opts, why) {
     const n = K.emptyState(el, opts);
@@ -44,7 +46,6 @@
     { value: "cpm", label: "CPM", low: true }, { value: "frequency", label: "Frequency", low: true }];
   const SHOW = [{ value: "all", label: "All" }, { value: "above", label: "At or above break-even" }, { value: "below", label: "Below" },
     { value: "fatigue", label: "Tired" }];
-  const METRICS = [{ value: "spend", label: "Spend" }, { value: "roas", label: "ROAS" }, { value: "profit", label: "Profit" }, { value: "orders", label: "Orders" }];
   const store = UI.store || { get: () => null, set: () => {} };
   const S = {
     el: null, ctx: null, token: 0, cache: new Map(), poll: 0,
@@ -76,7 +77,7 @@
   /* ---------------------------------------------------------------- the screen */
   function view(ctx) {
     const p = (ctx.params && ctx.params[0]) || "";
-    return p === "combine" ? "combine" : p === "breakdowns" ? "breakdowns" : "creatives";
+    return p === "combine" || p === "explore" ? "combine" : p === "breakdowns" ? "breakdowns" : "creatives";
   }
   async function render(el, ctx) {
     S.el = el; S.ctx = ctx;
@@ -98,42 +99,15 @@
   }
 
   function topBar(v) {
-    const tabs = K.seg([{ value: "creatives", label: "Creatives" }, { value: "combine", label: "Combine" },
-      { value: "breakdowns", label: "Breakdowns", title: "Placements, people, audiences and creative elements, section by section" }], v, (nv) => {
-      const want = nv === "breakdowns" ? "#analysis" : nv === "combine" ? "#ads/combine" : "#ads";
-      if (nv === "breakdowns") { location.hash = want; return; }
-      history.replaceState(null, "", want);
-      S.ctx = { ...S.ctx, params: nv === "combine" ? ["combine"] : [] };
+    // the screen's views are the last level of the path in the title (and links in the sidebar), not a row of pills.
+    // pushState, so the browser's back button returns to the view you came from. Breakdowns is the Account Insights
+    // tab next door, and the data refreshes from the tape at the top, so neither needs a button here.
+    const views = K.views([{ value: "creatives", label: "Gallery" }, { value: "combine", label: "Explore" }], v, (nv) => {
+      history.pushState(null, "", nv === "combine" ? "#ads/explore" : "#ads");
+      S.ctx = { ...S.ctx, params: nv === "combine" ? ["explore"] : [] };
       render(S.el, S.ctx);
     }, { label: "Ad Analytics views" });
-    return h("div", { class: "aa-top" }, tabs.el, h("span", { class: "grow" }), refreshButton());
-  }
-
-  /* ---------------------------------------------------------------- Refresh: only on a click */
-  function refreshButton() {
-    const b = h("button", { type: "button", class: "btn line sm", disabled: S.poll ? true : null, onclick: async () => {
-      b.disabled = true; b.lastChild.textContent = "Refreshing…";
-      try {
-        const r = await S.ctx.api("/api/refresh/meta", { method: "POST", body: {} });
-        toast((r && r.message) || "Reading the new days from Meta.");
-        watch();
-      } catch (e) { toast(e.message, "err"); b.disabled = false; b.lastChild.textContent = "Refresh data"; }
-    } }, svg(I.refresh), h("span", null, S.poll ? "Refreshing…" : "Refresh data"));
-    K.tip(b, { title: "Refresh data", body: "Reads yesterday and today from Meta, read only, plus new creatives. Opening this screen never pulls." });
-    return b;
-  }
-  function watch() {
-    clearTimeout(S.poll);
-    S.poll = setTimeout(async () => {
-      try {
-        const r = await S.ctx.api("/api/ads/refresh");
-        if (r && r.state === "running") return watch();
-        S.poll = 0;
-        toast(r && r.state === "failed" ? "Refresh failed: " + r.message : "Data refreshed.", r && r.state === "failed" ? "err" : "ok");
-        S.cache.clear();
-        if (S.el && S.el.isConnected) render(S.el, S.ctx);
-      } catch (e) { S.poll = 0; }
-    }, 1500);
+    return views.el;
   }
 
   /* ================================================================ Creatives */
@@ -390,109 +364,384 @@
 
   /* ================================================================ Combine */
   const pairKey = (a, b) => [a, b].sort().join("|");
+  /* ================================================================ Explore (#ads/combine, #ads/explore)
+     Stack traits as filters ("Inside: CBO · Broad · Female · 45-54"), pick rows, columns and an optional third trait
+     (layers). Views: Grid (one heat grid), Winners (the layer value that did best in each cell), 3D (the layers stacked
+     in space) and Slices (one small grid per layer). Click a cell to drill into it; remove a filter chip to roll back
+     up. Below: Best combinations of 1-5 traits, ranked on a cautious POAS/ROAS with a confidence label, and where money
+     leaks. Reads GET /api/desk/ad_analytics/explore|values|best. Traits Meta can't cross are greyed with the reason. */
+  const DIM_ORDER = ["format", "hook", "angle", "length", "talent", "audience", "budget", "funnel", "objective", "offer", "tag", "product",
+    "age", "gender", "placement", "region"];
+  const XMETRICS = [{ value: "spend", label: "Spend" }, { value: "roas", label: "ROAS" }, { value: "poas", label: "POAS" },
+    { value: "cpa", label: "CPA" }, { value: "profit", label: "Profit" }, { value: "orders", label: "Orders" }];
+  const VIEWS = [{ value: "grid", label: "Grid" }, { value: "winners", label: "Winners" }, { value: "3d", label: "3D" }, { value: "slices", label: "Slices" }];
+  const loadJSON = (k, d) => { try { return JSON.parse(store.get(k) || "") || d; } catch (e) { return d; } };
+  Object.assign(S, {
+    filters: loadJSON("aib-aa-f", {}), z: store.get("aib-aa-z") || "", view: store.get("aib-aa-view") || "grid", adding: null,
+    bdims: (store.get("aib-aa-bd") || "budget,audience,gender,age,format").split(",").filter(Boolean),
+    bsort: store.get("aib-aa-bs") || "poas", bmin: +(store.get("aib-aa-bm") || 5), tilt: 56, turn: -24, spread: 170,
+  });
+  if (!VIEWS.some((v) => v.value === S.view)) S.view = "grid";
+  const saveF = () => store.set("aib-aa-f", JSON.stringify(S.filters));
+  const fjson = () => (Object.keys(S.filters).length ? JSON.stringify(S.filters) : "");
+
   async function drawCombine(body, my) {
     const base = await get("creatives", {});            // shares the cache with Creatives; carries dims and break-even
     if (my !== S.token) return;
     const dims = (base.dims && base.dims.list) || [];
     const cant = (base.dims && base.dims.cant) || {};
     const ids = dims.map((d) => d.id);
-    if (!ids.includes(S.x)) S.x = ids[0];
-    if (!ids.includes(S.y) || S.y === S.x || cant[pairKey(S.x, S.y)]) S.y = ids.find((i) => i !== S.x && !cant[pairKey(S.x, i)]);
+    const lab = (id) => (dims.find((d) => d.id === id) || {}).label || id;
+    for (const k of Object.keys(S.filters)) if (!ids.includes(k)) delete S.filters[k];
+    const clash = (id, others) => {
+      for (const o of others) {
+        if (!o || o === id) continue;
+        const w = cant[pairKey(id, o)];
+        if (w) return w;
+      }
+      return null;
+    };
+    const fk = () => Object.keys(S.filters);
+    const axesBut = (w) => ["x", "y", "z"].filter((k) => k !== w).map((k) => S[k]).filter(Boolean);
+    const axisWhy = (w, id) => {
+      if (axesBut(w).includes(id)) return "Already picked for another side.";
+      return clash(id, [...axesBut(w), ...fk()]);
+    };
+    const order = [...DIM_ORDER.filter((i) => ids.includes(i)), ...ids.filter((i) => !DIM_ORDER.includes(i))];
+    const fix = (w) => {
+      const v = S[w];
+      if (w === "z" && !v) return;
+      if (!v || !ids.includes(v) || axisWhy(w, v)) S[w] = w === "z" ? "" : (order.find((i) => !axisWhy(w, i)) || "");
+    };
+    fix("x"); fix("y"); fix("z");
+    if (!S.z && S.view !== "grid") S.view = "grid";
 
-    const pickRow = (label, which) => h("div", { class: "aa-dims", role: "group", "aria-label": label },
-      h("span", { class: "aa-ml" }, label),
-      dims.map((d) => {
-        const other = which === "x" ? S.y : S.x;
-        const why = d.id === other ? "Already picked on the other side." : cant[pairKey(d.id, other)] || null;
-        const on = (which === "x" ? S.x : S.y) === d.id;
-        const b = h("button", { type: "button", class: ["aa-dim", on && "on", why && "off"], "aria-pressed": String(on), "aria-disabled": why ? "true" : null,
-          onclick: () => { if (why || on) return; S[which] = d.id; store.set("aib-aa-" + which, d.id); render(S.el, S.ctx); } }, d.label);
-        K.tip(b, why ? { title: `${d.label}: can't pair`, body: why } : { title: d.label, body: d.help });
-        return b;
+    // ---- filters: chips, add a filter (pick a trait, then its values)
+    const fbar = h("div", { class: "ax-fbar", role: "group", "aria-label": "Filters" }, h("span", { class: "aa-ml" }, "Inside"));
+    if (!fk().length) fbar.append(h("span", { class: "ax-all" }, "All ads"));
+    for (const k of fk()) {
+      const vals = S.filters[k];
+      const x = h("button", { type: "button", class: "ax-chip-x", "aria-label": `Remove ${lab(k)} filter`,
+        onclick: () => { delete S.filters[k]; saveF(); render(S.el, S.ctx); } }, "×");
+      const edit = h("button", { type: "button", class: "ax-chip-t", title: "Change the values", onclick: () => { S.adding = k; render(S.el, S.ctx); } },
+        h("b", null, lab(k) + ":"), " " + (vals.length > 2 ? `${vals.slice(0, 2).join(", ")} +${vals.length - 2}` : vals.join(", ")));
+      fbar.append(h("span", { class: ["ax-chip", S.adding === k && "on"] }, edit, x));
+    }
+    // "+ Add filter" is a dropdown of traits (searchable when long); traits Meta can't cross with the rest are disabled
+    const addSel = h("select", { class: "aa-sel sm ax-addsel", "aria-label": "Add a filter", onchange: (e) => { if (e.target.value) { S.adding = e.target.value; render(S.el, S.ctx); } } },
+      h("option", { value: "", selected: true }, "+ Add filter"),
+      order.filter((i) => !fk().includes(i)).map((i) => {
+        const why = clash(i, [S.x, S.y, S.z, ...fk()].filter((o) => o !== i));
+        return h("option", { value: i, disabled: why ? true : null, title: why || (dims.find((d) => d.id === i) || {}).help || "" }, lab(i) + (why ? " (Meta can't split)" : ""));
       }));
-    const pickers = h("div", { class: "aa-pick" }, pickRow("Columns", "x"), pickRow("Rows", "y"));
+    fbar.append(addSel);
+    if (fk().length) fbar.append(h("button", { type: "button", class: "btn ghost sm", onclick: () => { S.filters = {}; S.adding = null; saveF(); render(S.el, S.ctx); } }, "Clear all"));
+    const addPanel = h("div", { class: "ax-add" });
+    if (S.adding && S.adding !== "pick") {
+      const dim = S.adding;
+      const q = h("input", { type: "search", class: "ax-q", placeholder: `Search ${lab(dim).toLowerCase()}`, "aria-label": `Search ${lab(dim)}` });
+      const list = h("div", { class: "ax-vals" });
+      const close = h("button", { type: "button", class: "btn ghost sm", onclick: () => { S.adding = null; render(S.el, S.ctx); } }, "Cancel");
+      addPanel.append(h("div", { class: "ax-add-h" }, h("b", null, lab(dim)), q, h("span", { class: "grow" }), close), list);
+      UI.skeleton(list, 2);
+      get("values", { dim, filters: fjson() }).then((r) => {
+        if (my !== S.token) return;
+        if (!r.ok) { list.replaceChildren(h("p", { class: "ax-hint" }, r.why || "Not available.")); return; }
+        const picked = new Set(S.filters[dim] || []);
+        const boxes = r.values.map((v) => {
+          const cb = h("input", { type: "checkbox", checked: picked.has(v.value) || null, onchange: (e) => { e.target.checked ? picked.add(v.value) : picked.delete(v.value); } });
+          return h("label", { class: "ax-val", "data-v": v.value.toLowerCase() }, cb, h("span", null, v.value), h("small", { class: "num" }, `${fmt.inr(v.spend)} · ${fmt.pct(v.share)}`));
+        });
+        q.addEventListener("input", () => { const t = q.value.trim().toLowerCase(); boxes.forEach((b) => { b.hidden = !!t && !b.dataset.v.includes(t); }); });
+        const apply = h("button", { type: "button", class: "btn sm", onclick: () => {
+          if (picked.size) S.filters[dim] = [...picked]; else delete S.filters[dim];
+          S.adding = null; saveF(); render(S.el, S.ctx);
+        } }, "Apply");
+        list.replaceChildren(...(boxes.length ? boxes : [h("p", { class: "ax-hint" }, "No spend on this trait inside the filters.")]), h("div", { class: "ax-apply" }, apply));
+        q.focus({ preventScroll: true });
+      }).catch((e) => list.replaceChildren(h("p", { class: "ax-hint" }, e.message)));
+    }
+
+    // ---- rows, columns, layers: one line of pickers; traits Meta can't cross with the rest are disabled with the reason
+    const pick = (label, w) => {
+      const sel = h("select", { class: "aa-sel", "aria-label": label, onchange: (e) => {
+        S[w] = e.target.value; store.set("aib-aa-" + w, S[w]);
+        if (w === "z") S.view = S[w] ? (S.view === "grid" ? "winners" : S.view) : "grid";
+        render(S.el, S.ctx);
+      } },
+      w === "z" ? h("option", { value: "", selected: !S.z || null }, "None") : null,
+      order.map((id) => {
+        const why = axisWhy(w, id);
+        return h("option", { value: id, selected: S[w] === id || null, disabled: why ? true : null, title: why || "" }, lab(id) + (why && !axesBut(w).includes(id) ? " (Meta can't split)" : ""));
+      }));
+      return h("label", { class: "ax-pick" }, h("span", { class: "aa-ml" }, label), sel);
+    };
+    const swap = h("button", { type: "button", class: "btn ghost sm", title: "Swap rows and columns", onclick: () => {
+      [S.x, S.y] = [S.y, S.x]; store.set("aib-aa-x", S.x); store.set("aib-aa-y", S.y); render(S.el, S.ctx);
+    } }, "⇄ Swap");
+    const pickers = h("div", { class: "ax-picks" }, pick("Columns", "x"), pick("Rows", "y"), swap, pick("Layers (3rd trait)", "z"));
     const holder = h("div", { class: "aa-heat-wrap" });
-    const card = K.card({ id: "aa-combine", title: "Combine", help: "Pick any two traits. Each cell is where both meet. Dimmed cells are too thin to act on.",
-      sub: `${fmt.date(base.from)} – ${fmt.date(base.to)}`, body: (b) => b.append(pickers, holder), cls: "aa-card" });
-    body.replaceChildren(card);
+    const card = K.card({ id: "aa-combine", title: "Explore",
+      help: "Stack filters, pick rows and columns, and add a third trait as layers. Click a cell to drill in; remove a filter to roll back up. Dimmed cells are too thin to act on.",
+      sub: `${fmt.date(base.from)} – ${fmt.date(base.to)}`, body: (b) => b.append(fbar, addPanel, pickers, holder), cls: "aa-card" });
+    const bestHolder = h("div", { class: "ax-best-wrap" });
+    const bestCard = K.card({ id: "aa-best", title: "Best combinations",
+      help: "Every mix of the traits you pick, inside the filters above, ranked on a cautious POAS: each one borrows ten orders' worth of the average, so a lucky ad with two orders can't top the list.",
+      body: (b) => b.append(bestHolder), cls: "aa-card" });
+    body.replaceChildren(card, bestCard);
     UI.skeleton(holder, 5);
-    const r = await get("combine", { x: S.x, y: S.y });
+    drawBest(bestHolder, my, { dims, ids, order, lab, clash, fk });
+    const r = await get("explore", { x: S.x, y: S.y, z: S.z || "", filters: fjson() });
     if (my !== S.token) return;
-    drawHeat(holder, r, dims);
+    drawExplore(holder, r, { lab, order, clash, fk });
   }
 
-  function drawHeat(el, r, dims) {
-    const lab = (id) => (dims.find((d) => d.id === id) || {}).label || id;
-    if (!r.ok) { emptyWhy(el, { art: "chart", title: "These two can't be combined." }, r.why); return; }
-    if (!r.cells || !r.cells.length) { emptyWhy(el, { art: "chart", title: "No rows for these two in the dates." }, (r.notes || []).join(" ")); return; }
+  /* ---- colours: money only. ROAS against break-even, POAS against 1, CPA against the filtered average, profit against 0 */
+  function painter(r, cells) {
     const B = ok(r.breakeven_roas) ? +r.breakeven_roas : null;
-    const moneyHidden = !ok(r.total && r.total.profit) && !B;
-    const allowed = METRICS.filter((m) => !(r.no_sales && m.value !== "spend") && !(moneyHidden && m.value === "profit"));
-    if (!allowed.some((m) => m.value === S.metric)) S.metric = "spend";
-    const grid = h("div", { class: "aa-heat-scroll" });
-    const seg = K.seg(allowed, S.metric, (v) => { S.metric = v; store.set("aib-aa-metric", v); paint(); }, { small: true, label: "Show" });
-    const legend = h("div", { class: "aa-leg" });
-    const head = h("div", { class: "aa-heat-h" }, seg.el, h("span", { class: "grow" }), legend);
-    const notes = [r.basis ? `Basis: ${r.basis}.` : null, ...(r.notes || [])].filter(Boolean);
-    el.replaceChildren(head, grid, notes.length ? h("ul", { class: "aa-notes" }, notes.map((n) => h("li", null, n))) : null);
-
-    const at = new Map(r.cells.map((c) => [c.x + ":" + c.y, c]));
-    const maxSpend = Math.max(1, ...r.cells.map((c) => +c.spend || 0));
-    const totalSpend = (r.total && +r.total.spend) || r.cells.reduce((a, c) => a + (+c.spend || 0), 0);
-    const maxOrders = Math.max(1, ...r.cells.map((c) => +c.orders || 0));
-    const maxProfit = Math.max(1, ...r.cells.map((c) => Math.abs(+c.profit || 0)));
-    function look(c) {
-      const m = S.metric;
-      if (m === "spend") return { text: fmt.inr(c.spend), bg: `color-mix(in srgb, var(--text) ${Math.round(4 + 30 * (+c.spend || 0) / maxSpend)}%, transparent)` };
-      if (m === "orders") return { text: ok(c.orders) ? fmt.num(c.orders) : "—", bg: `color-mix(in srgb, var(--text) ${Math.round(4 + 30 * (+c.orders || 0) / maxOrders)}%, transparent)` };
+    const avgCpa = r.total && ok(r.total.cpa) ? +r.total.cpa : null;
+    const mx = (k) => Math.max(1, ...cells.map((c) => Math.abs(+c[k] || 0)));
+    const max = { spend: mx("spend"), orders: mx("orders"), profit: mx("profit") };
+    const mix = (tone, k) => `color-mix(in srgb, var(${tone}) ${Math.round(8 + 34 * Math.min(1, k))}%, transparent)`;
+    return (c, m = S.metric) => {
+      if (!c) return { text: "", bg: "transparent" };
+      if (m === "spend") return { text: fmt.inr(c.spend), bg: `color-mix(in srgb, var(--text) ${Math.round(4 + 30 * (+c.spend || 0) / max.spend)}%, transparent)` };
+      if (m === "orders") return { text: ok(c.orders) ? fmt.num(c.orders) : "—", bg: `color-mix(in srgb, var(--text) ${Math.round(4 + 30 * (+c.orders || 0) / max.orders)}%, transparent)` };
       if (m === "roas") {
         if (!ok(c.roas)) return { text: "—", bg: "transparent" };
-        const tone = B ? (c.roas >= B ? "--pos" : "--neg") : null;
-        const k = B ? Math.min(1, Math.abs(c.roas - B) / B) : 0;
-        return { text: fmt.roas(c.roas), bg: tone ? `color-mix(in srgb, var(${tone}) ${Math.round(8 + 32 * k)}%, transparent)` : "transparent" };
+        return { text: fmt.roas(c.roas), bg: B ? mix(c.roas >= B ? "--pos" : "--neg", Math.abs(c.roas - B) / B) : "transparent" };
+      }
+      if (m === "poas") {
+        if (!ok(c.poas)) return { text: "—", bg: "transparent" };
+        return { text: (+c.poas).toFixed(2), bg: mix(c.poas >= 1 ? "--pos" : "--neg", Math.abs(c.poas - 1)) };
+      }
+      if (m === "cpa") {
+        if (!ok(c.cpa)) return { text: "—", bg: "transparent" };
+        return { text: fmt.inr(c.cpa), bg: avgCpa ? mix(c.cpa <= avgCpa ? "--pos" : "--neg", Math.abs(c.cpa - avgCpa) / avgCpa) : "transparent" };
       }
       if (!ok(c.profit)) return { text: "—", bg: "transparent" };
-      return { text: fmt.inr(c.profit, { sign: true }), bg: `color-mix(in srgb, var(${c.profit >= 0 ? "--pos" : "--neg"}) ${Math.round(8 + 32 * Math.abs(c.profit) / maxProfit)}%, transparent)` };
+      return { text: fmt.inr(c.profit, { sign: true }), bg: mix(c.profit >= 0 ? "--pos" : "--neg", Math.abs(c.profit) / max.profit) };
+    };
+  }
+  function cellTip(r, title, c) {
+    const B = ok(r.breakeven_roas) ? +r.breakeven_roas : null;
+    return UI.tip.rows(title, [
+      { value: fmt.inrFull(c.spend), name: "spend" },
+      ok(c.orders) ? { value: fmt.num(c.orders), name: `orders · ${c.conf || ""}` } : null,
+      ok(c.roas) ? { value: fmt.roas(c.roas, { exact: true }), name: B ? `ROAS (break-even ${fmt.roas(B, { exact: true })})` : "ROAS" } : null,
+      ok(c.roas_low) ? { value: fmt.roas(c.roas_low, { exact: true }), name: "ROAS, cautious low end" } : null,
+      ok(c.poas) ? { value: (+c.poas).toFixed(2), name: "POAS (1.00 = break-even)" } : null,
+      ok(c.cpa) ? { value: fmt.inr(c.cpa), name: "CPA" } : null,
+      ok(c.profit) ? { value: fmt.inr(c.profit, { sign: true }), name: "profit after ads" } : null,
+      c.best ? { value: c.best.value, name: `best ${S.z ? "" : ""}layer here${c.best.runner_up ? `, then ${c.best.runner_up}` : ""}` } : null,
+      c.thin ? { value: "Thin", name: "too little spend or too few orders to act on" } : null,
+    ].filter(Boolean));
+  }
+
+  function drawExplore(el, r, ctx) {
+    const { lab } = ctx;
+    if (!r.ok) { K.emptyState(el, { art: "chart", title: r.why || "This view can't be shown.", hint: "Remove a filter or pick other traits." }); return; }
+    if (!r.cells || !r.cells.length) { emptyWhy(el, { art: "chart", title: "No rows inside these filters." }, (r.notes || []).join(" ")); return; }
+    const moneyHidden = !ok(r.breakeven_roas);
+    const allowed = XMETRICS.filter((m) => !(r.no_sales && m.value !== "spend") && !(moneyHidden && (m.value === "profit" || m.value === "poas")));
+    if (!allowed.some((m) => m.value === S.metric)) S.metric = allowed.some((m) => m.value === "roas") ? "roas" : "spend";
+    const vsel = h("select", { class: "aa-sel sm", "aria-label": "View", onchange: (e) => { S.view = e.target.value; store.set("aib-aa-view", S.view); paint(); } },
+      VIEWS.map((v) => h("option", { value: v.value, selected: S.view === v.value || null, disabled: v.value !== "grid" && !r.z ? true : null,
+        title: v.value !== "grid" && !r.z ? "Pick a Layers trait first" : "" }, v.label + (v.value !== "grid" && !r.z ? " (needs layers)" : ""))));
+    const msel = h("select", { class: "aa-sel sm", "aria-label": "Show", onchange: (e) => { S.metric = e.target.value; store.set("aib-aa-metric", S.metric); paint(); } },
+      allowed.map((m) => h("option", { value: m.value, selected: S.metric === m.value || null }, m.label)));
+    const vseg = { el: h("label", { class: "ax-pick" }, h("span", { class: "aa-ml" }, "View"), vsel) };
+    const mseg = { el: h("label", { class: "ax-pick" }, h("span", { class: "aa-ml" }, "Colour by"), msel) };
+    const sum = h("p", { class: "ax-sum" });
+    const t = r.total || {};
+    sum.append(h("b", null, fmt.inr(t.spend)), ` spend${ok(r.share_of_all) && r.share_of_all < 1 ? ` (${fmt.pct(r.share_of_all)} of all)` : ""}`,
+      ok(t.orders) ? ` · ${fmt.num(t.orders)} orders` : "", ok(t.roas) ? ` · ROAS ${fmt.roas(t.roas, { exact: true })}` : "",
+      ok(t.poas) ? ` · POAS ${(+t.poas).toFixed(2)}` : "", ok(t.cpa) ? ` · CPA ${fmt.inr(t.cpa)}` : "");
+    const legend = h("div", { class: "aa-leg" });
+    const head = h("div", { class: "aa-heat-h" }, vseg.el, mseg.el, h("span", { class: "grow" }), legend);
+    const stage = h("div", { class: "ax-stage" });
+    const notes = (r.notes || []).filter(Boolean);
+    el.replaceChildren(sum, head, stage, notes.length ? h("ul", { class: "aa-notes" }, notes.map((n) => h("li", null, n))) : null);
+    const all = [...r.cells, ...(r.layers || []).flatMap((l) => l.cells)];
+    const look = painter(r, all);
+
+    function drill(c) {
+      const col = r.cols[c.x], row = r.rows[c.y];
+      if (col === "Other" || row === "Other") { toast("“Other” sums the smaller values. Pick a named cell to drill in."); return; }
+      S.filters[r.x] = [col]; S.filters[r.y] = [row];
+      const used = [r.x, r.y, ...Object.keys(S.filters)];
+      const nextAxis = (taken) => ctx.order.find((i) => !used.includes(i) && !taken.includes(i) && !ctx.clash(i, [...used, ...taken]));
+      const nx = nextAxis([S.z].filter(Boolean)), ny = nx && nextAxis([nx, S.z].filter(Boolean));
+      if (nx && ny) { S.x = nx; S.y = ny; } else toast("No more traits left to split by inside these filters.");
+      if (S.z && Object.keys(S.filters).includes(S.z)) S.z = "";
+      saveF(); store.set("aib-aa-x", S.x); store.set("aib-aa-y", S.y);
+      toast(`Inside ${lab(r.x)}: ${col} and ${lab(r.y)}: ${row}. Remove a filter to go back up.`);
+      render(S.el, S.ctx);
     }
-    function tipFor(c) {
-      return UI.tip.rows(`${r.cols[c.x]} · ${r.rows[c.y]}`, [
-        { value: fmt.inrFull(c.spend), name: "spend" },
-        ok(c.orders) ? { value: fmt.num(c.orders), name: "orders" } : null,
-        ok(c.roas) ? { value: fmt.roas(c.roas, { exact: true }), name: B ? `ROAS (break-even ${fmt.roas(B, { exact: true })})` : "ROAS" } : null,
-        ok(c.profit) ? { value: fmt.inr(c.profit, { sign: true }), name: "profit after ads" } : null,
-        c.thin ? { value: "Thin", name: "too little spend or too few orders to act on" } : null,
-      ].filter(Boolean));
-    }
-    function totalText(t) {
-      if (!t) return "—";
-      if (S.metric === "roas") return fmt.roas(t.roas);
-      if (S.metric === "spend") return fmt.inr(t.spend);
-      return "";
-    }
-    function paint() {
-      legend.replaceChildren(...(S.metric === "roas" && B ? [h("span", { class: "aa-key pos" }), h("span", null, `≥ ${fmt.roas(B, { exact: true })}`), h("span", { class: "aa-key neg" }), h("span", null, "below")]
-        : S.metric === "profit" ? [h("span", { class: "aa-key pos" }), h("span", null, "profit"), h("span", { class: "aa-key neg" }), h("span", null, "loss")]
-          : [h("span", { class: "aa-key ink" }), h("span", null, "darker = more")]));
-      const table = h("table", { class: "aa-heat wide" },
-        h("thead", null, h("tr", null, h("th", { class: "aa-corner" }, `${lab(r.y)} \\ ${lab(r.x)}`),
-          r.cols.map((c, i) => h("th", { scope: "col", title: c }, h("span", null, c), h("small", { class: "num" }, totalText(r.col_totals && r.col_totals[i])))))),
+    const totalText = (tt) => (!tt ? "—" : S.metric === "spend" ? fmt.inr(tt.spend) : S.metric === "roas" ? fmt.roas(tt.roas)
+      : S.metric === "poas" ? (ok(tt.poas) ? (+tt.poas).toFixed(2) : "—") : S.metric === "cpa" ? fmt.inr(tt.cpa) : "");
+
+    function table(cells, { winners = false, mini = false } = {}) {
+      const at = new Map(cells.map((c) => [c.x + ":" + c.y, c]));
+      const totalSpend = cells.reduce((a, c) => a + (+c.spend || 0), 0) || 1;
+      return h("table", { class: ["aa-heat", "wide", mini && "ax-mini"] },
+        h("thead", null, h("tr", null, h("th", { class: "aa-corner" }, mini ? "" : `${lab(r.y)} \\ ${lab(r.x)}`),
+          r.cols.map((c, i) => h("th", { scope: "col", title: c }, h("span", null, c), mini ? null : h("small", { class: "num" }, totalText(r.col_totals && r.col_totals[i])))))),
         h("tbody", null, r.rows.map((row, yi) => h("tr", null,
-          h("th", { scope: "row", title: row }, h("span", null, row), h("small", { class: "num" }, totalText(r.row_totals && r.row_totals[yi]))),
+          h("th", { scope: "row", title: row }, h("span", null, row), mini ? null : h("small", { class: "num" }, totalText(r.row_totals && r.row_totals[yi]))),
           r.cols.map((col, xi) => {
             const c = at.get(xi + ":" + yi);
-            if (!c) return h("td", { class: "aa-c empty" }, "");
-            const L = look(c);
-            // spend is never "thin" for want of orders: only a sliver of the spend dims it; return metrics dim on c.thin
+            if (!c) return h("td", { class: "aa-c blank" }, "");
             const dim = S.metric === "spend" ? (+c.spend || 0) < 0.02 * totalSpend : c.thin;
-            const td = h("td", { class: ["aa-c", "num", dim && "thin"], style: { background: L.bg }, tabindex: "0" }, L.text);
-            UI.hover(td, () => tipFor(c));
+            let td;
+            if (winners) {
+              const w = c.best;
+              const L = w ? look({ ...c, roas: w.roas, poas: w.poas }, S.metric === "poas" && ok(w.poas) ? "poas" : "roas") : { bg: "transparent" };
+              td = h("td", { class: ["aa-c", "ax-win", dim && "thin"], style: { background: L.bg }, tabindex: "0" },
+                w ? [h("b", null, w.value), h("small", { class: "num" }, `${ok(w.poas) ? "POAS " + (+w.poas).toFixed(2) : fmt.roas(w.roas)} · ${w.conf || ""}`)] : "—");
+            } else {
+              const L = look(c);
+              td = h("td", { class: ["aa-c", "num", dim && "thin"], style: { background: L.bg }, tabindex: "0" }, L.text);
+            }
+            UI.hover(td, () => cellTip(r, `${col} · ${row}`, c));
+            if (!mini) {
+              td.classList.add("ax-click");
+              td.addEventListener("click", () => drill(c));
+              td.addEventListener("keydown", (e) => { if (e.key === "Enter") drill(c); });
+            }
             return td;
           })))));
-      grid.replaceChildren(table);
+    }
+
+    function cube() {
+      const L = r.layers || [];
+      const nx = r.cols.length, ny = r.rows.length, T = nx > 8 ? 48 : 66, gap = 5;
+      const W = nx * (T + gap), H = ny * (T + gap);
+      const wrap = h("div", { class: "ax-3d" });
+      const stage3 = h("div", { class: "ax-3d-stage", style: { width: W + "px", height: H + "px",
+        transform: `rotateX(${S.tilt}deg) rotateZ(${S.turn}deg)` } });
+      L.forEach((layer, i) => {
+        const at = new Map(layer.cells.map((c) => [c.x + ":" + c.y, c]));
+        const plane = h("div", { class: "ax-plane", style: { width: W + "px", height: H + "px", transform: `translateZ(${i * S.spread}px)`,
+          gridTemplateColumns: `repeat(${nx}, ${T}px)`, gap: gap + "px" } });
+        for (let y = 0; y < ny; y++) {
+          for (let x = 0; x < nx; x++) {
+            const c = at.get(x + ":" + y);
+            const look1 = c ? look(c) : { bg: "transparent", text: "" };
+            const tile = h("div", { class: ["ax-tile", !c && "none", c && c.thin && "thin"], style: { background: c ? look1.bg : "transparent" } }, c ? look1.text : "");
+            if (c) UI.hover(tile, () => cellTip(r, `${layer.value} · ${r.cols[x]} · ${r.rows[y]}`, c));
+            plane.append(tile);
+          }
+        }
+        plane.append(h("div", { class: "ax-plane-l" }, h("b", null, layer.value), h("small", null, `${fmt.inr(layer.spend)}${ok(layer.roas) ? " · " + fmt.roas(layer.roas) : ""}`)));
+        stage3.append(plane);
+      });
+      const axes = h("div", { class: "ax-3d-axes" }, h("span", null, `Across: ${lab(r.x)} (${r.cols.join(", ")})`), h("span", null, `Down: ${lab(r.y)} (${r.rows.join(", ")})`),
+        h("span", null, `Layers, bottom to top: ${lab(r.z)}`));
+      const knob = (label, key, min, max) => h("label", { class: "ax-knob" }, h("span", null, label),
+        h("input", { type: "range", min, max, value: S[key], oninput: (e) => { S[key] = +e.target.value; stage3.style.transform = `rotateX(${S.tilt}deg) rotateZ(${S.turn}deg)`;
+          if (key === "spread") [...stage3.children].forEach((p, i) => { p.style.transform = `translateZ(${i * S.spread}px)`; }); } }));
+      wrap.append(h("div", { class: "ax-3d-view", style: { height: Math.max(420, H * 0.75 + L.length * S.spread * 0.85 + 140) + "px" } }, stage3));
+      return h("div", null, h("div", { class: "ax-knobs" }, knob("Tilt", "tilt", 0, 80), knob("Turn", "turn", -90, 90), knob("Spread", "spread", 40, 240)), wrap, axes);
+    }
+
+    function paint() {
+      legend.replaceChildren(...(S.metric === "roas" && ok(r.breakeven_roas) ? [h("span", { class: "aa-key pos" }), h("span", null, `≥ ${fmt.roas(r.breakeven_roas, { exact: true })}`), h("span", { class: "aa-key neg" }), h("span", null, "below")]
+        : S.metric === "poas" ? [h("span", { class: "aa-key pos" }), h("span", null, "≥ 1.00"), h("span", { class: "aa-key neg" }), h("span", null, "below")]
+          : S.metric === "cpa" ? [h("span", { class: "aa-key pos" }), h("span", null, "below average"), h("span", { class: "aa-key neg" }), h("span", null, "above")]
+            : S.metric === "profit" ? [h("span", { class: "aa-key pos" }), h("span", null, "profit"), h("span", { class: "aa-key neg" }), h("span", null, "loss")]
+              : [h("span", { class: "aa-key ink" }), h("span", null, "darker = more")]));
+      const v = r.z ? S.view : "grid";
+      if (v === "winners") {
+        stage.replaceChildren(h("p", { class: "ax-hint" }, `Each cell names the ${lab(r.z).toLowerCase()} that did best there, on the cautious ROAS. Hover for the runner-up.`),
+          h("div", { class: "aa-heat-scroll" }, table(r.cells, { winners: true })));
+      } else if (v === "3d") {
+        stage.replaceChildren(cube());
+      } else if (v === "slices") {
+        stage.replaceChildren(h("div", { class: "ax-slices" }, (r.layers || []).map((l) => h("div", { class: "ax-slice" },
+          h("h4", null, l.value, h("small", null, ` ${fmt.inr(l.spend)}${ok(l.roas) ? " · " + fmt.roas(l.roas) : ""}${ok(l.poas) ? " · POAS " + (+l.poas).toFixed(2) : ""}`)),
+          h("div", { class: "aa-heat-scroll" }, table(l.cells, { mini: true }))))));
+      } else {
+        stage.replaceChildren(h("div", { class: "aa-heat-scroll" }, table(r.cells)));
+      }
     }
     paint();
   }
 
+  /* ---- Best combinations and where money leaks */
+  async function drawBest(el, my, ctx) {
+    const { order, lab, clash, fk } = ctx;
+    S.bdims = S.bdims.filter((d) => order.includes(d) && !clash(d, fk()));
+    // a pivot bar: one dropdown per trait in the mix, and one more to add a trait (up to five)
+    const redraw = () => { store.set("aib-aa-bd", S.bdims.join(",")); drawBest(el, my, ctx); };
+    const traitSel = (cur, i) => h("select", { class: "aa-sel sm", "aria-label": cur ? `Trait ${i + 1}` : "Add a trait", onchange: (e) => {
+        const v = e.target.value;
+        if (cur) S.bdims = v === "__x" ? S.bdims.filter((d) => d !== cur) : S.bdims.map((d) => (d === cur ? v : d));
+        else if (v) S.bdims = [...S.bdims, v];
+        redraw();
+      } },
+      cur ? null : h("option", { value: "", selected: true }, "+ Add a trait"),
+      order.filter((id) => id === cur || !S.bdims.includes(id)).map((id) => {
+        const why = id !== cur && clash(id, [...S.bdims.filter((d) => d !== cur), ...fk()]);
+        return h("option", { value: id, selected: id === cur || null, disabled: why ? true : null, title: why || "" }, lab(id) + (why ? " (Meta can't split)" : ""));
+      }),
+      cur && S.bdims.length > 1 ? h("option", { value: "__x" }, "Remove") : null);
+    const toggles = h("div", { class: "ax-picks ax-pivot", role: "group", "aria-label": "Traits to combine" }, h("span", { class: "aa-ml" }, "Combine"),
+      S.bdims.map((d, i) => [i ? h("span", { class: "ax-plus" }, "×") : null, traitSel(d, i)]).flat(),
+      S.bdims.length < 5 ? traitSel("", S.bdims.length) : h("span", { class: "ax-hint" }, "Up to five; filter on the rest above."));
+    const sortSel = h("select", { class: "aa-sel sm", "aria-label": "Rank by", onchange: (e) => { S.bsort = e.target.value; store.set("aib-aa-bs", S.bsort); drawBest(el, my, ctx); } },
+      [["poas", "POAS"], ["roas", "ROAS"], ["profit", "Profit"], ["cpa", "Lowest CPA"], ["spend", "Spend"]].map(([v, l]) => h("option", { value: v, selected: S.bsort === v || null }, l)));
+    const STEPS = [1, 3, 5, 10, 20, 30, 50];
+    const minLbl = h("b", { class: "num" }, `${S.bmin}+ orders`);
+    const slider = h("input", { type: "range", min: 0, max: STEPS.length - 1, step: 1, value: Math.max(0, STEPS.indexOf(S.bmin)), "aria-label": "Minimum orders",
+      oninput: (e) => { minLbl.textContent = `${STEPS[+e.target.value]}+ orders`; },
+      onchange: (e) => { S.bmin = STEPS[+e.target.value]; store.set("aib-aa-bm", String(S.bmin)); drawBest(el, my, ctx); } });
+    const sseg = { el: h("label", { class: "ax-pick" }, h("span", { class: "aa-ml" }, "Rank by"), sortSel) };
+    const mseg = { el: h("label", { class: "ax-pick ax-knob" }, h("span", { class: "aa-ml" }, "At least"), slider, minLbl) };
+    const out = h("div", { class: "ax-best" });
+    el.replaceChildren(toggles, h("div", { class: "aa-heat-h" }, sseg.el, mseg.el), out);
+    if (!S.bdims.length) { out.replaceChildren(h("p", { class: "ax-hint" }, "Pick one or more traits to combine.")); return; }
+    UI.skeleton(out, 4);
+    let r;
+    try {
+      r = await get("best", { dims: S.bdims.join(","), filters: fjson(), sort: S.bsort, min_orders: S.bmin });
+    } catch (e) { out.replaceChildren(h("p", { class: "ax-hint" }, e.message)); return; }
+    if (my !== S.token) return;
+    if (!r.ok) { K.emptyState(out, { art: "chart", title: r.why || "These can't be ranked." }); return; }
+    const B = ok(r.breakeven_roas) ? +r.breakeven_roas : null;
+    const explore = (row) => {
+      S.filters = { ...S.filters };
+      for (const [k, v] of Object.entries(row.values)) S.filters[k] = [v];
+      saveF();
+      const used = Object.keys(S.filters);
+      const nx = order.find((i) => !used.includes(i) && !clash(i, used));
+      const ny = nx && order.find((i) => !used.includes(i) && i !== nx && !clash(i, [...used, nx]));
+      if (nx && ny) { S.x = nx; S.y = ny; S.z = ""; S.view = "grid"; }
+      render(S.el, S.ctx);
+      scrollTo({ top: 0, behavior: "smooth" });
+    };
+    const rowsOf = (list, leak) => h("table", { class: "ax-tbl" },
+      h("thead", null, h("tr", null, ["", "Combination", "Spend", "Orders", "ROAS", "POAS", "CPA", "Profit", leak ? "" : "Confidence", ""].map((x) => h("th", null, x)))),
+      h("tbody", null, list.map((x, i) => h("tr", { class: "ax-brow", tabindex: "0", title: "Open this mix in the grid above",
+        onclick: () => explore(x), onkeydown: (e) => { if (e.key === "Enter") explore(x); } },
+        h("td", { class: "num ax-rank" }, String(i + 1)),
+        h("td", null, h("div", { class: "ax-pills" }, Object.entries(x.values).map(([k, v]) => h("span", { class: "ax-pill", title: lab(k) }, v)))),
+        h("td", { class: "num" }, fmt.inr(x.spend), h("small", null, ok(x.share) ? (x.share < 0.001 ? " <0.1%" : ` ${(x.share * 100).toFixed(1)}%`) : "")),
+        h("td", { class: "num" }, ok(x.orders) ? fmt.num(x.orders) : "—"),
+        h("td", { class: ["num", B && ok(x.roas) && (x.roas >= B ? "pos" : "neg")] }, fmt.roas(x.roas, { exact: true })),
+        h("td", { class: ["num", ok(x.poas) && (x.poas >= 1 ? "pos" : "neg")] }, ok(x.poas) ? (+x.poas).toFixed(2) : "—"),
+        h("td", { class: "num" }, ok(x.cpa) ? fmt.inr(x.cpa) : "—"),
+        h("td", { class: ["num", ok(x.profit) && (x.profit >= 0 ? "pos" : "neg")] }, ok(x.profit) ? fmt.inr(x.profit, { sign: true }) : "—"),
+        leak ? h("td") : h("td", null, h("span", { class: ["ax-conf", (x.conf || "").toLowerCase()] }, x.conf || "—")),
+        h("td", { class: "ax-go", "aria-hidden": "true" }, "›")))));
+    const parts = [h("p", { class: "ax-sum" }, `${fmt.num(r.kept)} of ${fmt.num(r.count)} combinations have ${S.bmin}+ orders. Top ${Math.min(r.rows.length, 25)}:`)];
+    parts.push(r.rows.length ? h("div", { class: "aa-heat-scroll" }, rowsOf(r.rows, false)) : h("p", { class: "ax-hint" }, "Nothing passes the minimum. Lower it, or combine fewer traits."));
+    if (r.leaks && r.leaks.length) parts.push(h("h4", { class: "ax-h4" }, "Where money leaks"), h("p", { class: "ax-hint" }, "Combinations with at least 1% of the spend that lose money after ads, biggest loss first."),
+      h("div", { class: "aa-heat-scroll" }, rowsOf(r.leaks, true)));
+    if (r.notes && r.notes.length) parts.push(h("ul", { class: "aa-notes" }, r.notes.map((n) => h("li", null, n))));
+    out.replaceChildren(...parts);
+  }
+
   window.SCREENS.push({ id: "ads", label: "Ad Analytics", icon: ICON, render, dates: true, about: ABOUT,
-    keywords: "ad analytics creatives gallery thumbnails hook hold rate fatigue combine heat grid ad library brief" });
+    keywords: "ad analytics creatives gallery thumbnails hook hold rate fatigue combine explore heat grid heatmap 3d drill down best combinations cbo abo angle ad library brief" });
 })();

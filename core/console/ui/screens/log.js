@@ -126,7 +126,7 @@
     for (const x of every) whoCount[x.who] = (whoCount[x.who] || 0) + 1;
 
     /* ------------------------------------------------------------ 5. the feed */
-    const chipsBox = h("div", { class: "lg-chips", role: "group", "aria-label": "Show kinds" });
+    const chipsBox = h("span", { class: "lg-chips", role: "group", "aria-label": "Show kinds", style: { margin: 0 } });
     const search = h("input", { type: "search", class: "field lg-q", placeholder: "Find a move, reference or campaign", "aria-label": "Search the log" });
     const dFrom = h("input", { type: "date", class: "field lg-d", "aria-label": "From day", min: day(every[every.length - 1].at), max: day(every[0].at) });
     const dTo = h("input", { type: "date", class: "field lg-d", "aria-label": "To day", min: day(every[every.length - 1].at), max: day(every[0].at) });
@@ -138,20 +138,28 @@
     const count = h("span", { class: "k-sub num", "aria-live": "polite" });
     const more = h("div", { class: "lg-more" });
 
+    // PRD 26: kinds are a "+ Kind" dropdown that adds a chip (click the chip to drop it), not a row of pill buttons.
+    // Several kinds can still be on at once.
     function chips() {
       chipsBox.replaceChildren();
       const present = Object.keys(KIND).filter((k) => (data.counts || {})[k]);
-      const allBtn = h("button", { type: "button", class: "lg-chip", "aria-pressed": String(!kinds.size) }, "All", h("b", { class: "num" }, String(every.length)));
-      allBtn.addEventListener("click", () => { kinds.clear(); save(); chips(); paint(); });
-      chipsBox.append(allBtn);
-      const byVerb = new Map();   // one chip per word: "ran" covers daily runs and agent runs
+      const byVerb = new Map();   // one entry per word: "ran" covers daily runs and agent runs
       for (const k of present) byVerb.set(KIND[k].v, (byVerb.get(KIND[k].v) || []).concat(k));
+      const off = [];
       for (const [v, ks] of byVerb) {
         const on = ks.every((k) => kinds.has(k)), cnt = ks.reduce((a, k) => a + (data.counts[k] || 0), 0);
-        const b = h("button", { type: "button", class: "lg-chip", "aria-pressed": String(on) }, cap(v), h("b", { class: "num" }, String(cnt)));
+        if (!on) { off.push([v, ks, cnt]); continue; }
+        const b = h("button", { type: "button", class: "lg-chip", "aria-pressed": "true", "aria-label": `Stop showing only ${v}` }, cap(v), h("b", { class: "num" }, String(cnt)), h("span", { "aria-hidden": "true" }, "×"));
         K.tip(b, ks.map((k) => KIND[k].w).join(" and "));
-        b.addEventListener("click", () => { ks.forEach((k) => (on ? kinds.delete(k) : kinds.add(k))); save(); chips(); paint(); });
+        b.addEventListener("click", () => { ks.forEach((k) => kinds.delete(k)); save(); chips(); paint(); });
         chipsBox.append(b);
+      }
+      if (off.length) {
+        const sel = h("select", { class: "field lg-kind", "aria-label": "Show only a kind" },
+          h("option", { value: "" }, kinds.size ? "+ Kind" : `All kinds (${every.length})`),
+          off.map(([v, , cnt], i) => h("option", { value: String(i) }, `${cap(v)} (${cnt})`)));
+        sel.addEventListener("change", () => { const o = off[+sel.value]; if (!sel.value || !o) return; o[1].forEach((k) => kinds.add(k)); save(); chips(); paint(); });
+        chipsBox.prepend(sel);
       }
     }
     function save() { window.UI.store.set(KEY, JSON.stringify([...kinds])); }
@@ -216,7 +224,7 @@
     chips();
     const feedCard = K.card({ id: "feed", title: "Every move", span: 12, cls: "lg-led", tools: [whoSeg.el],
       help: "Newest first, grouped by day. Choose a row to open its detail.",
-      body: h("div", null, h("div", { class: "lg-frow" }, search, h("div", { class: "lg-dates", role: "group", "aria-label": "Dates" }, dFrom, h("span", { class: "muted" }, "to"), dTo)), chipsBox, feed, more) });
+      body: h("div", null, h("div", { class: "lg-frow" }, chipsBox, search, h("div", { class: "lg-dates", role: "group", "aria-label": "Dates" }, dFrom, h("span", { class: "muted" }, "to"), dTo)), feed, more) });
     feedCard.querySelector(".card-h h2").after(count);
     window.UI.charts.bars(whoBox, Object.entries(whoCount).map(([k, v]) => ({ label: WHO[k] || k, value: v, id: k })), { sort: true, label: "Moves by who", labelCol: "Who", valueCol: "Moves",
       onClick: (x) => { who = who === x.id ? "all" : x.id; whoSeg.set(who); shown = PAGE; paint(); feedCard.scrollIntoView({ behavior: "smooth", block: "start" }); } });

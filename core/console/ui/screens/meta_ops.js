@@ -163,10 +163,8 @@
           ["not_working", `Kill >72h (${(b.not_working || []).length})`],
           ["too_new", `72h Shield (${(b.too_new || []).length})`],
         ];
-        const tabBtns = [];
         function drawBucket(id) {
           activeTab = id;
-          tabBtns.forEach((bt) => bt.classList.toggle("on", bt.dataset.tab === id));
           const rows = b[id] || [];
           if (!rows.length) {
             listBox.replaceChildren(h("p", { class: "muted" }, "None in this bucket."));
@@ -192,11 +190,9 @@
               h("div", { class: "mg-item-sub" }, meta));
           }));
         }
-        const tabBar = h("div", { class: "mo-tabs" }, ...tabDefs.map(([id, label]) => {
-          const bt = h("button", { type: "button", class: `mo-tab${activeTab === id ? " on" : ""}`, dataset: { tab: id }, onclick: () => drawBucket(id) }, label);
-          tabBtns.push(bt);
-          return bt;
-        }));
+        // the four buckets are one segmented control, not hand-made tabs (PRD 26)
+        const tabBar = h("div", { class: "mo-seg" });
+        window.UI.charts.segmented(tabBar, tabDefs.map(([value, label]) => ({ value, label })), activeTab, (id) => drawBucket(id), { small: true, label: "Creative bucket" });
         drawBucket(activeTab);
 
         const parts = [
@@ -254,6 +250,10 @@
         const winSel = h("select", { class: "field sm", "aria-label": "Window", onchange: (e) => { days = Number(e.target.value); run(hyps); } },
           ...[7, 14, 28].map((n) => h("option", { value: String(n), selected: days === n || null }, `${n}d vs prior ${n}d`)));
         const hypIn = h("input", { class: "field sm", type: "text", placeholder: "Type a hypothesis to test against data...", value: (hyps && hyps[0]) || "" });
+        // common hypotheses are one pick from a list; picking one tests it (PRD 26)
+        const presetSel = h("select", { class: "field sm", "aria-label": "Common hypotheses" },
+          h("option", { value: "" }, "Common hypotheses…"), ...PRESETS.map((txt) => h("option", { value: txt }, txt)));
+        presetSel.addEventListener("change", () => { const txt = presetSel.value; if (!txt) return; hypIn.value = txt; run([txt]); });
 
         const eqBox = (label, val, pct, isDom) => h("div", { class: ["mg-eq-box", isDom && "dom"] },
           h("span", { class: "mg-eq-l" }, label),
@@ -276,11 +276,8 @@
               h("div", { class: "mg-item-top" }, h("strong", null, dr.metric || dr.label, dr.detail && window.K ? window.K.help(dr.detail) : null), h("span", { class: "mo-chip" }, dr.delta != null ? deltaTxt(dr.delta) : String(dr.value ?? "-"))))))) : null,
           h("section", { class: "mg-sec" },
             h("div", { class: "mg-sec-h" }, "Test a hypothesis"),
-            h("div", { class: "mo-presets" }, ...PRESETS.map((txt) => h("button", {
-              type: "button", class: "mo-preset",
-              onclick: () => { hypIn.value = txt; run([txt]); },
-            }, txt))),
             h("div", { class: "mg-bar" },
+              presetSel,
               hypIn,
               h("button", { type: "button", class: "btn primary sm", onclick: () => { const v = hypIn.value.trim(); if (v) run([v]); } }, "Test")),
             ...(d.unlisted_signals || []).map((sig) => h("div", { class: "mg-item red" }, h("div", { class: "mg-item-sub" }, `Also noticed: ${sig}`))),
@@ -369,7 +366,7 @@
             h("div", { class: "mg-item-sub" }, "Saved safely as a PAUSED draft. Launch it live or attach creatives in Launch Studio.")),
           h("div", { class: "mg-acts" },
             h("button", { type: "button", class: "btn primary sm", onclick: () => openInLaunchStudio(built.plan || pl, true) }, "Launch Live in Studio"),
-            h("button", { type: "button", class: "btn line sm", onclick: () => openInLaunchStudio(built.plan || pl, false) }, "Edit Draft in Studio")));
+            window.K.rowMenu([{ label: "Edit draft in Studio", onClick: () => openInLaunchStudio(built.plan || pl, false) }], "Draft actions")));
       }).catch((e) => toast(e.message, "err"));
     };
 
@@ -380,14 +377,15 @@
       const chip = isLive
         ? h("span", { class: "mo-chip accent" }, "Launch LIVE")
         : h("span", { class: "mo-chip green" }, "PAUSED draft");
+      // one primary action for the chosen mode; the other mode's action sits in the ⋯ menu (PRD 26)
       const actions = isLive
         ? [
           h("button", { type: "button", class: "btn primary sm", onclick: () => openInLaunchStudio(pl, true) }, "Open & Launch Live in Studio"),
-          h("button", { type: "button", class: "btn line sm", onclick: () => savePausedDraft(pl) }, "Save PAUSED Draft"),
+          window.K.rowMenu([{ label: "Save PAUSED draft", onClick: () => savePausedDraft(pl) }], "Plan actions"),
         ]
         : [
           h("button", { type: "button", class: "btn primary sm", onclick: () => savePausedDraft(pl) }, "Save PAUSED Draft"),
-          h("button", { type: "button", class: "btn line sm", onclick: () => openInLaunchStudio(pl, true) }, "Launch Live in Studio"),
+          window.K.rowMenu([{ label: "Launch live in Studio", onClick: () => openInLaunchStudio(pl, true) }], "Plan actions"),
         ];
       out.replaceChildren(
         ...lastWarnings.map((w) => h("div", { class: "mg-item red" }, h("strong", null, w))),
@@ -415,16 +413,9 @@
     endIn.addEventListener("change", runPreview);
 
     const fld = (label, input) => h("label", { class: "mg-fld" }, h("span", null, label), input);
-    const btnPaused = h("button", {
-      type: "button", class: ["mo-tab", launchMode === "paused" && "on"],
-      onclick: () => { launchMode = "paused"; btnPaused.classList.add("on"); btnLive.classList.remove("on"); renderPlan(); },
-    }, "PAUSED Draft");
-    const btnLive = h("button", {
-      type: "button", class: ["mo-tab", launchMode === "live" && "on"],
-      onclick: () => { launchMode = "live"; btnLive.classList.add("on"); btnPaused.classList.remove("on"); renderPlan(); },
-    }, "Launch Live");
-    const modeTabs = h("div", { class: "mo-tabs", role: "group", "aria-label": "Launch status" }, btnPaused, btnLive);
-    const previewBtn = h("button", { type: "button", class: "btn line sm", onclick: runPreview }, "Preview Plan");
+    // paused or live is on or off: a switch (PRD 26). The plan previews itself as you type, so no Preview button.
+    const modeTabs = h("span", { class: "mo-live-sw" });
+    window.UI.charts.toggle(modeTabs, { on: launchMode === "live", label: "Launch live", onChange: (v) => { launchMode = v ? "live" : "paused"; renderPlan(); } });
 
     closeModal = modal({
       title: "New Campaign",
@@ -438,8 +429,7 @@
             fld("Landing Page URL", urlIn),
             fld("Ad Labels (comma-separated)", labIn)),
           h("div", { class: "mg-bar" },
-            h("div", { class: "mg-bar-l" }, modeTabs),
-            previewBtn),
+            h("div", { class: "mg-bar-l" }, modeTabs)),
           out));
       },
       actions: [{ label: "Close", kind: "text" }],
@@ -489,7 +479,10 @@
       if (!box.isConnected) return;
       const r = d.rules || {};
       const cpaIn = h("input", { class: "field sm", type: "number", value: r.target_cpa != null ? String(r.target_cpa) : "", placeholder: "Auto from break-even" });
-      const graceIn = h("input", { class: "field sm", type: "number", value: String(r.new_ad_grace_hours || 72), min: "24", max: "168" });
+      // new-ad protection is a bounded number of hours: a slider showing the value (PRD 26)
+      const graceBox = h("div", { class: "mg-fld" });
+      const graceSl = window.UI.charts.slider(graceBox, { min: 24, max: 168, step: 1, value: Math.min(168, Math.max(24, Number(r.new_ad_grace_hours) || 72)),
+        label: "New-ad protection", fmt: (v) => `${v}h` });
       const broadCk = h("input", { type: "checkbox", checked: r.broad_only !== false || null });
       const promoCk = h("input", { type: "checkbox", checked: r.promo_requires_end_date !== false || null });
       const advCk = h("input", { type: "checkbox", checked: r.advantage_plus_creative_allowed === true || null });
@@ -502,7 +495,7 @@
             body: {
               ...r,
               target_cpa: cpaIn.value.trim() ? Number(cpaIn.value) : null,
-              new_ad_grace_hours: Number(graceIn.value) || 72,
+              new_ad_grace_hours: graceSl.get() || 72,
               broad_only: broadCk.checked,
               promo_requires_end_date: promoCk.checked,
               advantage_plus_creative_allowed: advCk.checked,
@@ -516,7 +509,7 @@
       box.replaceChildren(
         h("div", { class: "mg-grid2" },
           h("label", { class: "mg-fld" }, h("span", null, "Target CPA (override)"), cpaIn),
-          h("label", { class: "mg-fld" }, h("span", null, "New-ad protection (hours)"), graceIn)),
+          graceBox),
         h("div", { class: "mg-toggles" },
           h("label", { class: "mg-chk" }, broadCk, h("span", null, "Flag interest targeting on cold")),
           h("label", { class: "mg-chk" }, promoCk, h("span", null, "Require end date on promos")),

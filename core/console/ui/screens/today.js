@@ -13,7 +13,6 @@
 
   const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.2 15.6c-1.4-2.1-1.2-6.1 1-7.9 1.6-1.3 3.7-.7 5.6 1.7l1.2 1.6 1.2-1.6c1.9-2.4 4-3 5.6-1.7 2.2 1.8 2.4 5.8 1 7.9-1.1 1.7-3.2 2-4.8.4-1.2-1.2-2.2-3-3-4.3-.8 1.3-1.8 3.1-3 4.3-1.6 1.6-3.7 1.3-4.8-.4Z"/></svg>';
   const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
-  const REFRESH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/></svg>';
   const qs = (r) => `from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}`;
   const ok = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(+v);
   const html = (s) => h("span", { html: s, style: { display: "contents" } });
@@ -363,17 +362,14 @@
     return L;
   }
   function liveBlock(L) {
-    const ref = h("button", { type: "button", class: "btn line sm td-ref", disabled: L.running() || null }, html(REFRESH), h("span", null, L.running() ? "Refreshing…" : "Refresh"));
-    K.tip(ref, "Pull today’s numbers from Meta (read only).");
-    ref.addEventListener("click", () => L.start());
-    L.onState = (busy) => { ref.disabled = busy || null; ref.lastChild.textContent = busy ? "Refreshing…" : "Refresh"; };
+    // PRD 26: no private Refresh here; the tape at the top pulls today's numbers from Meta for every screen
     L.earlyPill = h("span", { class: "pill hold td-early-pill", hidden: true }, "Too early to judge");
     K.tip(L.earlyPill, "Meta purchases lag 2–4h early in the day, so ₹0 sales right after midnight is normal. [[attribution]]");
     L.asOf = h("span", { class: "td-asof num" });
     L.editSlot = h("span", { class: "td-edit-slot" });
     L.box = h("div");
     const sec = h("section", { class: "card td-live", "aria-label": "Today so far" },
-      h("header", { class: "card-h" }, h("h2", null, "Today so far"), K.help("Today's account totals, read live from Meta. The rest of the screen shows whole days."), L.earlyPill, L.asOf, L.editSlot, ref), L.box);
+      h("header", { class: "card-h" }, h("h2", null, "Today so far"), K.help("Today's account totals, read live from Meta. The rest of the screen shows whole days."), L.earlyPill, L.asOf, L.editSlot), L.box);
     drawLive(L);
     return sec;
   }

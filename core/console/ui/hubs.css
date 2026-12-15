@@ -217,3 +217,56 @@
   outline-offset: 2px;
   scroll-margin-top: 72px;
 }
+
+/* PRD 26: the place's tabs live in the sidebar as a tree; the title is a clickable path with sibling switchers */
+.rail .rail-tree { display:grid; gap:1px; margin:1px 0 4px 17px; padding-left:8px; border-left:1px solid var(--line); }
+.rail .rail-tree a.rail-leaf { height:26px; padding:0 8px; font:500 12.5px var(--sans); color:var(--muted); }
+.rail .rail-tree a.rail-leaf.open { color:var(--text); }
+.rail .rail-tree a.rail-leaf[aria-current="page"] { background:color-mix(in srgb, var(--text) 7%, transparent); color:var(--text); font-weight:600; }
+.rail .rail-tree-sub { display:grid; gap:1px; margin:0 0 2px 10px; padding-left:8px; border-left:1px solid var(--line); }
+.rail .rail-tree a.rail-leaf.sub { height:24px; font-size:12px; }
+@media (max-width:900px) { .rail .rail-tree { display:none; } }
+.head h1.crumb-path { display:inline-flex; align-items:center; gap:0; min-width:0; font:500 13px var(--sans); color:var(--muted); }
+.crumb-path > :last-child, .crumb-path > :last-child .k-sel-btn, .crumb-path > .crumb-views:last-child .k-sel-btn { font-weight:650; color:var(--text); }
+.crumb-path .k-sel-btn { color:var(--muted); }
+.crumb-path .crumb-home { color:inherit; text-decoration:none; border-radius:var(--r-sm); padding:0 4px; margin-left:-4px; }
+.crumb-path .crumb-home:hover { background:var(--raise); }
+.crumb-path .crumb-sep { color:var(--faint); font-weight:400; margin:0 2px; }
+.crumb-path .crumb-cur { padding:0 4px; }
+.k-sel-wrap.k-sel-crumb .k-sel-btn { height:auto; min-height:0; padding:1px 4px 1px 6px; border:0; border-radius:var(--r-sm); background:transparent; box-shadow:none;
+  font:inherit; color:var(--text); gap:4px; }
+.k-sel-wrap.k-sel-crumb .k-sel-btn:hover, .k-sel-wrap.k-sel-crumb .k-sel-btn.open { background:var(--raise); }
+.k-sel-wrap.k-sel-crumb .k-sel-ic { opacity:.55; }
+.crumbs a.crumb-link { color:inherit; text-decoration:none; }
+.crumbs a.crumb-link:hover { color:var(--text); text-decoration:underline; }
+.hub-hint-row .hub-guide-link { display:inline; margin-left:2px; }
+.rail .rail-tree-views { display:grid; gap:1px; margin:0 0 2px 10px; padding-left:8px; border-left:1px dashed var(--line); }
+.rail .rail-tree-views button.rail-leaf { all:unset; box-sizing:border-box; display:flex; align-items:center; height:24px; padding:0 8px; border-radius:var(--r-md);
+  font:500 12px var(--sans); color:var(--muted); cursor:pointer; white-space:nowrap; }
+.rail .rail-tree-views button.rail-leaf:hover { color:var(--text); background:var(--raise); }
+.rail .rail-tree-views button.rail-leaf[aria-current] { color:var(--text); font-weight:600; background:color-mix(in srgb, var(--text) 6%, transparent); }
+.rail .rail-tree-views button.rail-leaf:focus-visible { outline:2px solid var(--focus); }
+.crumb-views { display:inline-flex; align-items:center; }
+.k-views-mark { display:none !important; }
+.btn.k-dots { min-width:28px; padding:0 6px; justify-content:center; font:700 15px/1 var(--sans); letter-spacing:1px; color:var(--muted); }
+.btn.k-dots:hover, .btn.k-dots[aria-expanded="true"] { color:var(--text); }
+:root[data-look="town"] .rail .rail-tree a[aria-current="page"] { box-shadow:none; background:color-mix(in srgb, var(--text) 8%, transparent); }
+.screen { scrollbar-gutter:stable; }
+/* PRD 26: the head stays one line: layout and export are icon buttons (their names are in the tooltip) */
+.head .k-lay[aria-pressed="false"] .k-lb, .head .exp-btn .exp-lbl { display:none; }
+.head .k-lay[aria-pressed="false"], .head .exp-btn { padding-inline:8px; gap:4px; }
+.head .k-reset[hidden] { display:none; }
+.head { flex-wrap:nowrap; } .head .head-identity { flex:1 1 auto; min-width:0; overflow:hidden; }
+@media (max-width:900px) { .head { flex-wrap:wrap; } }
+/* the path reads at the breadcrumb's size in every look (the town look sets a display font on .head h1) */
+:root .head h1.crumb-path, :root[data-look] .head h1.crumb-path { font:500 13px/1.3 var(--sans); color:var(--muted); letter-spacing:0; }
+:root .head h1.crumb-path .k-sel-btn { font:500 13px/1.3 var(--sans); }
+:root .head h1.crumb-path > :last-child, :root .head h1.crumb-path > :last-child .k-sel-btn { font-weight:650; color:var(--text); }
+/* the levels of the path keep their width; when the head is short of room the brand and group prefix gives way first */
+.head h1.crumb-path > * { flex:none; }
+.head > nav.crumbs { flex:0 100 auto; min-width:0; overflow:hidden; }
+.head > nav.crumbs > * { flex:none; }
+.head > #range-text { flex:0 50 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@media (min-width:901px) { .head .head-identity { flex:0 0 auto; overflow:visible; } }
+@media (max-width:1180px) { .head > nav.crumbs { display:none; } }   /* the sidebar names the brand and group at these widths */
+.help-pop .hub-guide-link { display:inline-block; margin-top:6px; font-weight:600; color:var(--accent); }

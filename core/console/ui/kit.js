@@ -1020,6 +1020,37 @@
 
   function seg(options, value, onChange, opts = {}) { const box = h("div", { class: "k-seg" }); const r = UI.charts.segmented(box, options, value, onChange, opts); return { ...r, el: box }; }
 
+  /** views(options, value, onChange, opts): a screen's own views (Runs / Overview / History) as the last level of the
+   *  path in the title ("Meta Ads / Account Insights / Creatives ▾") and as links under the current tab in the sidebar,
+   *  so a screen never stacks its own tab row under the navigation. Same {set, get, el} as seg(); el is an empty
+   *  marker. On a screen with no path title it falls back to seg(). PRD 26. */
+  function views(options, value, onChange, opts = {}) {
+    const title = document.getElementById("screen-title");
+    const list = (options || []).filter(Boolean);
+    if (!title || !title.classList.contains("crumb-path") || list.length < 2) return seg(list, value, onChange, opts);
+    let cur = value;
+    for (const n of title.querySelectorAll(".crumb-views")) n.remove();
+    const sel = h("select", { class: "crumb-sel", "aria-label": opts.label || "View" },
+      list.map((o) => h("option", { value: String(o.value), selected: o.value === cur || null, disabled: o.disabled || null }, o.label)));
+    const pick = (v) => { const o = list.find((x) => String(x.value) === String(v)); if (!o || o.disabled) return; const prev = cur; set(o.value); if (prev !== o.value || o.always) onChange && onChange(o.value, prev); };
+    sel.addEventListener("change", () => pick(sel.value));
+    title.append(h("span", { class: "crumb-views" }, h("span", { class: "crumb-sep", "aria-hidden": "true" }, "›"), sel));
+    // the sidebar: the views under the current tab's link
+    for (const n of document.querySelectorAll("#rail .rail-tree-views")) n.remove();
+    const here = document.querySelector('#rail .rail-tree a[aria-current="page"]');
+    let btns = [];
+    if (here) {
+      btns = list.map((o) => h("button", { type: "button", class: "rail-leaf view", "aria-current": o.value === cur ? "true" : null, disabled: o.disabled || null,
+        onclick: () => pick(o.value) }, h("span", { class: "lbl" }, o.label)));
+      here.after(h("div", { class: "rail-tree-views", role: "group", "aria-label": opts.label || "Views" }, btns));
+    }
+    function set(v) {
+      cur = v; sel.value = String(v);
+      btns.forEach((b, i) => (list[i].value === v ? b.setAttribute("aria-current", "true") : b.removeAttribute("aria-current")));
+    }
+    return { set, get: () => cur, el: h("span", { class: "k-views-mark", hidden: true }) };
+  }
+
   /* ================================================================== empty states and loading */
   const ART = {
     chart: '<path d="M10 52h52"/><path d="M16 44l10-12 9 7 13-18 10 9"/><circle cx="58" cy="30" r="3"/>',
@@ -1160,9 +1191,11 @@
     });
     let btn = null;
     if (edit) {
-      btn = h("button", { type: "button", class: "btn line sm k-lay", "aria-pressed": "false" }, html(LAYOUT_ICO), h("span", { class: "k-lb" }, "Edit layout"));
+      // icon-only until editing (the head stays one line); Reset shows only once the layout was changed
+      btn = h("button", { type: "button", class: "btn line sm k-lay", "aria-pressed": "false", "aria-label": "Edit layout", title: "Edit layout: move or hide cards" }, html(LAYOUT_ICO), h("span", { class: "k-lb" }, "Edit layout"));
       btn.addEventListener("click", () => { editing = !editing; btn.setAttribute("aria-pressed", String(editing)); draw(); if (editing) toast("Drag cards, or use ↑ ↓. The eye hides a card.", "ok"); });
-      const reset = h("button", { type: "button", class: "btn text sm k-reset", onclick: () => { save([], []); draw(); } }, "Reset");
+      const reset = h("button", { type: "button", class: "btn text sm k-reset", hidden: !((conf().order || []).length || (conf().hidden || []).length) || null,
+        onclick: () => { save([], []); reset.hidden = true; draw(); } }, "Reset");
       const slot = headSlot();
       if (slot) slot.replaceChildren(btn, reset);
     }
@@ -1946,6 +1979,7 @@
     if (sel.classList.contains("la-sel") || sel.classList.contains("dp-sel")) wrap.classList.add("k-sel-full");
     if (sel.classList.contains("sm") || sel.classList.contains("pn-dim") || sel.classList.contains("la-drafts")) wrap.classList.add("k-sel-sm");
     if (sel.classList.contains("pn-dim")) wrap.classList.add("k-sel-dim");
+    if (sel.classList.contains("crumb-sel")) wrap.classList.add("k-sel-crumb");
     if (sel.classList.contains("la-drafts")) wrap.classList.add("k-sel-drafts");
 
     const btn = document.createElement("button");
@@ -2005,6 +2039,17 @@
       if (sel.getAttribute("aria-label")) menu.setAttribute("aria-label", sel.getAttribute("aria-label"));
 
       let active = Math.max(0, sel.selectedIndex);
+      // long lists (more than 8 options, or data-search="1") get a search box at the top: type to narrow
+      let search = null;
+      if ((opts.length > 8 && sel.dataset.search !== "0") || sel.dataset.search === "1") {
+        search = document.createElement("input");
+        search.type = "search";
+        search.className = "k-sel-q";
+        search.placeholder = "Search";
+        search.setAttribute("aria-label", "Search the options");
+        search.autocomplete = "off";
+        menu.append(search);
+      }
       const rows = opts.map((o, idx) => {
         const it = document.createElement("button");
         it.type = "button";
@@ -2012,6 +2057,7 @@
         it.setAttribute("role", "option");
         it.setAttribute("aria-selected", String(idx === sel.selectedIndex));
         if (o.disabled) it.disabled = true;
+        if (o.title) it.title = o.title;
         const chk = document.createElement("span");
         chk.className = "k-sel-c";
         chk.innerHTML = idx === sel.selectedIndex ? CHK_SVG : "";
@@ -2040,6 +2086,16 @@
         rows.forEach((r, i) => r.classList.toggle("hi", i === active));
         if (rows[active]) rows[active].scrollIntoView({ block: "nearest" });
       };
+      const usable = (i) => rows[i] && !rows[i].hidden && !rows[i].disabled;
+      const step = (d) => { for (let n = 1; n <= rows.length; n++) { const i = (active + d * n + rows.length * 2) % rows.length; if (usable(i)) { active = i; break; } } paintActive(); };
+      if (search) {
+        search.addEventListener("input", () => {
+          const q = search.value.trim().toLowerCase();
+          rows.forEach((r, i) => { r.hidden = !!q && !opts[i].textContent.toLowerCase().includes(q); });
+          const first = rows.findIndex((r, i) => usable(i));
+          if (first >= 0) { active = first; paintActive(); }
+        });
+      }
 
       document.body.append(menu);
       const br = btn.getBoundingClientRect();
@@ -2060,12 +2116,14 @@
       paintActive();
 
       const onKey = (e) => {
+        const inQ = search && e.target === search;
         if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSelMenu(true); }
-        else if (e.key === "ArrowDown") { e.preventDefault(); active = (active + 1) % rows.length; paintActive(); }
-        else if (e.key === "ArrowUp") { e.preventDefault(); active = (active - 1 + rows.length) % rows.length; paintActive(); }
+        else if (e.key === "ArrowDown") { e.preventDefault(); step(1); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); step(-1); }
+        else if (inQ && (e.key === " " || e.key === "Home" || e.key === "End")) { /* typing in the search box */ }
         else if (e.key === "Home") { e.preventDefault(); active = 0; paintActive(); }
         else if (e.key === "End") { e.preventDefault(); active = rows.length - 1; paintActive(); }
-        else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); rows[active] && rows[active].click(); }
+        else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); usable(active) && rows[active].click(); }
         else if (e.key === "Tab") { closeSelMenu(false); }
       };
       const onDown = (e) => { if (!menu.contains(e.target) && !btn.contains(e.target)) closeSelMenu(false); };
@@ -2075,6 +2133,7 @@
       window.addEventListener("scroll", onScroll, true);
       window.addEventListener("resize", onScroll);
       openSelMenu = { menu, btn, onKey, onDown, onScroll };
+      if (search) search.focus({ preventScroll: true });
     };
 
     btn.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); open(); });
@@ -2273,14 +2332,16 @@
   }
   window.addEventListener("hashchange", () => closeMenuPop(false));
 
-  function menuBtn({ label = "More", items = [], kind = "line", size = "sm", cls = "" } = {}) {
+  function menuBtn({ label = "More", items = [], kind = "line", size = "sm", cls = "", dots = false, title } = {}) {
     const valid = (items || []).filter(Boolean);
     const btn = h("button", {
       type: "button",
-      class: ["btn", kind, size, "k-mbtn", cls],
+      class: ["btn", dots ? "ghost" : kind, size, "k-mbtn", dots && "k-dots", cls],
       "aria-haspopup": "menu",
       "aria-expanded": "false",
-    }, h("span", null, label), h("span", { class: "k-mbtn-ic", html: QCARET_ICO }));
+      "aria-label": dots ? (title || label || "More actions") : null,
+      title: dots ? (title || label || "More actions") : null,
+    }, dots ? h("span", { "aria-hidden": "true" }, "⋯") : h("span", null, label), dots ? null : h("span", { class: "k-mbtn-ic", html: QCARET_ICO }));
 
     btn.addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -2325,7 +2386,7 @@
     return btn;
   }
 
-  const K = { prefs, money, word, term, help, tip: tipOn, label, details, disclose, nextStep, menuBtn, chip, delta, countUp, takeaway, metric, pageInfo, stats, kpi, kpis, metricStrip, openMetricEditor, seg, quickRangeBar, chart,
+  const K = { prefs, money, word, term, help, tip: tipOn, label, details, disclose, nextStep, menuBtn, rowMenu: (items, title) => menuBtn({ items, dots: true, title }), views, chip, delta, countUp, takeaway, metric, pageInfo, stats, kpi, kpis, metricStrip, openMetricEditor, seg, quickRangeBar, chart,
     emptyState, skeleton, toast, card, layout, rail, appearance, charts, TERMS, enhanceSelect };
   window.K = K;
   UI.kit = K;

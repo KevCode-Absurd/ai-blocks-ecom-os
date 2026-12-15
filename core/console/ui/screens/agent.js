@@ -309,9 +309,12 @@
     const state = P.never_ran ? h("p", { class: "ag-calm" }, "Not woken on its own yet.", info("Turn it on in Setup. It then runs at log-on and every 15 minutes."))
       : P.stopped ? h("p", { class: "ag-calm bad" }, `Asleep for ${P.minutes_since} min.`, info("This computer is on but the agent has not woken. Check its scheduled task in Setup."))
       : h("p", { class: "ag-calm" }, `Last woke ${when(P.last_heartbeat)}; awake ${awake} of the last 7 days.`);
-    const rate = (kind) => h("span", { class: "ag-row" },
-      h("button", { class: "btn line sm", type: "button", onclick: async () => { try { await api("/api/agent/feedback", { method: "POST", body: { kind, useful: true } }); toast("Noted: more like this."); render(el, ctx); } catch (e) { toast(e.message, "err"); } } }, "Useful"),
-      h("button", { class: "btn line sm", type: "button", onclick: async () => { try { await api("/api/agent/feedback", { method: "POST", body: { kind, useful: false } }); toast("Noted: fewer pings like this."); render(el, ctx); } catch (e) { toast(e.message, "err"); } } }, "Not useful"));
+    // useful / not useful on each digest row: one quiet ⋯ instead of two buttons per row
+    const feedback = async (kind, useful) => { try { await api("/api/agent/feedback", { method: "POST", body: { kind, useful } }); toast(useful ? "Noted: more like this." : "Noted: fewer pings like this."); render(el, ctx); } catch (e) { toast(e.message, "err"); } };
+    const rate = (kind) => K.rowMenu([
+      { label: "Useful", hint: "More like this", onClick: () => feedback(kind, true) },
+      { label: "Not useful", hint: "Fewer pings like this", onClick: () => feedback(kind, false) },
+    ], "Rate this ping");
     const dig = (P.digest || []);
     const sendNow = h("button", { class: "btn line sm", type: "button", onclick: async () => { try { const r = await api("/api/agent/digest", { method: "POST", body: {} }); toast(`Digest: ${r.items} item(s) queued.`); render(el, ctx); } catch (e) { toast(e.message, "err"); } } }, "Send digest now");
     return card({ id: "own", span: 12, sub: `${dig.length} waiting` }, "On its own",

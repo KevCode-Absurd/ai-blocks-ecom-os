@@ -232,10 +232,7 @@
             : (ok(bg.recommended_target_roas) ? `Target ${fmt.roas(bg.recommended_target_roas, { exact: true })}` : "Add COGS / store orders"),
         },
       ],
-      tools: [
-        h("a", { class: "btn line sm", href: "#google-overview" }, "<- Overview"),
-        h("a", { class: "btn line sm", href: "#google-keywords" }, "Keywords ->"),
-      ],
+      // PRD 26: Overview and Keywords are tabs in the sidebar and the path, so no link buttons here
     });
   }
 
@@ -246,10 +243,8 @@
 
   function gateActionNode(g) {
     if (g.id === "feed_health") {
-      return [
-        h("button", { type: "button", class: "btn line sm", onclick: () => scrollCard("gaud-titles") }, "Optimize Titles"),
-        h("button", { type: "button", class: "btn text sm", onclick: () => openCsvImportModal("feed") }, "Import Feed"),
-      ];
+      // Import Feed CSV sits on the title optimizer this scrolls to
+      return [h("button", { type: "button", class: "btn line sm", onclick: () => scrollCard("gaud-titles") }, "Optimize Titles")];
     }
     if (g.id === "conversion_tracking") {
       return [h("button", { type: "button", class: "btn line sm", onclick: () => CTX.go("google-overview") }, "Check GA4 & Tracking ->")];
@@ -258,10 +253,8 @@
       return [h("button", { type: "button", class: "btn line sm", onclick: () => CTX.go("google-keywords") }, "Manage Brand Negatives ->")];
     }
     if (g.id === "creative_velocity") {
-      return [
-        h("button", { type: "button", class: "btn line sm", onclick: () => scrollCard("gaud-headlines") }, "Audit Headlines"),
-        h("button", { type: "button", class: "btn text sm", onclick: () => upgradeInGoogleCopy(S.data?.headline_audit) }, "Copy Studio ->"),
-      ];
+      // the headline card it scrolls to carries "Upgrade in Google Copy Studio"
+      return [h("button", { type: "button", class: "btn line sm", onclick: () => scrollCard("gaud-headlines") }, "Audit Headlines")];
     }
     return [h("button", { type: "button", class: "btn line sm", onclick: () => scrollCard("gaud-bidding") }, "Bidding Guardrails")];
   }
@@ -392,18 +385,16 @@
       sub: "Length, angles, repeats, keywords",
       help: "Checks the 30 and 90 character limits, angle mix, near repeats and keyword fit.",
       tools: [
-        h("button", { type: "button", class: "btn line sm", onclick: () => openCsvImportModal("ads_assets") }, "Import RSA CSV"),
+        K.rowMenu([
+          { label: "Import RSA CSV", hint: "Your past headlines from Google Ads", onClick: () => openCsvImportModal("ads_assets") },
+          { label: "Upgrade in Google Copy Studio", onClick: () => upgradeInGoogleCopy(audit) },
+        ], "Headline actions"),
         h("button", {
           type: "button",
           class: "btn primary sm",
           disabled: S.busy === "headlines" || null,
           onclick: () => runAnalyzeHeadlines({ useImported: false }),
         }, S.busy === "headlines" ? "Analyzing..." : "Analyze Headlines"),
-        h("button", {
-          type: "button",
-          class: "btn line sm",
-          onclick: () => upgradeInGoogleCopy(audit),
-        }, "Upgrade in Google Copy Studio ->"),
       ],
       body: h("div", null,
         importedBanner,
@@ -527,8 +518,16 @@
         h("div", { class: "gaud-note" }, "Bid limits hidden: costs are private", bg.rationale ? K.help(noEmDash(bg.rationale)) : null));
     } else {
       const aovIn = h("input", { class: "field sm num", type: "number", min: "1", value: String(S.simAov) });
-      const gmIn = h("input", { class: "field sm num", type: "number", min: "1", max: "95", step: "0.5", value: String(S.simMarginPct) });
-      const cvrIn = h("input", { class: "field sm num", type: "number", min: "0.1", max: "25", step: "0.1", value: String(S.simCvrPct) });
+      // PRD 26: the two percents are sliders with the value shown; AOV is money, so it stays a box
+      const pctKnob = (min, max, step, val) => {
+        const out = h("b", { class: "num" }, `${val}%`);
+        const inp = h("input", { type: "range", min, max, step, value: String(val) });
+        inp.addEventListener("input", () => { out.textContent = `${inp.value}%`; });
+        return { inp, el: h("span", { class: "gaud-knob" }, inp, out) };
+      };
+      const gm = pctKnob(1, 95, 0.5, S.simMarginPct);
+      const cvr = pctKnob(0.1, 25, 0.1, S.simCvrPct);
+      const gmIn = gm.inp, cvrIn = cvr.inp;
       const capOut = h("div", { class: "gaud-stat" });
 
       const paintCap = () => {
@@ -558,8 +557,8 @@
           : null,
         h("div", { class: "gaud-cpc-calc" },
           h("label", { class: "gaud-fl" }, h("span", null, "Portfolio Helper: Target AOV"), aovIn),
-          h("label", { class: "gaud-fl" }, h("span", null, "Gross Margin %"), gmIn),
-          h("label", { class: "gaud-fl" }, h("span", null, "Expected CVR %"), cvrIn),
+          h("label", { class: "gaud-fl" }, h("span", null, "Gross Margin %"), gm.el),
+          h("label", { class: "gaud-fl" }, h("span", null, "Expected CVR %"), cvr.el),
           capOut));
     }
 

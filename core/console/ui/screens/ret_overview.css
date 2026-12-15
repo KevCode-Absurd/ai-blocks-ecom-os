@@ -63,6 +63,9 @@
 .rov-flow-h strong { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rov-flow-s { display:flex; align-items:center; justify-content:space-between; gap:6px; }
 .rov-flow .btn { justify-self:start; }
+.rov-flow.is-link { cursor:pointer; }
+.rov-flow.is-link:hover, .rov-flow.is-link:focus-visible { border-color:var(--line-2, var(--muted)); }
+.rov-chev { margin-left:auto; color:var(--muted); }
 .rov-n { display:inline-grid; place-items:center; width:20px; height:20px; border-radius:50%; background:var(--raise); font:500 11px var(--sans); color:var(--muted); flex:none; }
 
 .rov-big { font:500 24px/1.1 var(--sans); letter-spacing:-0.02em; }

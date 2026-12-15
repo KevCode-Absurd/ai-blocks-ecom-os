@@ -139,9 +139,15 @@
       title: it.name ? `${it.name}, ${it.title}` : it.title, width: "min(560px, 100vw)",
       body: (el) => {
         const btns = h("div", { class: "lb-btns" });
-        const paintBtns = () => btns.replaceChildren(...[mainButton(it, true, () => { paintBtns(); if (!S.busy) paintCards(); }), h("a", { class: "btn line", href: zipUrl(it) }, "Download"),
-          isPrompt(it) ? null : h("button", { type: "button", class: "btn line", onclick: () => copyFile(it) }, "Copy text"),
-          it.installed === "yes" ? h("button", { type: "button", class: "btn text", onclick: () => toggle(it, () => { paintBtns(); if (!S.busy) paintCards(); }) }, "Remove") : null].filter(Boolean));
+        // PRD 26: the one main action stays a button; Download, Copy text and Remove sit in one ⋯ menu
+        const download = () => { const a = h("a", { href: zipUrl(it), download: "" }); document.body.append(a); a.click(); a.remove(); };
+        const paintBtns = () => btns.replaceChildren(mainButton(it, true, () => { paintBtns(); if (!S.busy) paintCards(); }),
+          K.rowMenu([
+            // when this person cannot install, the main button is already Download
+            isPrompt(it) || it.installed === "yes" || S.data.can_install ? { label: "Download", hint: "The zip, to upload on Claude's website", onClick: download } : null,
+            isPrompt(it) ? null : { label: "Copy text", onClick: () => copyFile(it) },
+            it.installed === "yes" ? { label: "Remove", hint: "From your Claude folder", danger: true, onClick: () => toggle(it, () => { paintBtns(); if (!S.busy) paintCards(); }) } : null,
+          ], `More for ${it.title}`));
         paintBtns();
         const file = h("pre", { class: "lb-file", hidden: true, tabindex: "0" });
         const read = h("button", { type: "button", class: "lb-link", "aria-expanded": "false", onclick: async () => {
@@ -191,8 +197,12 @@
     if (on && RAIL.scrollWidth > RAIL.clientWidth) RAIL.scrollLeft = on.offsetLeft - 60;
   }
   function paintTypes() {
-    TYPES.replaceChildren(...["", "workflow", "agent", "skill", "prompt"].map((t) => h("button", { type: "button", class: "lb-t", "aria-pressed": String(S.type === t), title: t ? TYPE[t].say : null, onclick: () => go({ type: t }) },
-      t ? h("span", { html: svg(TYPE[t].ico) }) : null, t ? TYPE[t].many : "All", h("i", null, String(countIn(S.cat, t))))));
+    // PRD 26: five types are one pick from a list, so a dropdown (with counts), not a row of pills
+    const sel = h("select", { class: "field lb-type-sel", "aria-label": "Type" },
+      ["", "workflow", "agent", "skill", "prompt"].map((t) => h("option", { value: t, selected: S.type === t || null, title: t ? TYPE[t].say : null },
+        `${t ? TYPE[t].many : "All types"} (${countIn(S.cat, t)})`)));
+    sel.addEventListener("change", () => go({ type: sel.value }));
+    TYPES.replaceChildren(sel);
   }
   const shelf = (title, sub, kids, more) => h("section", { class: "lb-shelf" }, h("header", null, h("h2", null, title), sub ? h("p", null, sub) : null, more || null), kids);
   const grid = (items) => h("div", { class: "lb-grid" }, items.map((x) => card(x)));
@@ -236,7 +246,7 @@
     if (ROOT !== el || MINE) return;
     let t = 0;
     SEARCH = h("input", { type: "search", class: "lb-search", placeholder: "Try podcast ad, product page or cohort", "aria-label": "Search the library", value: S.q, oninput: (e) => { clearTimeout(t); t = setTimeout(() => { S.q = e.target.value.trim(); S.shown = 48; paintCards(); }, 140); } });
-    TYPES = h("div", { class: "lb-types", role: "group", "aria-label": "Type" });
+    TYPES = h("div", { class: "lb-type-pick" });
     RAIL = h("nav", { class: "lb-rail", "aria-label": "Shelves" });
     OUT = h("div", { class: "lb-out" });
     el.replaceChildren(h("div", { class: "lb" }, h("div", { class: "lb-top" }, h("label", { class: "lb-sbox" }, h("span", { html: svg('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>') }), SEARCH), TYPES), h("div", { class: "lb-main" }, RAIL, OUT), h("p", { class: "lb-made is-foot" }, S.data.example)));

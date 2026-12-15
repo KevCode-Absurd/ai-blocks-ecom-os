@@ -25,17 +25,20 @@
     i.addEventListener("change", () => onChange(i.value));
     return i;
   }
-  function num(v, min, max, label, onChange) {
-    const i = h("input", { class: "field sm ntf-num num", type: "number", min: String(min), max: String(max), value: String(v), "aria-label": label });
-    i.addEventListener("change", () => onChange(Math.max(min, Math.min(max, parseInt(i.value, 10) || min))));
-    return i;
+  // a bounded count or time: a slider that shows its value (PRD 26), feeding the same setting
+  function range(v, min, max, step, label, f, onChange) {
+    const box = h("span", { class: "ntf-range" });
+    window.UI.charts.slider(box, { min, max, step, value: Math.max(min, Math.min(max, +v || min)), label, fmt: f, onChange: (x) => onChange(Math.round(x)) });
+    return box;
   }
+  const mins = (m) => (m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`);
   const when = (s) => String(s || "").replace("T", " ").slice(0, 16);
   const help = (t) => (window.K && window.K.help ? window.K.help(t) : null);
   const lbl = (t, tipText) => h("span", null, t, help(tipText));
 
   function NotificationsPanel(api) {
-    const wrap = h("div", { class: "ntf-wrap" }, h("p", { class: "ntf-small" }, "Loading…"));
+    const wrap = h("div", { class: "ntf-wrap" });
+    window.UI.skeleton(wrap, 4);
     let D = null, S = null;
     const saveBtn = h("button", { type: "button", class: "btn primary sm", "data-role": "owner", disabled: true }, "Save");
     const touch = () => { saveBtn.disabled = false; };
@@ -57,8 +60,8 @@
     });
 
     async function preview(ai, btn) {
-      const label = btn.textContent;
-      btn.disabled = true; btn.textContent = ai ? "Writing… (about a minute)" : "Building…";
+      btn.disabled = true; btn.setAttribute("aria-busy", "true");
+      toast(ai ? "Writing the brief, about a minute. Not sent." : "Building the preview. Not sent.");
       try {
         const r = await api("/api/desk/notifications/preview", { method: "POST", body: { ai } });
         const fr = h("iframe", { class: "ntf-frame", title: "Morning brief preview", sandbox: "" });
@@ -71,7 +74,7 @@
         fr.addEventListener("load", () => { try { fr.style.height = Math.min(1400, fr.contentDocument.body.scrollHeight + 32) + "px"; } catch { /* sandboxed */ } });
         previewBox.scrollIntoView({ behavior: "smooth", block: "start" });
       } catch (e) { toast(e.message, "err", { ms: 7000 }); }
-      finally { btn.disabled = false; btn.textContent = label; }
+      finally { btn.disabled = false; btn.removeAttribute("aria-busy"); }
     }
 
     function group(title, line, ...rows) {
@@ -88,7 +91,7 @@
         row(lbl("Changes that need a yes", "Numbered, so you can reply YES 1 3 or NO 2."), sw(b.include_changes, "Include them, numbered", (v) => set("brief.include_changes", v))));
       const alerts = group("Alerts between briefs", "Only what cannot wait for the morning. Answers to your own questions always go.",
         ...D.alerts.map((a) => row(a.label, sw(S.alerts[a.key], ["On", "Off"], (v) => set("alerts." + a.key, v)))),
-        row("At most", num(S.max_alerts_per_day, 0, 10, "Alerts a day", (v) => set("max_alerts_per_day", v)), h("span", { class: "ntf-small" }, "alerts a day")),
+        row("At most", range(S.max_alerts_per_day, 0, 10, 1, "Alerts a day", (v) => `${v} a day`, (v) => set("max_alerts_per_day", v))),
         row("Quiet hours", time(qa, "Quiet from", (v) => set("quiet_hours", `${v}-${S.quiet_hours.split("-")[1] || "08:00"}`)), h("span", { class: "ntf-small" }, "to"),
           time(qb, "Quiet until", (v) => set("quiet_hours", `${S.quiet_hours.split("-")[0] || "22:00"}-${v}`))),
         row("Wake me in quiet hours", sw(S.wake_me, ["Yes, if urgent", "No, hold till morning"], (v) => set("wake_me", v))));
@@ -98,14 +101,16 @@
           [1, 2, 3, 4, 6, 12].map((n) => h("option", { value: String(n), selected: n === r.every_hours || null }, n === 1 ? "hour" : `${n} hours`))),
           h("span", { class: "ntf-small" }, "from"), time(r.from, "Refresh from", (v) => set("refresh.from", v)),
           h("span", { class: "ntf-small" }, "to"), time(r.to, "Refresh until", (v) => set("refresh.to", v))),
-        row("When the app opens", h("span", { class: "ntf-small" }, "refresh if the last pull is older than"),
-          num(r.on_open_if_older_min, 5, 1440, "Minutes", (v) => set("refresh.on_open_if_older_min", v)), h("span", { class: "ntf-small" }, "minutes")),
+        row(lbl("When the app opens", "Refresh if the last pull is older than this."),
+          range(r.on_open_if_older_min, 5, 1440, 5, "Older than", mins, (v) => set("refresh.on_open_if_older_min", v))),
         row(lbl("Weekly re-check", "Meta credits late sales to the click day, so last week can change."), sw(r.recheck_week, "Re-read last 7 days each Monday", (v) => set("refresh.recheck_week", v))));
 
-      const plain = h("button", { type: "button", class: "btn line sm", "data-role": "owner" }, "Preview the brief");
-      const aiBtn = h("button", { type: "button", class: "btn text sm", "data-role": "owner" }, "Preview as the AI writes it");
-      plain.addEventListener("click", () => preview(false, plain));
-      aiBtn.addEventListener("click", () => preview(true, aiBtn));
+      // the two previews share one menu; neither is ever sent
+      const prev = window.K.menuBtn({ label: "Preview", items: [
+        { label: "Preview the brief", hint: "Plain wording, in seconds. Never sent.", onClick: () => preview(false, prev) },
+        { label: "Preview as the AI writes it", hint: "About a minute. Never sent.", onClick: () => preview(true, prev) },
+      ] });
+      prev.dataset.role = "owner";
 
       const msgs = D.messages.length ? h("table", { class: "ntf-t" },
         h("thead", null, h("tr", null, ["When", "What", "Subject", "Status"].map((x) => h("th", null, x)))),
@@ -121,7 +126,7 @@
       wrap.replaceChildren(
         D.saved ? null : h("p", { class: "ntf-warn" }, "Not saved yet: messages go out one by one.", help("Save once to switch to the morning brief.")),
         h("div", { class: "ntf-grid" }, brief, alerts, refresh),
-        h("div", { class: "ntf-act" }, saveBtn, plain, aiBtn, h("span", { class: "ntf-small" }, "A preview is never sent.", help("Sending stays as set on the Agent screen."))),
+        h("div", { class: "ntf-act" }, saveBtn, prev, help("A preview is never sent. Sending stays as set on the Agent screen.")),
         previewBox,
         h("details", { class: "ntf-more" }, h("summary", null, "Last messages and decisions"),
           h("div", { class: "ntf-grid two" },

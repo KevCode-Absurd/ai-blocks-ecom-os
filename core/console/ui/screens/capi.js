@@ -267,8 +267,7 @@
           k === "keys" && !done.keys ? K.setup.button("capi", { onDone: reload }) : null);
         K.tip(li, { title: t, body: x });
         return li;
-      })), h("div", { class: "cap-rf" }, h("span", { class: "muted" }, r === "batch" ? "This computer " : "Cloudflare worker ", K.help(ROUTE_WHY[r])),
-        h("button", { type: "button", class: "btn text sm", onclick: openGuide }, "Guide")));
+      })), h("div", { class: "cap-rf" }, h("span", { class: "muted" }, r === "batch" ? "This computer " : "Cloudflare worker ", K.help(ROUTE_WHY[r]))));   // the guide is the headline's action
     };
     UI.charts.segmented(pick, [{ value: "batch", label: "This computer" }, { value: "worker", label: "Worker" }], d.route, async (v) => {
       paint(v);
