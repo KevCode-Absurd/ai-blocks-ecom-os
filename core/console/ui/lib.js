@@ -198,6 +198,8 @@
     add(iso, n) { return dates.iso(dates.ms(iso) + n * 864e5); },
     days(a, b) { return Math.round((dates.ms(b) - dates.ms(a)) / 864e5) + 1; },
     dow(iso) { return (new Date(dates.ms(iso)).getUTCDay() + 6) % 7; }, // Mon = 0
+    /** the days an "A vs B" label compares with: vs previous | year | custom (compareDays, below) */
+    compare(from, to, vs = "previous", cmpFrom = null, cmpTo = null) { return compareDays(from, to, vs, cmpFrom, cmpTo); },
   };
 
   /* ------------------------------------------------------------------ DOM */
@@ -1297,6 +1299,8 @@
     openAddBrand: () => openAddBrand(),
     getRange: () => (state.range ? { ...(linkedProfitRange() || state.range) } : null),
     setRange: (preset, custom = null) => applyRange(preset, custom),
+    /** the header's date picker for any button: rangePicker({btn, host, get, onApply, compare, align}) */
+    rangePicker: (opts) => rangePicker(opts),
     exportExcel: (scope = "all", opts = {}) => downloadExcel(scope, opts),
     /** true when the owner keeps costs and profit from this person (GET /api/me see_money: false); the server scrubs them */
     get moneyHidden() { return state.money === false; } };
@@ -1893,10 +1897,172 @@
     show({ keep: true });   // picking dates (even Today) only re-reads the warehouse; Refresh pulls (PRD-21 T12)
   }
 
-  /** The date picker in the page header, laid out like Ads Manager's: a button naming the range ("Yesterday: 6 Dec 2026")
-      opens a panel with recently used and all presets on the left, a two-month calendar on the right (click a start
-      day, then an end day), a preset menu with two date fields, and Cancel / Update. Update applies it to every screen
-      that reads dates. Defaults to Yesterday (instant from DuckDB); clicking Today pulls fresh live metrics on demand. */
+  /* compare-dates:start (core/test/test_compare_range.py runs this block in node and checks it against core/engine/compare_range.py) */
+  /** The days an "A vs B" label compares with: the same maths as core/engine/compare_range.py. previous: the same
+      number of days just before; year: the same calendar dates one year back (29 Feb becomes 28 Feb); custom: the two
+      days picked. Dates are yyyy-mm-dd. Returns {from, to}, or null while a custom range is not complete. */
+  function compareDays(from, to, vs, cmpFrom, cmpTo) {
+    if (!from || !to) return null;
+    if (vs === "custom") return cmpFrom && cmpTo && cmpFrom <= cmpTo ? { from: cmpFrom, to: cmpTo } : null;
+    if (vs === "year") {
+      const leap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+      const back = (iso) => { const y = +iso.slice(0, 4) - 1, md = iso.slice(5, 10); return `${String(y).padStart(4, "0")}-${md === "02-29" && !leap(y) ? "02-28" : md}`; };
+      return { from: back(from), to: back(to) };
+    }
+    const ms = (iso) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10));
+    const day = (t) => new Date(t).toISOString().slice(0, 10);
+    const n = Math.round((ms(to) - ms(from)) / 864e5) + 1;
+    return { from: day(ms(from) - n * 864e5), to: day(ms(from) - 864e5) };
+  }
+  /* compare-dates:end */
+  const COMPARE_TO = [["previous", "Previous period"], ["year", "Same period last year"], ["custom", "Custom"]];
+
+  /** The date picker panel, laid out like Ads Manager's: recently used and all presets on the left, a two-month
+      calendar on the right (click a start day, then an end day), a preset menu with two date fields, and Cancel / Update.
+      rangePicker({btn, host, get, onApply, compare, align}) opens it under btn, inside host (position:relative).
+      get() -> {preset, from, to, vs?, cmpFrom?, cmpTo?} is read each time it opens; onApply gets the same shape back.
+      compare: true adds "Compare to" (Previous period, Same period last year, Custom) with the compared days, which
+      always show, so picking another choice never moves the panel. align "left" opens it from the left edge. */
+  function rangePicker({ btn, host, get, onApply, compare = false, align = "right", label = "Date range" }) {
+    const long = (iso) => fmt.date(iso, { year: true });
+    const span = (a, b) => (a === b ? long(a) : fmt.range(a, b));
+    const words = (a, b) => (a === b ? long(a) : `${long(a)} to ${long(b)}`);   // "6 Dec 2026 to 12 Dec 2026": no dash (owner's copy rule)
+    let pop = null, pick = null, left = null;   // pick: {preset, from, to, anchor, vs, cmpFrom, cmpTo}; left: the first month shown (yyyy-mm)
+    const recent = () => { try { return JSON.parse(store.get("aib-range-recent") || "[]").filter((p) => RANGE_LABEL[p] && p !== "custom").slice(0, 3); } catch (e) { return []; } };
+    const close = (refocus) => {
+      if (!pop) return;
+      pop.remove(); pop = null; btn.setAttribute("aria-expanded", "false");
+      document.removeEventListener("pointerdown", outside, true);
+      if (refocus) btn.focus();
+    };
+    const outside = (e) => { if (pop && !pop.contains(e.target) && !btn.contains(e.target)) close(); };
+    const matchPreset = (from, to) => (RANGES.find(([p]) => { const d = presetDays(p); return d && d.from === from && d.to === to; }) || ["custom"])[0];
+    const setPreset = (p) => { const d = presetDays(p, { from: pick.from, to: pick.to }); if (!d) return; Object.assign(pick, { preset: p, from: d.from, to: d.to, anchor: null }); left = addMonth(d.to.slice(0, 7), -1); draw(); };
+    const clickDay = (iso) => {
+      if (!pick.anchor) Object.assign(pick, { preset: "custom", from: iso, to: iso, anchor: iso });
+      else { const [a, b] = pick.anchor <= iso ? [pick.anchor, iso] : [iso, pick.anchor]; Object.assign(pick, { preset: matchPreset(a, b), from: a, to: b, anchor: null }); }
+      draw();
+    };
+    const cmpOf = () => (compare ? compareDays(pick.from, pick.to, pick.vs, pick.cmpFrom, pick.cmpTo) : null);
+    const apply = () => {
+      if (!pick.from || !pick.to || pick.from > pick.to) { toast("Pick a start day on or before the end day.", "warn"); return; }
+      const c = cmpOf();
+      if (compare && !c) { toast("Pick the days to compare with: a start day on or before the end day.", "warn"); return; }
+      const out = { preset: pick.preset, from: pick.from, to: pick.to };
+      if (compare) Object.assign(out, { vs: pick.vs, cmpFrom: c.from, cmpTo: c.to });
+      close(true);
+      onApply(out);
+    };
+
+    function month(ym, c) {
+      const [y, m] = ym.split("-").map(Number), t = todayIso();
+      const n = new Date(Date.UTC(y, m, 0)).getUTCDate(), lead = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+      const cells = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((w) => h("span", { class: "dp-w", "aria-hidden": "true" }, w));
+      for (let i = 0; i < lead; i++) cells.push(h("span", { class: "dp-d pad", "aria-hidden": "true" }));
+      for (let d = 1; d <= n; d++) {
+        const iso = `${ym}-${String(d).padStart(2, "0")}`, edge = iso === pick.from || iso === pick.to;
+        const inCmp = c && iso >= c.from && iso <= c.to;
+        cells.push(h("button", { type: "button", class: ["dp-d", "num", iso >= pick.from && iso <= pick.to && "in", edge && "edge", iso === t && "now", inCmp && "cmp"],
+          "data-dp-focus": iso, disabled: iso > t || null, "aria-pressed": String(edge),
+          "aria-label": long(iso) + (iso === t ? ", today" : "") + (inCmp ? ", compared" : ""), onclick: () => clickDay(iso) }, String(d)));
+      }
+      return h("div", { class: "dp-m" }, h("div", { class: "dp-grid", role: "group", "aria-label": `${MONTHS[m - 1]} ${y}` }, cells));
+    }
+    function list(title, items) {
+      return h("div", { class: "dp-sec", role: "radiogroup", "aria-label": title },
+        title ? h("p", { class: "dp-sh" }, title) : null,
+        ...items.map((p) => h("button", { type: "button", role: "radio", class: "dp-opt", "aria-checked": String(pick.preset === p),
+          "data-dp-focus": (title || "presets") + "-" + p, onclick: () => setPreset(p) },
+          h("i", { "aria-hidden": "true" }), RANGE_LABEL[p])));
+    }
+    /** "Compare to": one pick of three, and the compared days (typing a day there makes it Custom) */
+    function compareRow(c, t) {
+      const box = h("div", { class: "dp-cmp-seg" });
+      segmented(box, COMPARE_TO.map(([value, lbl]) => ({ value, label: lbl })), pick.vs, (v) => {
+        if (v === "custom" && !(pick.cmpFrom && pick.cmpTo)) { const p = compareDays(pick.from, pick.to, "previous") || {}; pick.cmpFrom = p.from; pick.cmpTo = p.to; }
+        pick.vs = v; draw();
+      }, { small: true, label: "Compare to" });
+      const field = (k) => {
+        const f = h("input", { type: "date", class: "field sm num", value: (c && c[k === "cmpFrom" ? "from" : "to"]) || "", max: t,
+          "data-dp-focus": k, "aria-label": k === "cmpFrom" ? "Compare start day" : "Compare end day" });
+        f.addEventListener("change", () => {
+          if (!f.value) return;
+          const now = cmpOf() || {};
+          Object.assign(pick, { cmpFrom: now.from, cmpTo: now.to, vs: "custom" });
+          pick[k] = f.value;
+          draw();
+        });
+        return f;
+      };
+      return h("div", { class: "dp-cmp", role: "group", "aria-label": "Compare to" },
+        h("span", { class: "dp-cmp-l" }, "Compare to"), box,
+        h("div", { class: "dp-form dp-cmp-form" }, field("cmpFrom"), h("span", { class: "dp-dash", "aria-hidden": "true" }, "to"), field("cmpTo")));
+    }
+    function draw() {
+      if (!pop) return;
+      const t = todayIso(), rec = recent(), right = addMonth(left, 1), b = state.brand || {}, c = cmpOf();
+      const focusKey = pop.contains(document.activeElement) ? document.activeElement.dataset.dpFocus : null;
+      const head = (ym) => { const [y, m] = ym.split("-").map(Number); return h("b", { class: "dp-mt" }, `${MONTHS[m - 1]} ${y}`); };
+      const nav = (k, dis, mobile = false) => h("button", {
+        type: "button", class: ["btn icon sm dp-nav", mobile && "dp-mobile-back"], "aria-label": k < 0 ? "Earlier month" : "Later month",
+        "data-dp-focus": mobile ? "mobile-back" : k < 0 ? "earlier" : "later", disabled: dis || null,
+        html: DP_CHEV(k), onclick: () => { left = addMonth(left, k); draw(); },
+      });
+      const sel = h("select", { class: "field sm dp-sel", "aria-label": "Preset", "data-dp-focus": "preset" },
+        [...RANGES, ["custom", "Custom"]].map(([p, l]) => h("option", { value: p, selected: pick.preset === p || null }, l)));
+      sel.addEventListener("change", () => (sel.value === "custom" ? (pick.preset = "custom", draw()) : setPreset(sel.value)));
+      const field = (k) => {
+        const f = h("input", { type: "date", class: "field sm num", value: pick[k], max: t, "data-dp-focus": k, "aria-label": k === "from" ? "Start day" : "End day" });
+        f.addEventListener("change", () => { if (!f.value) return; pick[k] = f.value; pick.anchor = null; pick.preset = matchPreset(pick.from, pick.to); left = addMonth(pick.to.slice(0, 7), -1); draw(); });
+        return f;
+      };
+      const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { return ""; } })();
+      const dataTo = b.data_to && b.data_to !== "None" ? b.data_to : null;
+      const late = dataTo && pick.to > dataTo ? `Daily reports through ${long(dataTo)}.` : "";
+      const say = pick.anchor ? "Now pick the last day."
+        : compare ? [c ? `${words(pick.from, pick.to)} vs ${words(c.from, c.to)}.` : `Selected: ${words(pick.from, pick.to)}. Now pick the days to compare with.`, late].filter(Boolean).join(" ")
+        : late || `Selected: ${span(pick.from, pick.to)}.`;
+      pop.replaceChildren(
+        h("div", { class: "dp-side" }, rec.length ? list("Recently used", rec) : null, list(rec.length ? "All" : null, RANGES.map(([p]) => p))),
+        h("div", { class: "dp-main" },
+          h("div", { class: "dp-cal" },
+            h("div", { class: "dp-month dp-month-previous" }, h("div", { class: "dp-mh" }, nav(-1, false), head(left), h("span")), month(left, c)),
+            h("div", { class: "dp-month dp-month-current" }, h("div", { class: "dp-mh" }, nav(-1, false, true), head(right), nav(1, right >= t.slice(0, 7))), month(right, c))),
+          h("div", { class: "dp-form" }, sel, field("from"), h("span", { class: "dp-dash", "aria-hidden": "true" }, "to"), field("to")),
+          compare ? compareRow(c, t) : null,
+          h("p", { class: "dp-say", "aria-live": "polite" }, say),
+          h("div", { class: "dp-foot" },
+            h("small", null, tz ? `Dates are shown in ${tz}` : ""),
+            h("button", { type: "button", class: "btn line sm", onclick: () => close(true) }, "Cancel"),
+            h("button", { type: "button", class: "btn primary sm", onclick: apply }, "Update"))));
+      const previous = focusKey && pop.querySelector(`[data-dp-focus="${CSS.escape(focusKey)}"]:not(:disabled)`);
+      const selected = pop.querySelector('.dp-opt[aria-checked="true"]');
+      (previous?.getClientRects().length ? previous : selected || sel).focus({ preventScroll: !!previous });
+    }
+    function open() {
+      const r = get() || {};
+      pick = { preset: r.preset || "custom", from: r.from, to: r.to, anchor: null,
+        vs: COMPARE_TO.some(([v]) => v === r.vs) ? r.vs : "previous", cmpFrom: r.cmpFrom || null, cmpTo: r.cmpTo || null };
+      left = addMonth(pick.to.slice(0, 7), -1);
+      pop = h("div", { class: ["dp", compare && "dp-compare", align === "left" && "dp-left"], role: "dialog", "aria-label": label });
+      pop.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(true); } });
+      host.append(pop); btn.setAttribute("aria-expanded", "true");
+      draw();
+      document.addEventListener("pointerdown", outside, true);
+    }
+    btn.setAttribute("aria-haspopup", "dialog");
+    btn.setAttribute("aria-expanded", "false");
+    btn.addEventListener("click", () => (pop ? close(true) : open()));
+    host.addEventListener("focusout", (e) => {
+      if (pop && e.relatedTarget && !host.contains(e.relatedTarget)) close();
+    });
+    addEventListener("hashchange", () => close(false));
+    return { open, close, get isOpen() { return !!pop; } };
+  }
+
+  /** The date picker in the page header: a button naming the range ("Yesterday: 6 Dec 2026") that opens rangePicker.
+      Update applies it to every screen that reads dates. Defaults to Yesterday (instant from DuckDB); clicking Today
+      pulls fresh live metrics on demand. */
   function buildRange() {
     const el = document.getElementById("range");
     let custom = null;
@@ -1935,102 +2101,11 @@
     };
     state.rangeText = text;
     text();
-
-    let pop = null, pick = null, left = null;   // pick: {preset, from, to, anchor}; left: the first month shown (yyyy-mm)
-    const recent = () => { try { return JSON.parse(store.get("aib-range-recent") || "[]").filter((p) => RANGE_LABEL[p] && p !== "custom").slice(0, 3); } catch (e) { return []; } };
-    const remember = (p) => { if (p !== "custom") store.set("aib-range-recent", JSON.stringify([p, ...recent().filter((x) => x !== p)].slice(0, 3))); };
-    const close = (refocus) => {
-      if (!pop) return;
-      pop.remove(); pop = null; btn.setAttribute("aria-expanded", "false");
-      document.removeEventListener("pointerdown", outside, true);
-      if (refocus) btn.focus();
-    };
-    const outside = (e) => { if (pop && !pop.contains(e.target) && !btn.contains(e.target)) close(); };
-    const matchPreset = (from, to) => (RANGES.find(([p]) => { const d = presetDays(p); return d && d.from === from && d.to === to; }) || ["custom"])[0];
-    const setPreset = (p) => { const d = presetDays(p, { from: pick.from, to: pick.to }); if (!d) return; pick = { preset: p, from: d.from, to: d.to, anchor: null }; left = addMonth(d.to.slice(0, 7), -1); draw(); };
-    const clickDay = (iso) => {
-      if (!pick.anchor) pick = { preset: "custom", from: iso, to: iso, anchor: iso };
-      else { const [a, b] = pick.anchor <= iso ? [pick.anchor, iso] : [iso, pick.anchor]; pick = { preset: matchPreset(a, b), from: a, to: b, anchor: null }; }
-      draw();
-    };
-    const apply = () => {
-      if (!pick.from || !pick.to || pick.from > pick.to) { toast("Pick a start day on or before the end day.", "warn"); return; }
-      const c = pick.preset === "custom" ? { from: pick.from, to: pick.to } : null;
-      close(true);
-      applyRange(pick.preset, c);
-    };
-
-    function month(ym) {
-      const [y, m] = ym.split("-").map(Number), t = todayIso();
-      const n = new Date(Date.UTC(y, m, 0)).getUTCDate(), lead = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
-      const cells = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((w) => h("span", { class: "dp-w", "aria-hidden": "true" }, w));
-      for (let i = 0; i < lead; i++) cells.push(h("span", { class: "dp-d pad", "aria-hidden": "true" }));
-      for (let d = 1; d <= n; d++) {
-        const iso = `${ym}-${String(d).padStart(2, "0")}`, edge = iso === pick.from || iso === pick.to;
-        cells.push(h("button", { type: "button", class: ["dp-d", "num", iso >= pick.from && iso <= pick.to && "in", edge && "edge", iso === t && "now"],
-          "data-dp-focus": iso, disabled: iso > t || null, "aria-pressed": String(edge), "aria-label": long(iso) + (iso === t ? ", today" : ""), onclick: () => clickDay(iso) }, String(d)));
-      }
-      return h("div", { class: "dp-m" }, h("div", { class: "dp-grid", role: "group", "aria-label": `${MONTHS[m - 1]} ${y}` }, cells));
-    }
-    function list(title, items) {
-      return h("div", { class: "dp-sec", role: "radiogroup", "aria-label": title },
-        title ? h("p", { class: "dp-sh" }, title) : null,
-        ...items.map((p) => h("button", { type: "button", role: "radio", class: "dp-opt", "aria-checked": String(pick.preset === p),
-          "data-dp-focus": (title || "presets") + "-" + p, onclick: () => setPreset(p) },
-          h("i", { "aria-hidden": "true" }), RANGE_LABEL[p])));
-    }
-    function draw() {
-      if (!pop) return;
-      const t = todayIso(), rec = recent(), right = addMonth(left, 1), b = state.brand || {};
-      const focusKey = pop.contains(document.activeElement) ? document.activeElement.dataset.dpFocus : null;
-      const head = (ym) => { const [y, m] = ym.split("-").map(Number); return h("b", { class: "dp-mt" }, `${MONTHS[m - 1]} ${y}`); };
-      const nav = (k, dis, mobile = false) => h("button", {
-        type: "button", class: ["btn icon sm dp-nav", mobile && "dp-mobile-back"], "aria-label": k < 0 ? "Earlier month" : "Later month",
-        "data-dp-focus": mobile ? "mobile-back" : k < 0 ? "earlier" : "later", disabled: dis || null,
-        html: DP_CHEV(k), onclick: () => { left = addMonth(left, k); draw(); },
-      });
-      const sel = h("select", { class: "field sm dp-sel", "aria-label": "Preset", "data-dp-focus": "preset" },
-        [...RANGES, ["custom", "Custom"]].map(([p, l]) => h("option", { value: p, selected: pick.preset === p || null }, l)));
-      sel.addEventListener("change", () => (sel.value === "custom" ? (pick.preset = "custom", draw()) : setPreset(sel.value)));
-      const field = (k) => {
-        const f = h("input", { type: "date", class: "field sm num", value: pick[k], max: t, "data-dp-focus": k, "aria-label": k === "from" ? "Start day" : "End day" });
-        f.addEventListener("change", () => { if (!f.value) return; pick[k] = f.value; pick.anchor = null; pick.preset = matchPreset(pick.from, pick.to); left = addMonth(pick.to.slice(0, 7), -1); draw(); });
-        return f;
-      };
-      const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { return ""; } })();
-      const dataTo = b.data_to && b.data_to !== "None" ? b.data_to : null;
-      pop.replaceChildren(
-        h("div", { class: "dp-side" }, rec.length ? list("Recently used", rec) : null, list(rec.length ? "All" : null, RANGES.map(([p]) => p))),
-        h("div", { class: "dp-main" },
-          h("div", { class: "dp-cal" },
-            h("div", { class: "dp-month dp-month-previous" }, h("div", { class: "dp-mh" }, nav(-1, false), head(left), h("span")), month(left)),
-            h("div", { class: "dp-month dp-month-current" }, h("div", { class: "dp-mh" }, nav(-1, false, true), head(right), nav(1, right >= t.slice(0, 7))), month(right))),
-          h("div", { class: "dp-form" }, sel, field("from"), h("span", { class: "dp-dash", "aria-hidden": "true" }, "to"), field("to")),
-          h("p", { class: "dp-say", "aria-live": "polite" }, pick.anchor ? "Now pick the last day."
-            : dataTo && pick.to > dataTo ? `Daily reports through ${long(dataTo)}.` : `Selected: ${span(pick.from, pick.to)}.`),
-          h("div", { class: "dp-foot" },
-            h("small", null, tz ? `Dates are shown in ${tz}` : ""),
-            h("button", { type: "button", class: "btn line sm", onclick: () => close(true) }, "Cancel"),
-            h("button", { type: "button", class: "btn primary sm", onclick: apply }, "Update"))));
-      const previous = focusKey && pop.querySelector(`[data-dp-focus="${CSS.escape(focusKey)}"]:not(:disabled)`);
-      const selected = pop.querySelector('.dp-opt[aria-checked="true"]');
-      (previous?.getClientRects().length ? previous : selected || sel).focus({ preventScroll: !!previous });
-    }
-    btn.addEventListener("click", () => {
-      if (pop) return close(true);
-      const r = linkedProfitRange() || state.range;
-      pick = { preset: r.preset, from: r.asked.from, to: r.asked.to, anchor: null };
-      left = addMonth(pick.to.slice(0, 7), -1);
-      pop = h("div", { class: "dp", role: "dialog", "aria-label": "Date range" });
-      pop.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(true); } });
-      el.append(pop); btn.setAttribute("aria-expanded", "true");
-      draw();
-      document.addEventListener("pointerdown", outside, true);
+    rangePicker({
+      btn, host: el,
+      get: () => { const r = linkedProfitRange() || state.range; return { preset: r.preset, from: r.asked.from, to: r.asked.to }; },
+      onApply: (p) => applyRange(p.preset, p.preset === "custom" ? { from: p.from, to: p.to } : null),
     });
-    el.addEventListener("focusout", (e) => {
-      if (pop && e.relatedTarget && !el.contains(e.relatedTarget)) close();
-    });
-    addEventListener("hashchange", () => close(false));
   }
 
   function theme() {

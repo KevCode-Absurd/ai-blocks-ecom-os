@@ -127,6 +127,9 @@ def _get_manager_workbench(ctx: RouteContext, q: dict[str, str]) -> RouteResult:
         q.get("level", "account"),
         q.get("id"),
         not ctx.nomoney,
+        q.get("vs") or "previous",
+        q.get("cmp_from"),
+        q.get("cmp_to"),
     )
 
 

@@ -878,6 +878,15 @@ table.led td.nm small { flex:none; padding:0 5px; border:1px solid var(--line-2)
 .dp-d.edge:hover:not(:disabled) { background:color-mix(in srgb, var(--text) 86%, var(--bg)); color:var(--bg); border-radius:6px; }
 .dp-d.now:not(.edge) { font-weight:600; color:var(--text); }
 .dp-d.now:not(.edge)::after { content:""; position:absolute; left:50%; bottom:3px; width:4px; height:4px; border-radius:50%; transform:translateX(-50%); background:var(--violet); pointer-events:none; }
+/* "Compare to" (rangePicker compare:true, e.g. the bottleneck and buying desk "A vs B" labels): the compared days
+   carry a thin line under the number; the row always shows its two days, so changing the choice never moves the panel */
+@media (min-width: 768px) { .dp.dp-left { left:0; right:auto; } .dp.dp-compare { max-height:min(640px, calc(100vh - 120px)); } }
+.dp-cmp { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:8px 12px; padding-top:10px; border-top:1px solid var(--line); }
+.dp-cmp-l { font:500 12px var(--sans); color:var(--muted); white-space:nowrap; }
+.dp-cmp-seg { justify-self:start; min-width:0; }
+.dp-cmp-form { grid-column:1 / -1; }
+.dp-d.cmp:not(.edge)::before { content:""; position:absolute; left:6px; right:6px; bottom:2px; height:2px; border-radius:1px; background:var(--muted); opacity:.7; pointer-events:none; }
+@media (max-width: 767px) { .dp-cmp { grid-template-columns:1fr; } }
 
 /* AI Blocks startup splash overlay (fades cleanly on first render) */
 .aib-boot { position:fixed; inset:0; z-index:200; display:grid; place-items:center; background:var(--bg); transition:opacity 260ms var(--ease), visibility 260ms; }

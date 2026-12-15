@@ -85,23 +85,47 @@
     ["Est. profit after ads", "profit_after_ads", money], ["Est. break-even CPA", "profit_break_even_cpa", money],
   ];
 
-  function diagnose(d) {
-    const comparison = d.same_attribution ? `${dateRange(d.from, d.to)} vs ${dateRange(d.previous_from, d.previous_to)}`
-      : "The prior window has no comparable attribution setting.";
+  const VS_NAME = { previous: "the previous period", year: "the same period last year", custom: "the days you picked" };
+  /** the "A vs B" dates: a button that opens the header's date picker with "Compare to" (UI.rangePicker) */
+  function comparePick(d, options) {
+    // windows in different years (last year) both name their year: 8 Dec 2026 to 14 Dec 2026 vs 8 Dec 2025 to 14 Dec 2025
+    const yrs = (a, b) => String(a).slice(0, 4) + String(b).slice(0, 4);
+    const withYear = yrs(d.from, d.to) !== yrs(d.previous_from, d.previous_to);
+    const side = (a, b) => (withYear && a && b ? (a === b ? date(a) : `${date(a)} to ${date(b)}`) : dateRange(a, b));
+    const when = `${side(d.from, d.to)} vs ${side(d.previous_from, d.previous_to)}`;
+    const vs = VS_NAME[d.vs] ? d.vs : "previous";
+    const btn = h("button", { type: "button", class: "bd-range-btn num", title: `Compared with ${VS_NAME[vs]}. Click to change.`,
+      "aria-label": `Dates: ${when}. Compared with ${VS_NAME[vs]}. Change dates` }, when);
+    const wrap = h("p", { class: "bd-note bd-range" }, btn);
+    if (window.UI.rangePicker && options.repick) {
+      window.UI.rangePicker({ btn, host: wrap, compare: true, align: "left", label: "Dates to compare",
+        get: () => ({ ...options.pick, from: d.from, to: d.to, vs, cmpFrom: d.previous_from, cmpTo: d.previous_to }),
+        onApply: (p) => options.repick(p) });
+    }
+    return wrap;
+  }
+
+  function diagnose(d, options = {}) {
+    // no Meta rows in the compared days (often last year, before the account ran): say so, never a column of zeros
+    const empty = !!d.previous_empty;
+    const both = d.same_attribution && !empty;
+    const cols = (row) => (empty ? row.slice(0, 2) : row);
     return [
-      section("What changed", note(comparison),
-        d.same_attribution && !d.complete_comparison ? note("Some dates are missing. Compare totals with care.") : null,
-        d.same_attribution && d.coverage.sale_days !== d.previous_coverage.sale_days ? note("The two windows have a different number of sale days.") : null,
-        table("Performance comparison", ["Metric", "Selected", "Previous", "Change"], PERFORMANCE
+      section("What changed", comparePick(d, options),
+        empty ? note("No data for that period.") : !d.same_attribution ? note("The prior window has no comparable attribution setting.") : null,
+        both && !d.complete_comparison ? note("Some dates are missing. Compare totals with care.") : null,
+        both && d.coverage.sale_days !== d.previous_coverage.sale_days ? note("The two windows have a different number of sale days.") : null,
+        table("Performance comparison", cols(["Metric", "Selected", "Previous", "Change"]), PERFORMANCE
           .filter(([, key]) => good(d.current[key]) || good(d.previous[key]))
-          .map(([label, key, format]) => [label, format(d.current[key]), format(d.previous[key]),
-            good(d.current[key]) && good(d.previous[key]) && d.previous[key] > 0 ? fmt.delta(d.current[key] / d.previous[key] - 1) || "0%" : "—"])),
+          .map(([label, key, format]) => cols([label, format(d.current[key]), format(d.previous[key]),
+            good(d.current[key]) && good(d.previous[key]) && d.previous[key] > 0 ? fmt.delta(d.current[key] / d.previous[key] - 1) || "0%" : "—"]))),
         good(d.current.profit_after_ads) ? noteTip("How profit is estimated", "From Meta-attributed sales and the store's margin for the same dates.") : null),
       section("Funnel diagnosis",
         d.focus && !d.settling ? noteTip(`${d.focus.label} fell ${percent(-d.focus.change)}.`, d.focus.next_step) :
           note(d.settling ? "Purchases may still settle: check again later." : "No clear drop with enough comparable volume."),
-        table("Funnel ratios", ["Stage", "Selected", "Previous", "Volume"], d.funnel.map((f) =>
-          [f.label, f.current <= 1 ? percent(f.current) : "—", f.previous <= 1 ? percent(f.previous) : "—", count(f.volume)])),
+        table("Funnel ratios", empty ? ["Stage", "Selected", "Volume"] : ["Stage", "Selected", "Previous", "Volume"], d.funnel.map((f) =>
+          empty ? [f.label, f.current <= 1 ? percent(f.current) : "—", count(f.volume)]
+            : [f.label, f.current <= 1 ? percent(f.current) : "—", f.previous <= 1 ? percent(f.previous) : "—", count(f.volume)])),
         noteTip("About these ratios", "Meta event ratios use attributed counts. Volume is the first event in each step.")),
       section("Events in these windows", ...timeline(d.events)),
     ];
@@ -255,6 +279,8 @@
 
   function open(options) {
     let disposed = false, serial = 0;
+    // Diagnose's own dates and what they are compared with (the dates line opens the picker); starts on the page's range
+    const pick = { preset: "custom", from: options.from, to: options.to, vs: "previous", cmpFrom: null, cmpTo: null };
     const body = h("div", { class: "bd-body", "aria-live": "polite" });
     // six sections are one pick from a list (a dropdown), not a row of buttons (PRD 26). A drawer, so not K.views.
     const nav = h("nav", { class: "bd-nav", "aria-label": "Buying desk sections" });
@@ -267,6 +293,10 @@
       navSeg.set(view);
       body.replaceChildren(note("Loading report…"));
       const params = new URLSearchParams({ view, from: options.from, to: options.to });
+      if (view === "diagnose") {
+        params.set("from", pick.from); params.set("to", pick.to); params.set("vs", pick.vs);
+        if (pick.vs === "custom" && pick.cmpFrom && pick.cmpTo) { params.set("cmp_from", pick.cmpFrom); params.set("cmp_to", pick.cmpTo); }
+      }
       if (view === "diagnose" && options.entity) {
         params.set("level", options.entity.level);
         params.set("id", options.entity.id);
@@ -275,7 +305,8 @@
         const d = await api("/api/manager/workbench?" + params);
         if (disposed || token !== serial || !body.isConnected) return;
         const views = { review, diagnose, plan, creative, commerce, followup };
-        body.replaceChildren(...[].concat(views[view](d, options, close)), provenance(d));
+        const opts = { ...options, pick, repick: (p) => { Object.assign(pick, p); load("diagnose"); } };
+        body.replaceChildren(...[].concat(views[view](d, opts, close)), provenance(d));
       } catch (e) {
         if (disposed || token !== serial || !body.isConnected) return;
         body.replaceChildren(section("This report is unavailable", note(e.message), button("Try again", () => load(view))));

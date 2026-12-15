@@ -36,3 +36,11 @@
   .am-desk-open { margin-left:0; }
   .bd-section { padding:10px; }
 }
+
+/* Diagnose: the "A vs B" dates are the date picker (UI.rangePicker): small grey text, dotted underline */
+.bd-range { position:relative; }
+@media (min-width: 768px) { .bd-range > .dp { width:100%; max-width:720px; } }   /* stays inside the drawer */
+.bd-range-btn { margin:0; padding:2px 0; border:0; background:none; font:inherit; color:inherit; cursor:pointer;
+  text-decoration:underline dotted color-mix(in srgb, var(--muted) 60%, transparent); text-underline-offset:3px; text-decoration-thickness:1px; }
+.bd-range-btn:hover, .bd-range-btn[aria-expanded="true"] { color:var(--text); }
+.bd-range-btn:focus-visible { outline:2px solid var(--ring, var(--violet)); outline-offset:2px; border-radius:3px; }
