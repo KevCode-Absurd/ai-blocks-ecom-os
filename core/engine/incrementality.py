@@ -37,6 +37,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from core.engine import currency as _cur
 import yaml
 
 TESTS = "lift_tests.yaml"
@@ -418,7 +420,8 @@ def regression(d: pd.DataFrame, aov: float | None = None, reps: int = 200, seed:
             "confidence": "low",   # budgets follow demand, so spend and sales move together anyway: never more than low
             "why": WHY["regression"],
             "rule": f"orders = month + weekday + sale days + spend with {lam:.0%} carry-over to the next day, x b. "
-                    "b is the orders one more lakh of daily spend adds; the baseline is what is left at zero spend."}
+                    f"b is the orders one more {'lakh' if _cur.is_inr() else _cur.money(1e5)} of daily spend adds; "
+                    "the baseline is what is left at zero spend."}
 
 
 def _aov(d: pd.DataFrame) -> float:

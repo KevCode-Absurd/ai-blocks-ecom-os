@@ -29,6 +29,7 @@ from urllib.parse import urlsplit, urlunsplit
 import pandas as pd
 import yaml
 
+from core.engine import currency
 from core.memory.read_scope import REQ as _REQ   # serve.py's read scope (read_scope below), shared with the engine
 
 _build_lock = threading.Lock()
@@ -551,7 +552,7 @@ def profit(root: Path, frm: str | None = None, to: str | None = None, days: str 
               {"step": "Landing views", "value": tot["landing_page_views"]}, {"step": "Add to cart", "value": tot["add_to_cart"]},
               {"step": "Checkout", "value": tot["initiate_checkout"]}, {"step": "Purchase", "value": tot["purchases"]}]
     return {"from": frm, "to": to, "days": days, "breakeven_roas": be, "margin_tier": tier, "gp_rate": _num(w_fallback, 4),
-            "how": "Gross profit = Meta-credited revenue × the store's profit per rupee of sales on the same days "
+            "how": f"Gross profit = Meta-credited revenue × the store's profit per {currency.unit_word()} of sales on the same days "
                    "(costs as they stood each day).",
             "totals": {**tot, "roas": _num(_div(tot["purchase_value"], tot["spend"])), "gross_profit": _num(tot_gp, 0),
                        "profit_after_ads": _num(tot_gp - (tot["spend"] or 0), 0), "profit_roas": _num(_div(tot_gp, tot["spend"])),
@@ -1137,7 +1138,7 @@ def goals_info(root: Path, sim) -> dict:
     from core.sim import goals
     root = Path(root)
     last = root / "outputs" / "goals" / "latest.json"
-    return {"goal": goals.load(root), "metrics": goals.METRICS, "presets": goals.presets(),
+    return {"goal": goals.load(root), "metrics": goals.metrics(), "presets": goals.presets(),
             "floors": {k: {"label": v, "default": goals.DEFAULT_FLOORS[k]} for k, v in goals.FLOOR_LABELS.items()},
             "freed_budget": list(goals.FREED), "rank_weights": goals.RANK_WEIGHTS, "breakeven_roas": sim.be,
             "last_test": json.loads(last.read_text(encoding="utf-8")) if last.exists() else None}
@@ -1214,7 +1215,7 @@ def bench_info(root: Path) -> dict:
         ranks = bench.rankings(root)
     except Exception as e:
         ranks = {"status": "ERROR", "say": str(e)}
-    return {"outcomes": bench.OUTCOMES, "levels": bench.LEVELS, "rankings": ranks,
+    return {"outcomes": bench.outcomes(), "levels": bench.LEVELS, "rankings": ranks,
             "catalog": {lv: bench.catalog(lv) for lv in bench.LEVELS}, "presets": bench.presets(),
             "tracked": bench.tracked(root), "watch": watch,
             "last": json.loads(last.read_text(encoding="utf-8")) if last.exists() else None}

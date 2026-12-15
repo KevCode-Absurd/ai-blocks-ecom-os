@@ -1,6 +1,8 @@
 """Founder mode routes (docs/founder-mode/PRD.md, ticket F4): the money picture for a brand owner who runs the store.
 
-    GET  /api/desk/founder?start=&end=      the report from core.engine.founder.report() (cached until inputs change)
+    GET  /api/desk/founder?start=&end=      the report from core.engine.founder.report() (cached until inputs change),
+                                            with the newest ORDERS_SHOWN orders and orders_total
+    GET  /api/desk/founder/orders           the report's orders a page at a time: filter, search, sort, totals
     GET  /api/desk/founder/cogs             bill of materials, kit cost and what is inside each product
     POST /api/desk/founder/cogs/price       {items: [{product, qty}]} -> {lines, total}
     POST /api/desk/founder/settings         (owner) allowed keys in founder.yaml; writes founder.yaml.bak first
@@ -349,15 +351,107 @@ def _range_arg(q: dict, k: str) -> str | None:
     return v
 
 
+# The report answer carries only the newest orders. Every order in the range made the all-time answer ~140 MB on a
+# 160,000-order store (about 850 bytes an order as JSON): too big for a browser tab, a phone or a static host. The
+# Orders view pages, filters, sorts and totals the rest on the server (desk/founder/orders). The cached report keeps
+# every order, so the Excel export and the numbers engine still see them all.
+ORDERS_SHOWN = 2000
+ORDERS_PAGE_MAX = 1000
+_ORDER_NUM = ("collected", "net_revenue", "cogs", "shipping", "gateway", "p_rto", "contribution", "gross", "discount",
+              "platform_fee", "kits", "awbs")
+_ORDER_TEXT = ("order", "date", "mode", "outcome", "products", "state", "courier", "zone", "status")
+_ORDER_MODES = ("all", "cod", "prepaid")
+_ORDER_OUTCOMES = ("all", "delivered", "rto", "returned", "open", "cancelled", "stale", "excluded")
+
+
+def _nomoney() -> dict:
+    return {"enabled": False, "why": "The owner keeps costs and profit private, so the founder view is hidden for you."}
+
+
 @get("desk/founder")
 def founder(root, q, ctx):
     if ctx.get("nomoney"):
-        return {"enabled": False, "why": "The owner keeps costs and profit private, so the founder view is hidden for you."}
+        return _nomoney()
     rep = build_report(root, _range_arg(q, "start"), _range_arg(q, "end"))
-    return _apply_warning_resolutions(root, rep)
+    out = _apply_warning_resolutions(root, rep)
+    orders = out.get("orders") if isinstance(out, dict) else None
+    if not isinstance(orders, list):
+        return out
+    out = dict(out)   # never trim the cached report itself
+    out["orders"] = orders[:ORDERS_SHOWN]   # the engine sorts newest first
+    out["orders_total"] = len(orders)
+    out["orders_capped"] = len(orders) > ORDERS_SHOWN
+    return out
 
 
 founder.nocache = True   # this module caches on its own inputs (meta/ is outside the server's signature)
+
+
+def _int_arg(q: dict, k: str, default: int, lo: int, hi: int) -> int:
+    v = str(q.get(k) or "").strip()
+    if not v:
+        return default
+    try:
+        n = int(v)
+    except ValueError:
+        raise ValueError(f"{k} must be a whole number") from None
+    return max(lo, min(hi, n))
+
+
+def order_page(orders: list[dict], q: dict) -> dict:
+    """One page of the report's orders, as the Orders view shows them: filtered (mode, outcome, a search over order,
+    products, state and courier, test orders hidden unless excluded=1), sorted (sort=<column>, dir=asc|desc) and cut
+    to offset/limit. `sum` totals the whole filtered set, test orders left out, like the view's summary line."""
+    mode = str(q.get("mode") or "all").strip().lower()
+    outcome = str(q.get("outcome") or "all").strip().lower()
+    if mode not in _ORDER_MODES:
+        raise ValueError(f"mode must be one of {', '.join(_ORDER_MODES)}")
+    if outcome not in _ORDER_OUTCOMES:
+        raise ValueError(f"outcome must be one of {', '.join(_ORDER_OUTCOMES)}")
+    search = str(q.get("q") or "").strip().lower()[:200]
+    show_test = str(q.get("excluded") or "").strip().lower() in ("1", "true", "yes", "on")
+    sort = str(q.get("sort") or "date").strip()
+    if sort not in _ORDER_NUM + _ORDER_TEXT:
+        raise ValueError("sort must be an order column such as date, net_revenue or contribution")
+    desc = str(q.get("dir") or "desc").strip().lower() in ("desc", "-1")
+    offset = _int_arg(q, "offset", 0, 0, 10**9)
+    limit = _int_arg(q, "limit", 200, 1, ORDERS_PAGE_MAX)
+
+    def keep(o: dict) -> bool:
+        if not show_test and o.get("excluded"):
+            return False
+        if mode != "all" and str(o.get("mode") or "").lower() != mode:
+            return False
+        oc = o.get("outcome")
+        if outcome != "all" and oc != outcome and not (outcome == "rto" and oc == "returned"):
+            return False
+        return not search or any(search in str(o.get(k) or "").lower() for k in ("order", "products", "state", "courier"))
+
+    rows = [o for o in orders if isinstance(o, dict) and keep(o)]
+    if sort in _ORDER_NUM:
+        rows.sort(key=lambda o: _num(o.get(sort)), reverse=desc)
+    else:
+        rows.sort(key=lambda o: str(o.get(sort) or "").casefold(), reverse=desc)
+    counted = [o for o in rows if not o.get("excluded")]
+    return {"total": len(rows), "offset": offset, "limit": limit, "orders": rows[offset:offset + limit],
+            "sum": {"orders": len(rows), "net_revenue": round(sum(_num(o.get("net_revenue")) for o in counted), 2),
+                    "contribution": round(sum(_num(o.get("contribution")) for o in counted), 2)}}
+
+
+@get("desk/founder/orders")
+def founder_orders(root, q, ctx):
+    """GET /api/desk/founder/orders?start=&end=&mode=&outcome=&q=&excluded=&sort=&dir=&offset=&limit= : the report's
+    orders a page at a time (the report answer itself carries the newest ORDERS_SHOWN)."""
+    if ctx.get("nomoney"):
+        return _nomoney()
+    rep = build_report(root, _range_arg(q, "start"), _range_arg(q, "end"))
+    if not isinstance(rep, dict) or rep.get("enabled") is False:
+        return rep
+    return {"enabled": True, "range": rep.get("range"), "currency": rep.get("currency"),
+            **order_page(rep.get("orders") or [], q)}
+
+
+founder_orders.nocache = True
 
 
 # ------------------------------------------------------------------ COGS: bill of materials, recipes, price an order

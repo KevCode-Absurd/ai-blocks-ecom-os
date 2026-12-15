@@ -30,7 +30,10 @@ TODAY = date(2026, 12, 10)
 
 GETS = ["/api/curves", "/api/desk/analysis", "/api/desk/launch/defaults", "/api/desk/plan", "/api/desk/plan/brief",
         "/api/desk/playbooks", "/api/desk/studio/state", "/api/desk/experiments", "/api/lessons", "/api/rules",
-        "/api/agent", "/api/desk/brand-brain/grounding", "/api/desk/control/flow"]
+        "/api/agent", "/api/desk/brand-brain/grounding", "/api/desk/control/flow",
+        # fixed labels and sentences the first pass missed (and the early-signals cache, keyed on the data only)
+        "/api/desk/oracle/early-signals", "/api/desk/value-rules/plan", "/api/desk/value-rules", "/api/goals",
+        "/api/desk/founder", "/api/profit", "/api/lift", "/api/bench", "/api/inputs"]
 PER_CAMPAIGN = ["/api/desk/brief?id={}", "/api/desk/levers?id={}", "/api/desk/analysis?id={}"]
 
 RUPEE = re.compile(r"₹|\brupees?\b|\blakhs?\b|\bcrores?\b|\d(?:\.\d+)?\s?(?:L|Cr)\b", re.I)
@@ -212,3 +215,98 @@ def test_console_answers_in_the_shown_brands_currency(tmp_path):
     (tmp_path / "USD" / "workspace.yaml").write_text("name: B\ncurrency: GBP\n", encoding="utf-8")
     os.utime(tmp_path / "USD" / "workspace.yaml", ns=(1, 1))   # a changed file is read again
     assert currency.of_root(tmp_path / "USD") == "GBP"
+
+
+# ------------------------------------------------------------------ labels the first pass missed
+
+def test_usd_brand_labels_say_dollar(brands):
+    a, i = brands["USD"], brands["INR"]
+    assert a["/api/goals"]["metrics"]["roas"]["why"] == "Revenue per dollar of ad spend, for the whole account."
+    assert i["/api/goals"]["metrics"]["roas"]["why"] == "Revenue per rupee of ad spend, for the whole account."
+    assert a["/api/bench"]["outcomes"]["gp_per_rupee"]["label"] == "Profit per $1 of ads"
+    assert i["/api/bench"]["outcomes"]["gp_per_rupee"]["label"] == "Profit per ₹1 of ads"
+    assert "profit per dollar of sales" in a["/api/profit"]["how"] and "profit per rupee of sales" in i["/api/profit"]["how"]
+    if a["/api/desk/value-rules/plan"].get("bases"):
+        assert a["/api/desk/value-rules/plan"]["bases"]["poas"]["label"] == "Profit per dollar (POAS)"
+        assert i["/api/desk/value-rules/plan"]["bases"]["poas"]["label"] == "Profit per rupee (POAS)"
+
+
+def test_founder_and_lift_name_the_brands_money(brands):
+    a, i = brands["USD"], brands["INR"]
+    names = lambda r: [x["name"] for x in ((r.get("break_even") or {}).get("current") or {}).get("inputs") or []]
+    assert "COD remittance fee per dollar of COD" in names(a["/api/desk/founder"]), names(a["/api/desk/founder"])
+    assert "COD remittance fee per rupee of COD" in names(i["/api/desk/founder"])
+    rule = lambda r: json.dumps(r, ensure_ascii=False)
+    if "of daily spend adds" in rule(i["/api/lift"]):
+        assert "one more $100K of daily spend adds" in rule(a["/api/lift"])
+        assert "one more lakh of daily spend adds" in rule(i["/api/lift"])
+
+
+def test_value_rules_plan_bases_follow_the_brand():
+    from core.engine import value_rules_plan as vrp
+    with currency.use("USD"):
+        assert currency.words(vrp.BASES["poas"]["label"]) == "Profit per dollar (POAS)"
+        assert "rupee" not in currency.words(vrp.BASES["roas"]["say"])
+    with currency.use("INR"):
+        assert currency.words(vrp.BASES["poas"]["label"]) == "Profit per rupee (POAS)"
+
+
+def test_bench_outcomes_follow_the_brand():
+    from core.sim import bench
+    with currency.use("USD"):
+        o = bench.outcomes()
+        assert o["gp_per_rupee"]["label"] == "Profit per $1 of ads" and "dollars" in o["gross_profit"]["why"]
+        assert all("rupee" not in p["why"] for p in bench.presets())
+    with currency.use("INR"):
+        assert bench.outcomes()["gp_per_rupee"]["label"] == "Profit per ₹1 of ads"
+        assert bench.outcomes() == {k: dict(v) for k, v in bench.OUTCOMES.items()}
+
+
+def test_value_rules_screen_reads_saved_sentences_in_the_brands_money():
+    from core.console import value_rules_routes as vrr
+    saved = {"adsets": [{"adset_name": "Rupee Sale", "impact": {"how": "the true return per rupee moves by this much"}}],
+             "location_method": "per rupee Meta spent there"}
+    with currency.use("USD"):
+        d = vrr._in_brand_money(saved)
+    assert d["adsets"][0]["impact"]["how"] == "the true return per dollar moves by this much"
+    assert d["location_method"] == "per dollar Meta spent there" and d["adsets"][0]["adset_name"] == "Rupee Sale"
+
+
+@pytest.mark.parametrize("cur, sym, want", [("USD", "$", ["$34,730", "$329K", "$12.5M", "-$500"]),
+                                            ("INR", "₹", ["₹34,730", "₹3.29 lakh", "₹1.25 crore", "-₹500"])])
+def test_interview_money_in_the_brands_currency(tmp_path, cur, sym, want):
+    from core.expert import interview_cases as ic
+    assert [ic.inr(x, sym) for x in (34730, 329000, 12_500_000, -500)] == want
+    assert ic.unit(sym) == currency.word(cur)
+    # the currency is read where the brand keeps it (brand_brain.json identity.currency), not a top-level key
+    (tmp_path / "brand_brain.json").write_text(json.dumps({"identity": {"currency": cur}}), encoding="utf-8")
+    ident = {**(json.loads((tmp_path / "brand_brain.json").read_text(encoding="utf-8")).get("identity") or {})}
+    assert currency.brand_currency(tmp_path, ident) == cur and currency.symbol(cur) == sym
+
+
+def test_early_signals_cache_is_rebuilt_for_another_currency(tmp_path, monkeypatch):
+    """A cache file written in rupees (before the fix, or for another brand's money) is not served to a USD brand."""
+    from core.oracle import early_signals as E
+    monkeypatch.setattr(E, "_version", lambda root: ["v1"])
+    monkeypatch.setattr(E, "_cache_dir", lambda root: tmp_path)
+    key = E._key("all", "roas", 3, 28, [], "ad")
+    old = {"version": ["v1"], "result": {"text": "Of the quarter above ₹14.9, 8% ended above the typical ad later"}}
+    (tmp_path / f"{key}.json").write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
+
+    class Rebuilt(Exception):
+        pass
+
+    def rebuild(*a, **k):
+        raise Rebuilt
+
+    monkeypatch.setattr(E, "load_base", rebuild)
+    monkeypatch.setattr("core.engine.ad_analytics.breakeven", lambda root: 2.0)
+    with currency.use("INR"):   # an old file without a currency was written in rupees: an INR brand keeps it
+        assert E.early_signals(tmp_path, segment="all", target="roas", window=3, horizon=28)["cached"] is True
+    with currency.use("USD"):
+        with pytest.raises(Rebuilt):
+            E.early_signals(tmp_path, segment="all", target="roas", window=3, horizon=28)
+    new = {**old, "currency": "USD", "result": {"text": "Of the quarter above $14.9"}}
+    (tmp_path / f"{key}.json").write_text(json.dumps(new), encoding="utf-8")
+    with currency.use("USD"):
+        assert E.early_signals(tmp_path, segment="all", target="roas", window=3, horizon=28)["cached"] is True

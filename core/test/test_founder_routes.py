@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -398,3 +399,73 @@ def test_builds_take_turns(brand, monkeypatch):
     for x in ts:
         x.join()
     assert most[0] == 1
+
+
+def _big_fixture(tmp_path, n):
+    """The sample report with n made-up orders, newest first, every fifth a test order."""
+    rep = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    base = rep["orders"][0]
+    orders = []
+    for i in range(n):
+        day = (date(2026, 12, 31) - timedelta(days=i // 10)).isoformat()
+        orders.append({**base, "order": f"#{100000 - i}", "date": day, "mode": "cod" if i % 3 == 0 else "prepaid",
+                       "outcome": ("delivered", "rto", "open", "returned")[i % 4], "excluded": i % 5 == 0,
+                       "products": "Night Cream × 1" if i % 7 == 0 else "Day Serum × 2", "state": "Texas",
+                       "net_revenue": float(i % 50), "contribution": float(i % 50) - 10})
+    rep["orders"] = orders
+    p = tmp_path / "big_report.json"
+    p.write_text(json.dumps(rep), encoding="utf-8")
+    return p, orders
+
+
+def test_the_report_answer_carries_only_the_newest_orders(brand, tmp_path, monkeypatch):
+    p, orders = _big_fixture(tmp_path, founder_routes.ORDERS_SHOWN + 501)
+    monkeypatch.setenv("FOUNDER_FIXTURE", str(p))
+    founder_routes.clear_cache()
+    r = _get(brand, "desk/founder")
+    assert len(r["orders"]) == founder_routes.ORDERS_SHOWN
+    assert r["orders_total"] == len(orders) and r["orders_capped"] is True
+    assert r["orders"][0]["order"] == orders[0]["order"]   # newest first, as the engine sorts them
+    # the cached report keeps every order (the Excel export and the numbers engine read it)
+    assert len(founder_routes.build_report(brand)["orders"]) == len(orders)
+    assert len(json.dumps(r)) < len(json.dumps(founder_routes.build_report(brand)))
+
+
+def test_a_small_report_is_not_capped(brand):
+    r = _get(brand, "desk/founder")
+    assert r["orders_capped"] is False and r["orders_total"] == len(r["orders"])
+
+
+def test_orders_route_filters_sorts_pages_and_totals_the_whole_range(brand, tmp_path, monkeypatch):
+    p, orders = _big_fixture(tmp_path, founder_routes.ORDERS_SHOWN + 501)
+    monkeypatch.setenv("FOUNDER_FIXTURE", str(p))
+    founder_routes.clear_cache()
+    r = _get(brand, "desk/founder/orders")
+    real = [o for o in orders if not o["excluded"]]
+    assert r["enabled"] is True and r["total"] == len(real) and len(r["orders"]) == 200
+    assert r["sum"]["net_revenue"] == round(sum(o["net_revenue"] for o in real), 2)
+    assert r["sum"]["contribution"] == round(sum(o["contribution"] for o in real), 2)
+    # the last page reaches past the first ORDERS_SHOWN
+    last = _get(brand, "desk/founder/orders", {"offset": str(r["total"] - 5), "limit": "50"})
+    assert [o["order"] for o in last["orders"]] == [o["order"] for o in real[-5:]]
+    # filters as the Orders view has them: rto takes returned too; a search over products; test orders on request
+    cod_rto = _get(brand, "desk/founder/orders", {"mode": "cod", "outcome": "rto", "limit": "1000"})
+    want = [o for o in real if o["mode"] == "cod" and o["outcome"] in ("rto", "returned")]
+    assert cod_rto["total"] == len(want)
+    night = _get(brand, "desk/founder/orders", {"q": "NIGHT", "excluded": "1"})
+    assert night["total"] == sum(1 for o in orders if "Night" in o["products"])
+    # sort by a money column, both ways
+    up = _get(brand, "desk/founder/orders", {"sort": "net_revenue", "dir": "asc", "limit": "1000"})["orders"]
+    assert [o["net_revenue"] for o in up] == sorted(o["net_revenue"] for o in up) and up[0]["net_revenue"] == 1   # 0 is only on test orders
+    down = _get(brand, "desk/founder/orders", {"sort": "net_revenue", "dir": "desc", "limit": "5"})["orders"]
+    assert down[0]["net_revenue"] == 49
+    assert len(_get(brand, "desk/founder/orders", {"limit": "99999"})["orders"]) == founder_routes.ORDERS_PAGE_MAX
+
+
+def test_orders_route_refuses_bad_args_and_hides_money(brand):
+    for q in ({"mode": "card"}, {"outcome": "lost"}, {"sort": "__class__"}, {"offset": "x"}, {"start": "yesterday"}):
+        with pytest.raises(ValueError):
+            _get(brand, "desk/founder/orders", q)
+    assert _get(brand, "desk/founder/orders", nomoney=True)["enabled"] is False
+    desk_routes.load()
+    assert "desk/founder/orders" in desk_routes.GET and getattr(desk_routes.GET["desk/founder/orders"], "nocache", False)

@@ -256,7 +256,7 @@ def pipeline(root: Path, con=None, today=None) -> list[dict]:
             rules = _yaml(root / "inputs" / "cost_index_rules.yaml")
             sym = [v.get("symbol") for v in (rules.get("fetch") or {}).values() if isinstance(v, dict) and v.get("symbol")]
             name = "Gold price" if any(c.startswith("gold") for c in cols) else "Cost index"
-            how = "Daily rate, refreshed each night (inputs/cost_index_weekly.csv)" + (f" (world price {', '.join(sym)} x rupee rate + import duty)" if sym else "")
+            how = "Daily rate, refreshed each night (inputs/cost_index_weekly.csv)" + (f" (world price {', '.join(sym)} x {_cur.unit_word()} rate + import duty)" if sym else "")
             add("gold", name, rows[-1]["week"] if rows else None, how, None, rows=len(rows), stale_days=8)   # weekly
     finally:
         if own:

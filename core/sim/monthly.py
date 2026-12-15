@@ -247,7 +247,7 @@ def weekdays(ctx: Context, a: int, b: int, mode: str) -> dict:
                            "roas_all_days": round(float(p.aV[win].sum() / p.aS[win].sum()), 2) if p.aS[win].sum() else None,
                            "days_per_weekday": {days[k]: int((wd[plain] == k).sum()) for k in range(7)}},
             "pattern_stability": round(float(np.mean(hits)), 2) if hits else None,
-            "note": (f"Revenue lost per rupee cut is assumed at {el} x that day's average ROAS (cautious: the last rupee "
+            "note": (f"Revenue lost per {_cur.unit_word()} cut is assumed at {el} x that day's average ROAS (cautious: the last {_cur.unit_word()} "
                      "of a day usually earns less than the average one). Sale days are never cut. Pattern stability is "
                      "the correlation between the weekday pattern known before each month and the month's own pattern; "
                      "near 0 means the pattern does not hold from month to month.")}

@@ -48,6 +48,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from core.engine import currency as _cur
 from core.engine import value_rules as vr
 
 BASES = {
@@ -611,7 +612,7 @@ def live_campaigns(P: dict) -> list[dict]:
 def _fit(c: dict, basis: str) -> str | None:
     goals = str(c.get("adset_optimization_goals") or "").upper()
     if "VALUE" in goals and basis == "aov":
-        return ("This campaign bids for the highest value, so Meta already sees each order's value. Profit per rupee "
+        return (f"This campaign bids for the highest value, so Meta already sees each order's value. Profit per {_cur.unit_word()} "
                 "(POAS) carries what Meta cannot see: margin, RTO and returns.")
     if "OFFSITE_CONVERSIONS" in goals and basis == "roas":
         return ("This campaign bids for the most sales, so Meta treats every sale the same. Revenue per order or POAS "
@@ -814,7 +815,7 @@ def plan(root: str | Path, basis: str | None = None, window=None, today: date | 
     P = P or prepare(root, basis, window, today)
     k, be, basis = P["k"], P["be"], P["basis"]
     out = {"brand": Path(P["root"]).name, "generated": datetime.now().isoformat(timespec="seconds"), "basis": basis,
-           "bases": {b: {kk: v[kk] for kk in ("label", "short", "say")} for b, v in BASES.items()},
+           "bases": {b: {kk: _cur.words(v[kk]) for kk in ("label", "short", "say")} for b, v in BASES.items()},
            "breakeven_roas": be, "warning": vr.WARNING, "limits": {
                "rules_per_set": vr.MAX_RULES_META, "sets_per_account": 6, "sets_per_adset": 1, "criteria_per_rule": 2,
                "audience": [-0.9, 10.0], "placement": [-0.5, 3.0], "band": [k["band_low"], k["band_high"]],
@@ -844,7 +845,7 @@ def plan(root: str | Path, basis: str | None = None, window=None, today: date | 
                               "orders by state in this window")
     out["location_method"] = {"meta": "Meta's sales by region" + (", times what each state's orders keep" if basis == "poas" else ""),
                               "store": ("Meta reports spend by state but no sales by state, so location uses the store's "
-                                        f"orders by state ({P['esrc']}) per rupee Meta spent there. Store orders include "
+                                        f"orders by state ({P['esrc']}) per {_cur.unit_word()} Meta spent there. Store orders include "
                                         "every channel, so location rules are account-wide only."),
                               None: None}[P["econ_method"]]
     acc = P["account"]

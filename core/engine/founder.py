@@ -44,6 +44,8 @@ from pathlib import Path
 
 import yaml
 
+from core.engine import currency as _cur
+
 DEFAULTS: dict = {
     "founder_mode": False,
     "currency": "INR",
@@ -1920,7 +1922,7 @@ def _break_even(rows: list[dict], s: dict, tax: Tax, costing: Costing, rates: di
          "source": "gateway export" if gw_basis == "fact" else "founder.yaml payment_gateway.fee_pct"},
         {"name": "Platform transaction fee rate (on the store price, prepaid)", "value": _r(pf_pct, 4), "basis": "owner",
          "source": "founder.yaml platform_fee.fee_pct (from the platform's bills when landed)"},
-        {"name": "COD remittance fee per rupee of COD", "value": _r(remit_rate_ex, 5), "basis": "fact" if remits else "estimate",
+        {"name": f"COD remittance fee per {_cur.word(s.get('currency'))} of COD", "value": _r(remit_rate_ex, 5), "basis": "fact" if remits else "estimate",
          "source": f"{len(remits)} courier payouts"},
         {"name": "GST rate", "value": rate, "basis": "fact", "source": "output GST = collected x 18/118; input GST credited"},
     ]

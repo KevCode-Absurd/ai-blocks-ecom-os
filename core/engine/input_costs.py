@@ -43,6 +43,8 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+from core.engine import currency as _cur
+
 MATERIALS = "input_materials.yaml"
 HEDGES = "hedges.yaml"
 PRICES = "input_prices.csv"
@@ -550,7 +552,7 @@ def media_buyer_signal(b: Book, threshold: float = 0.01) -> dict:
             "breakeven_base": _r(be_base, 2), "breakeven_source": be_src, "breakeven_then": _r(be_then, 2),
             "breakeven_now": _r(be_now, 2), "hedged": hedged, "roas_7d": _r(roas7, 2), "roas_prior_28d": _r(roas28, 2),
             "roas_holding": holding, "gp_rate_change": _r(move, 4), "campaigns_between": squeezed, "campaigns_above": above,
-            "why": {"breakeven_now": (f"Starts from {be_src} ({be_base:.2f}×) and scales it by how much gross profit per rupee of sales changes "
+            "why": {"breakeven_now": (f"Starts from {be_src} ({be_base:.2f}×) and scales it by how much gross profit per {_cur.unit_word()} of sales changes "
                                       "when the last 30 days' input quantities are priced at today's rate instead of what they cost."),
                     "breakeven_then": "The same, with input prices from 30 days ago.",
                     "roas": "Meta-credited revenue / Meta spend at account level. Holding = the last 7 days are at least 90% of the 4 weeks before.",
@@ -661,7 +663,7 @@ def inputs(root: Path) -> dict:
                           "agents/d2c-meta-media-buyer/templates/input_materials.yaml).")}
     b = Book.load(root)
     sw = daily_gp_swing(b, 60)
-    return {"configured": True, "as_of": f"{b.last:%Y-%m-%d}", "currency": "INR", "materials": [
+    return {"configured": True, "as_of": f"{b.last:%Y-%m-%d}", "currency": _cur.of_root(root), "materials": [
                 {"key": m["key"], "name": m["name"], "unit": m.get("unit") or "", "qty_unit": m["qty_unit"],
                  "qty_per_price_unit": m["qty_per_price_unit"], "series": m["series"], "booked": b.booked[m["key"]]} for m in mats],
             "trends": trends(b), "swing": sw, "signal": media_buyer_signal(b), "exposure": exposure(b),
