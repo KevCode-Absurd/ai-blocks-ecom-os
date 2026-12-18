@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import json
 import math
-from datetime import date, timedelta
+import os
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -363,6 +364,10 @@ def test_lead_time_falls_back_to_a_stated_default(tmp_path):
 
 def test_mark_as_ordered_counts_as_incoming_until_closed(tmp_path):
     root = flat_brand(tmp_path, rate=2, on_hand=100, lead=10)
+    # the stock file is saved on TODAY, not on the real date: an order due after the file was saved counts as
+    # incoming, so a real clock past the due date would quietly turn the order into "already in the file"
+    t = datetime.combine(TODAY, datetime.min.time()).timestamp()
+    os.utime(root / "inputs" / "stock.csv", (t, t))
     before = item(ro.plan(root, today=TODAY, cash=None), "A1")
     with pytest.raises(ValueError):
         ro.mark_ordered(root, {"item": "NOPE", "qty": 5}, today=TODAY)

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import shutil
 from pathlib import Path
 
@@ -231,22 +230,17 @@ def test_git_ignores_brand_data_and_private_files():
 
 
 def test_the_pack_names_no_client_brand():
-    """The pack ships to every brand: no client's name may appear in agents/<agent>/ or core/ (tests aside)."""
-    names = set()
-    for bb in (REPO / "clients").glob("*/brand_brain.json"):
-        data = json.loads(bb.read_text(encoding="utf-8"))
-        n = (data.get("identity") or data).get("name")
-        if n and len(n) > 2:
-            names.add(n.split()[0].lower())
-    if not names:
-        return
+    """The pack ships to every brand: no client's name may appear in agents/<agent>/ or core/ (tests aside).
+    Whole names only (as in name_hits): a client's first word on its own can be an ordinary word ("exploding")."""
+    from core.test.conftest import name_hits
+
     hits = []
     for root in (AGENT_DIR, REPO / "core"):
         for p in root.rglob("*"):
             if p.is_file() and p.suffix in {".py", ".md", ".yaml", ".json", ".csv", ".txt"} and "__pycache__" not in p.parts \
                     and "test" not in p.parts:
-                text = p.read_text(encoding="utf-8", errors="ignore").lower()
-                hits += [f"{p.relative_to(REPO).as_posix()}: {n}" for n in names if n in text]
+                found = name_hits(p.read_text(encoding="utf-8", errors="ignore"))
+                hits += [f"{p.relative_to(REPO).as_posix()}: {', '.join(found)}"] if found else []
     assert hits == []
 
 
