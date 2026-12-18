@@ -41,6 +41,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Iterable, Iterator, Protocol
 
+from core.connect import meta_locale
+
 API_VERSION = "v25.0"  # pinned; Meta supports each version for about two years. Bump deliberately, then rerun the tests.
 GRAPH_HOST = "graph.facebook.com"
 BASE_URL = f"https://{GRAPH_HOST}/{API_VERSION}"
@@ -1395,11 +1397,9 @@ class MetaPuller:
                 return dt.strftime("%Y-%m-%d %H:%M")
             except ValueError:
                 pass
-        s = str(ev.get("date_time_in_timezone") or "").replace(" ", " ").replace("\xa0", " ")
-        try:
-            return datetime.strptime(s, "%m/%d/%Y at %I:%M %p").strftime("%Y-%m-%d %H:%M")
-        except ValueError:
-            return s or None
+        s = ev.get("date_time_in_timezone")
+        dt = meta_locale.parse_datetime(s)  # any language: Meta writes it in the token owner's language
+        return dt.strftime("%Y-%m-%d %H:%M") if dt else (s or None)
 
     def _side(self, v, which):
         if isinstance(v, dict):
@@ -1432,8 +1432,9 @@ class MetaPuller:
             r = {"datetime_ist": self._local_time(x), "event_type": x.get("translated_event_type") or x.get("event_type"),
                  "actor_id": x.get("actor_id"), "actor_name": x.get("actor_name"), "application_name": x.get("application_name"),
                  "object_id": x.get("object_id"), "object_name": x.get("object_name"), "campaign_id": ex.get("campaign_id"),
-                 "change_type": ex.get("type"), "old_value": self._side(ex.get("old_value"), "old_value"),
-                 "new_value": self._side(ex.get("new_value"), "new_value"),
+                 "change_type": ex.get("type"),
+                 "old_value": meta_locale.english_side(self._side(ex.get("old_value"), "old_value"), ex, "old_value"),
+                 "new_value": meta_locale.english_side(self._side(ex.get("new_value"), "new_value"), ex, "new_value"),
                  "extra_data": raw if isinstance(raw, str) else js(raw)}
             k = json.dumps(r, sort_keys=True, default=str)
             if k not in seen:

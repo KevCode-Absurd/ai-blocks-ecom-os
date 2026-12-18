@@ -40,12 +40,13 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
 
-from core.connect import meta_breakdowns, meta_catalog, meta_structure
+from core.connect import meta_breakdowns, meta_catalog, meta_locale, meta_structure
 from core.connect.landing import merge_rows, read
 
 LOOKBACK_DAYS = 7          # Meta's attribution window: 7 days after the click (was 28)
@@ -689,13 +690,18 @@ def activity_rows(raw: dict) -> list[dict]:
     ev = r.get("result", "[]")
     ev = json.loads(ev) if isinstance(ev, str) else ev
     out = []
+    try:  # the dates we asked for: picks day/month order when Meta writes the date in another language
+        lo = datetime.fromisoformat(str(raw["input"]["start_time"])).replace(tzinfo=None)
+        window = (lo, datetime.now())
+    except (KeyError, TypeError, ValueError):
+        window = None
     for x in ev:
         try:
             e = json.loads(x.get("extra_data") or "{}")
         except (TypeError, ValueError):
             e = {}
         e = e if isinstance(e, dict) else {"value": e}
-        when = datetime.strptime(x["datetime"].replace(" ", " ").replace("\xa0", " "), "%m/%d/%Y at %I:%M %p")
+        when = meta_locale.parse_datetime(x.get("datetime"), window)
 
         def side(v, which):
             if isinstance(v, dict):
@@ -707,11 +713,15 @@ def activity_rows(raw: dict) -> list[dict]:
                 return json.dumps(v, ensure_ascii=False)
             return "" if v is None else str(v)
 
+        if when is None:
+            print(f"meta activity log: skipped an entry with no readable date {x.get('datetime')!r}", file=sys.stderr)
+            continue
         out.append({"datetime_ist": when.strftime("%Y-%m-%d %H:%M"), "event_type": x.get("event_type"),
                     "actor_id": x.get("actor_id"), "actor_name": x.get("actor_name"), "application_name": x.get("application_name"),
                     "object_id": x.get("object_id"), "object_name": x.get("object_name"),
                     "campaign_id": "" if e.get("campaign_id") is None else str(e.get("campaign_id")), "change_type": e.get("type"),
-                    "old_value": side(e.get("old_value"), "old_value"), "new_value": side(e.get("new_value"), "new_value"),
+                    "old_value": meta_locale.english_side(side(e.get("old_value"), "old_value"), e, "old_value"),
+                    "new_value": meta_locale.english_side(side(e.get("new_value"), "new_value"), e, "new_value"),
                     "extra_data": x.get("extra_data")})
     return out
 
